@@ -623,3 +623,115 @@ async def test_bank_ownership(dut):
     assert await chip.read(H.imem(L, 0), 2) == p.words
     st = await chip.read(H.R_FIFOSTAT)
     assert (st >> 7) & 1 and (st >> 15) & 1 and not (st >> 3) & 1   # slot 3 FIFOs empty (or absent)
+
+@cocotb.test()
+async def test_usb_lowspeed_loopback(dut):
+    """On-chip USB 1.1 low-speed TX (core 0) -> RX (core 1) loopback through
+    the real RTL / gate-level netlist, with bit-stuffing and CRC-16/USB."""
+    chip = await setup(dut)
+    await chip.load(prog("usb_ls_tx"), 0)
+    await chip.load(prog("usb_ls_rx"), 1)
+
+    def _uo_bit(idx):
+        s = str(dut.uo_out.value)
+        return 1 if s[len(s) - 1 - idx] == "1" else 0
+
+    async def wire_usb():
+        while True:
+            await RisingEdge(dut.clk)
+            chip.set_ui(0, _uo_bit(4))   # uo4 (D+) -> ui0
+            chip.set_ui(1, _uo_bit(5))   # uo5 (D-) -> ui1
+
+    chip.set_ui(0, 0)
+    chip.set_ui(1, 1)  # idle J
+    loop = cocotb.start_soon(wire_usb())
+    try:
+        await chip.start(0x3)
+        await ClockCycles(dut.clk, 60)
+
+        payload = bytes([0xFF, 0xFF])    # forces NRZI bit-stuffing
+        crc = usb_crc16(payload)
+        pkt = bytes([0x80, 0xC3]) + payload + bytes([crc & 0xFF, crc >> 8])
+        words = [pkt[i] | pkt[i + 1] << 8 for i in range(0, len(pkt), 2)]
+        await chip.push(0, *words)
+
+        got = await chip.pop_n(1, len(pkt) - 1)  # RX strips SYNC (0x80)
+        assert bytes(got) == pkt[1:], [hex(b) for b in got]
+
+        await ClockCycles(dut.clk, 200)
+        flags = await chip.read(H.R_FLAGS)
+        assert (flags >> 1) & 1, f"TX done flag not set: {hex(flags)}"
+        assert (flags >> 2) & 1, f"RX EOP flag not set: {hex(flags)}"
+    finally:
+        loop.kill()
+
+
+@cocotb.test()
+async def test_four_cores_and_256w_bank(dut):
+    """All 4 cores running concurrently (UART TX + SPI master + WS2812 +
+    256-word bank Page 0 <-> Page 1 crossing on core 3)."""
+    chip = await setup(dut)
+    assert await last_core(chip) == 3
+
+    p_pg0 = asm.assemble("""
+        .program page0
+        .clkdiv 4
+        .shift in left
+            pull block
+            mov x, osr
+            set y, 0x80
+            mov pc, y
+    """)
+    p_pg1 = asm.assemble("""
+        .program page1
+        .clkdiv 4
+        .shift in left
+            set y, 3
+        loop:
+            add x, 1
+            jmp y-- loop
+            mov isr, x
+            push block
+            set y, 0
+            mov pc, y
+    """)
+
+    await chip.load(prog("uart_tx", clkdiv=2), 0)
+    await chip.load(prog("spi_master"), 1)
+    await chip.load(prog("ws2812", clkdiv=1), 2)
+    await chip.load(p_pg0, 3, origin=0)
+    await chip.load(p_pg1, 3, origin=128)
+    await chip.write(H.creg(3, 1), 6 << 7)   # WRAP_BOT=0, WRAP_TOP=6
+    await chip.write(H.creg(3, H.R_PC), 0)   # start core 3 at PC = 0x00
+
+    spi_log = []
+    cocotb.start_soon(spi_slave(dut, [0x11, 0x22], spi_log))
+    uart_got = []
+    mon = cocotb.start_soon(uart_rx_monitor(dut, 0, 16, 3, uart_got))
+    ws_tr = []
+    rec = cocotb.start_soon(record(dut, 12 * 16 + 1500, lambda o: (o >> 1) & 1, ws_tr))
+
+    await chip.push(0, *b"4C!")
+    await chip.push(1, 0x55, 0xAA)
+    await chip.push(2, 0xA5A5)
+    await chip.push(3, 0x10, 0x20, 0x30)
+    await chip.start(0xF)
+
+    spi_rx = await chip.pop_n(1, 2)
+    pg_rx = await chip.pop_n(3, 3)
+    await mon
+    await rec
+
+    assert bytes(uart_got) == b"4C!", uart_got
+    assert spi_log == [0x55, 0xAA] and spi_rx == [0x11, 0x22], (spi_log, spi_rx)
+    assert pg_rx == [0x14, 0x24, 0x34], [hex(x) for x in pg_rx]
+
+    highs, n = [], 0
+    for v in ws_tr:
+        if v:
+            n += 1
+        elif n:
+            highs.append(n)
+            n = 0
+    bits = [1 if h >= 6 else 0 for h in highs]
+    assert int("".join(map(str, bits[:16])), 2) == 0xA5A5, bits
