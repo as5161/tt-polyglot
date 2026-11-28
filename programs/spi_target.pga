@@ -1,0 +1,45 @@
+; SPI target (slave), mode 0, MSB first, 8-bit, full duplex.
+; uio0 = MOSI, uio1 = SCK, uio2 = CS_n, uio3 = MISO.
+; Run at clkdiv 1 (full system clock).
+; Push reply bytes (low 8 bits) to TX; received bytes are pushed to RX.
+; When CS_n is high, MISO is tri-stated. If TX is empty, 0x00 is shifted out.
+.program spi_target
+.clkdiv 1
+.in     uio0             ; pin0 = MOSI, pin1 = SCK, pin2 = CS_n
+.out    uio3 1           ; MISO
+.set    uio3 1           ; MISO output enable + dummy-zero drive
+.jmp_pin uio2            ; CS_n
+.shift  out left         ; MSB first
+.shift  in left          ; MSB first
+    set y, 6             ; wait match mask: {CS_n (bit 2), SCK (bit 1)}
+.wrap_target
+idle:
+    set pindirs, 0       ; release MISO while CS_n is high
+    wait 0 gpio 2        ; wait for CS_n low (selected)
+    set pindirs, 1       ; enable MISO output
+    set x, 0             ; wait match target = 0 ({CS_n, SCK} == 2'b00)
+    jmp !osre ready      ; if a pre-fetched byte is already in OSR, send it
+prep:
+    jmp txne prefetch    ; if TX FIFO has a reply byte, load it
+    set pins, 0          ; otherwise drive dummy 0 without touching OSR
+    jmp ready
+prefetch:
+    pull noblock         ; load next TX byte (osr_count = 0)
+    out null, 8          ; shift low byte to MSB (osr_count = 8)
+    out pins, 1          ; put bit 7 on MISO while SCK is low (osr_count = 9)
+ready:
+    wait 0 match         ; wait for SCK=1 (next bit) or CS_n=1 (deselect)
+    jmp pin idle         ; CS_n went high -> end of transaction
+    in pins, 1           ; SCK rose -> sample MOSI bit 7
+    set x, 6             ; 7 more bits (6..0)
+    wait 0 gpio 1        ; wait for SCK falling edge
+bit:
+    out pins, 1          ; put next bit on MISO while SCK is low
+    wait 1 gpio 1        ; wait for SCK rising edge
+    in pins, 1           ; sample MOSI on SCK rising edge
+    wait 0 gpio 1        ; wait for SCK falling edge
+    jmp x-- bit          ; loop for bits 6..0
+    push noblock         ; push received byte to RX FIFO
+    set x, 0             ; wait match target = 0
+    jmp prep             ; pre-fetch next byte if TX has one, then wait
+.wrap
