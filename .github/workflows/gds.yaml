@@ -1,8 +1,25 @@
-name: gds
+﻿name: gds
 
 on:
   push:
+    paths:
+      - 'src/**'
+      - 'flow/**'
+      - 'info.yaml'
+      - 'librelane_plugin_polyglot.py'
+      - '.github/workflows/gds.yaml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'flow/**'
+      - 'info.yaml'
+      - 'librelane_plugin_polyglot.py'
+      - '.github/workflows/gds.yaml'
   workflow_dispatch:
+
+concurrency:
+  group: gds-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   gds:
@@ -17,6 +34,7 @@ jobs:
         uses: TinyTapeout/tt-gds-action@ttihp27a
         with:
           pdk: ihp-sg13cmos5l # or ihp-sg13g2
+
   precheck:
     needs: gds
     runs-on: ubuntu-24.04
@@ -43,4 +61,5 @@ jobs:
       pages: write # to deploy to Pages
       id-token: write # to verify the deployment originates from an appropriate source
     steps:
-      - uses: TinyTapeout/tt-gds-action/viewer@ttihp27a
+      - name: Deploy viewer
+        uses: TinyTapeout/tt-gds-action/viewer@ttihp27a
