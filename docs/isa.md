@@ -1,23 +1,23 @@
 # Polyglot instruction set
 
-Polyglot has **three identical cores** sharing a **32 x 24-bit instruction memory**, the same budget as one Raspberry Pi RP2040 PIO block.
+Polyglot has **four identical cores** (`AW=8`), each with its own **256 x 24-bit** instruction bank (`0x400 + 0x100*core`), giving 1,024 instructions total.
 Each core is a tiny processor whose only job is to move bits between pins and
 FIFOs at exactly the right clock cycle.
 
 ## Execution model (the timing contract)
 
-* Each core advances on a **tick**, produced by its own 16-bit integer clock
+- Each core advances on a **tick**, produced by its own 16-bit integer clock
   divider (`CLKDIV`; 0 or 1 = every system clock).
-* **Every instruction takes exactly `1 + delay` ticks**, where `delay` (0..31)
+- **Every instruction takes exactly `1 + delay` ticks**, where `delay` (0..31)
   is encoded in the instruction, unless it **stalls**.
-* Only five things can stall, and while stalled nothing changes except the
+- Only five things can stall, and while stalled nothing changes except the
   side-set pins: `WAIT` (condition false), blocking `PULL` on an empty TX FIFO,
   blocking `PUSH` on a full RX FIFO, `OUT` with autopull on an empty FIFO, and
   `IN` with autopush into a full FIFO.
-* **Side-set** pins are written on every tick the instruction is presented,
+- **Side-set** pins are written on every tick the instruction is presented,
   including while it stalls. Side-set wins over a main-op write to the same pin.
-* The fetch is pipelined but invisible: a taken jump costs nothing extra.
-* Inputs pass a 2-flop synchroniser (2 cycles of fixed latency). Pin writes
+- The fetch is pipelined but invisible: a taken jump costs nothing extra.
+- Inputs pass a 2-flop synchroniser (2 cycles of fixed latency). Pin writes
   appear on the pads one cycle after the instruction executes.
 
 These rules are formally proven on the RTL (see [verification.md](verification.md)).
@@ -26,7 +26,7 @@ These rules are formally proven on the RTL (see [verification.md](verification.m
 
 | state | width | notes |
 |---|---|---|
-| `PC` | 5 | wraps from `WRAP_TOP` to `WRAP_BOT` for free |
+| `PC` | 8 | 256-word bank; `JMP` and wrap are in-page (128-word pages); `MOV`/`OUT` to `PC` and host `PC` writes are absolute |
 | `X`, `Y` | 16 | scratch / counters |
 | `ISR` + count | 16 + 0..16 | input shift register; pushes are **right-justified** |
 | `OSR` + count | 16 + 0..16 | output shift register; count 16 = empty |
@@ -71,7 +71,7 @@ instruction with no loss of delay bits). `side` = values for up to 3 side pins.
 
 | op | mnemonic | operands `[10:0]` |
 |---|---|---|
-| 0 | `JMP cond, addr` | `[10:7]` cond, `[6:0]` address in the core's own 128-word bank |
+| 0 | `JMP cond, addr` | `[10:7]` cond, `[6:0]` address in the current 128-word page |
 | 1 | `WAIT pol src idx` | `[10]` polarity, `[9:8]` source, `[4:0]` index |
 | 2 | `IN src, n` | `[10:8]` source, `[3:0]` bit count (0 = 16) |
 | 3 | `OUT dst, n` | `[10:8]` destination, `[3:0]` bit count |
