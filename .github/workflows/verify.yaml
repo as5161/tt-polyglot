@@ -38,6 +38,7 @@ jobs:
           mkdir -p $HOME/bin
           for t in yosys yosys-smtbmc yosys-abc; do printf '#!/bin/sh\nexec yowasp-%s "$@"\n' $t > $HOME/bin/$t; chmod +x $HOME/bin/$t; done
           echo "$HOME/bin" >> $GITHUB_PATH
+          yowasp-yosys --version
       - name: Prove (k-induction)
         run: |
           cd formal
