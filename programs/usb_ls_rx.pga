@@ -1,0 +1,74 @@
+; USB 1.1 low-speed (1.5 Mbit/s) packet receiver: SYNC lock, NRZI decode,
+; bit unstuffing and SE0 EOP detection in software.
+; ui0 = D+ (gpio 16), ui1 = D- (gpio 17).  B = 40 ticks/bit at 60 MHz.
+; Received packet bytes (PID + payload + CRC, excluding SYNC) are pushed
+; right-justified (LSB first) to RX FIFO.  Sets flag 2 on EOP (SE0).
+.program usb_ls_rx
+.clkdiv 1
+.in     ui0              ; pin0 = D+, pin1 = D-
+.jmp_pin ui0             ; D+ (1 in K state, 0 in J or SE0)
+.shift  out right        ; used with `mov osr, pins` + `out x, 2`
+.shift  in right autopush 8
+    set y, 3             ; mask {D-, D+} = 2'b11
+    set x, 2             ; idle J = {D-=1, D+=0}
+    wait 1 match         ; wait for idle J before arming
+.wrap_target
+sync_wait_k:
+    wait 1 gpio 16       ; 0: rising edge on D+ (start of K)
+    nop             [31] ; 1..32
+    nop             [26] ; 33..59 (1.5 bit times -> mid next bit)
+    jmp pin sync_done    ; 60: still K => mid SYNC bit 7 (K,K)
+    jmp sync_wait_k      ; else J => still in alternating K/J SYNC
+sync_done:
+    mov isr, null        ; 61: clear ISR
+    set y, 4        [31] ; 62..93: SYNC bit 7 was 1st '1' (5 left -> y=4)
+    nop             [5]  ; 94..99 -> enter state_k at tick 100 (mid PID bit 0)
+
+state_k:
+    mov osr, pins        ; 0: sample {D-, D+}
+    out x, 2             ; 1: x = {D-, D+}
+    jmp !x eop           ; 2: SE0 -> end of packet
+    jmp pin k_one        ; 3: D+==1 (K) -> '1' bit
+    in null, 1           ; 4: J -> '0' bit
+    set y, 5        [31] ; 5..36: reset ones counter
+    nop             [1]  ; 37..38
+    jmp state_j          ; 39 -> tick 40 at state_j
+k_one:
+    in x, 1              ; 4: x==1 -> shift '1' into ISR
+    jmp y-- k_one_ok     ; 5: <6 consecutive ones -> stay in K
+    set y, 5        [31] ; 6..37: 6th '1' -> skip stuffed '0' (K->J)
+    nop             [31] ; 38..69
+    nop             [8]  ; 70..78
+    jmp state_j          ; 79 -> tick 80 at state_j
+k_one_ok:
+    nop             [31] ; 6..37
+    nop                  ; 38
+    jmp state_k          ; 39 -> tick 40 at state_k
+
+state_j:
+    mov osr, pins        ; 0: sample {D-, D+}
+    out x, 2             ; 1: x = {D-, D+}
+    jmp !x eop           ; 2: SE0 -> end of packet
+    jmp pin j_zero       ; 3: D+==1 (K) -> '0' bit
+    set x, 1             ; 4: J -> '1' bit (x[0] = 1)
+    in x, 1              ; 5: shift '1' into ISR
+    jmp y-- j_one_ok     ; 6: <6 consecutive ones -> stay in J
+    set y, 5        [31] ; 7..38: 6th '1' -> skip stuffed '0' (J->K)
+    nop             [31] ; 39..70
+    nop             [7]  ; 71..78
+    jmp state_k          ; 79 -> tick 80 at state_k
+j_one_ok:
+    nop             [31] ; 7..38
+    jmp state_j          ; 39 -> tick 40 at state_j
+j_zero:
+    in null, 1           ; 4: shift '0' into ISR
+    set y, 5        [31] ; 5..36
+    nop             [1]  ; 37..38
+    jmp state_k          ; 39 -> tick 40 at state_k
+
+eop:
+    flag set 2           ; packet complete (SE0 seen)
+    set y, 3             ; mask {D-, D+}
+    set x, 2             ; wait for bus to return to idle J
+    wait 1 match
+.wrap
