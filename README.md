@@ -6,21 +6,22 @@ Polyglot is an open-source, general-purpose **protocol emulator ASIC** for the
 [Jane Street Protocol Emulator competition](https://tinytapeout.com/competitions/jane-street-tt-protocol-emulator/)
 on Tiny Tapeout (IHP 130 nm CMOS5L, 8x4 tiles).
 
-It contains **no UART, no SPI, no I2C**. It has three tiny cycle-exact
+It contains **no UART, no SPI, no I2C**. It has four tiny cycle-exact
 processors whose instructions are all about pins, shift registers and time.
 Every protocol is a program, so the chip can be taught protocols nobody
 planned for.
 
 ```
-              ┌────────────── 32 x 24-bit shared IMEM ─────────────┐
- RP2350 ─SPI─►│ host port: load / start / step / inject / FIFOs    │
-              └──┬────────────────┬────────────────┬───────────────┘
-           ┌─────▼─────┐    ┌─────▼─────┐    ┌─────▼─────┐   each: X, Y, ISR, OSR,
-           │  core 0   │    │  core 1   │    │  core 2   │   16-bit divider, CRC-16,
-           │ div  CRC  │    │ div  CRC  │    │ div  CRC  │   side-set, open-drain
-           │TX⇅RX FIFO │    │TX⇅RX FIFO │    │TX⇅RX FIFO │
-           └─────┬─────┘    └─────┬─────┘    └─────┬─────┘
-                 └──── 8 flags ── timer ── pin arbitration
+              ┌───────────────── Host SPI Port ───────────────────┐
+ RP2350 ─SPI─►│ load SRAMs / start / step / inject / FIFOs / dbg  │
+              └──┬────────────┬────────────┬────────────┬─────────┘
+           ┌─────▼────┐ ┌─────▼────┐ ┌─────▼────┐ ┌─────▼────┐  each core:
+           │  core 0  │ │  core 1  │ │  core 2  │ │  core 3  │  256x24 SRAM bank,
+           │ 256w RAM │ │ 256w RAM │ │ 256w RAM │ │ 256w RAM │  X, Y, ISR, OSR,
+           │ div  CRC │ │ div  CRC │ │ div  CRC │ │ div  CRC │  16-bit divider,
+           │ TX⇅RX    │ │ TX⇅RX    │ │ TX⇅RX    │ │ TX⇅RX    │  CRC-16, side-set,
+           └─────┬────┘ └─────┬────┘ └─────┬────┘ └─────┬────┘  open-drain
+                 └──────── 8 flags ── timer ── pin arbitration
                        ui[4:0]  uo[6:0]  uio[7:0] (bidirectional)
 ```
 
@@ -32,51 +33,63 @@ planned for.
 | Modbus RX | 9 | **hardware CRC-16/MODBUS** at line rate (one `.crc` line) |
 | SPI master | 11 | mode 0, full duplex, automatic chip-select |
 | I2C master | 19 | open-drain, **repeated START, clock stretching**, ACK/NACK |
+| 1-Wire | — | open-drain, reset/presence pulse, bit slots, hardware CRC-8 |
 | WS2812 / NeoPixel | 4 | *never planned*: exact 400/800 ns pulses |
 | 10BASE-T Manchester | 6 | *never planned*: differential, **10 Mbit/s at 60 MHz** |
 | USB 1.1 low-speed TX | 30 | *never planned*: NRZI, **bit stuffing**, EOP, all in software |
 
-Three can run at once. The test suite runs UART + SPI + a pulse meter
-written *inside the test* concurrently.
+Four cores can run concurrently on independent instruction banks (1,024 words total).
 
 ## What makes the architecture different
 
-* **A hard timing contract**: every instruction takes exactly `1 + delay`
+- **A hard timing contract**: every instruction takes exactly `1 + delay`
   ticks. Stalls change nothing but side-set pins. These properties are
   **formally proven** (unbounded k-induction), not just simulated.
-* **Free side-set**: up to 3 pins change in parallel with any instruction,
+- **Per-core SRAM banks**: 4 cores (`AW=8`), each with its own 256 x 24-bit
+  instruction bank in an IHP `256x32` SRAM macro (`0x400 + 0x100*core`).
+- **Free side-set**: up to 3 pins change in parallel with any instruction,
   with a per-instruction enable bit so no delay bits are sacrificed.
-* **Open-drain mode**: I2C, SMBus and 1-Wire with no extra instructions.
-* **`wait match`**: wait for a multi-pin pattern (`(pins & Y) == X`), for
+- **Open-drain mode**: I2C, SMBus and 1-Wire with no extra instructions.
+- **`wait match`**: wait for a multi-pin pattern (`(pins & Y) == X`), for
   example USB SE0 or bus-idle, in one instruction.
-* **Serial CRC engine per core** with programmable polynomial, fed for free
+- **Serial CRC engine per core** with programmable polynomial, fed for free
   by 1-bit shifts (Modbus, USB, CCITT, SMBus PEC, 1-Wire, CRC-5).
-* **Right-justified pushes**: bytes arrive as bytes, whatever the shift direction.
-* **`mov pins, !pins`**: one-instruction NRZI / toggle encoding.
-* **On-silicon debugger**: stop, single-step, inject any instruction, read
+- **Right-justified pushes**: bytes arrive as bytes, whatever the shift direction.
+- **`mov pins, !pins`**: one-instruction NRZI / toggle encoding.
+- **On-silicon debugger**: stop, single-step, inject any instruction, read
   X/Y/CRC/PC.
-* **Glitch-free host FIFO reads**: a word is consumed only after it has been
+- **Glitch-free host FIFO reads**: a word is consumed only after it has been
   completely clocked out.
 
 ## Verification (details: [docs/verification.md](docs/verification.md))
 
 | layer | result |
 |---|---|
-| lock-step co-simulation, RTL vs golden model, random programs + host traffic + pins, ~55 fields/cycle | **2.5 M cycles on final RTL, 0 mismatches**, 55/55 opcode bins |
+| lock-step co-simulation, RTL vs golden model, random programs + host traffic + pins, ~55 fields/cycle | **2.5 M cycles, 0 mismatches**, 55/55 opcode bins |
 | mutation testing of the checker | **21/21** injected bugs caught |
 | formal (SymbiYosys + Z3, unbounded) | timing contract, FIFO and SPI invariants **proven** (and found a latent SPI bug) |
-| protocol tests through the real SPI port (cocotb) | **10/10** |
-| same tests on the IHP gate-level netlist | **10/10** |
+| protocol tests through the real SPI port (cocotb) | passing on CI (`test` + `verify`) |
+| same tests on the IHP gate-level netlist | passing on CI (`gl_test`) |
 | Verilator `-Wall` lint | clean |
 
-## Physical (pre-layout, Yosys + IHP CMOS5L)
+## Physical (closed GDS, LibreLane + IHP SG13CMOS5L, 8x4 tiles)
 
-**v2 (branch v2-sram):** 4 cores, each with its own IHP 256x32 SRAM bank (128 words used today), 251,000 um^2 of logic in Yosys plus four 49,500 um^2 macros. Removing the 768-flop shared IMEM and its read muxes made 4 cores smaller than 3 were.
+Moving from a shared flop-based IMEM (v1) to four dedicated IHP `256x32` SRAM
+macros (v2) eliminated 768 instruction flops and their shared read muxes,
+allowing 4 cores with 1,024 total instruction words to close cleanly on an 8x4
+tile.
 
-v1: about 287,000 um^2 of cells and 2,162 flops in Yosys. The real LibreLane flow is about 1.65x larger. Full-flow runs showed the binding limit is horizontal routing on Metal3 (the only horizontal signal layer below Metal5): 4 cores with 64 words placed at 72% and could not route; 4 cores with 32 words placed at 45% but Metal3 demand was 104%; the shipped design (3 cores, 32 words) cuts another 19%. See [docs/verification.md](docs/verification.md#first-runs-through-the-real-tiny-tapeout-flow).
-Critical-path estimate (NLDM, x1 cells, before OpenROAD upsizing): 12.8 ns
-typical / 20 ns slow corner. The flow targets 50 MHz, and 60 MHz is expected
-at typical silicon.
+| metric | post-PnR result (`v4-both`) |
+|---|---|
+| DRC / LVS / antenna violations | **0 / 0 / 0** |
+| standard cells + macros | 34,183 cells + 4 SRAM macros (`52.5%` utilization) |
+| setup slack (slow 1.08 V / 125 C) | **+5.06 ns** (typ 1.20 V / 25 C: **+12.69 ns**) |
+| hold slack (slow / fast) | **+0.55 ns** / **+0.055 ns** (0 hold violations) |
+| max-cap / max-slew violations (slow) | **0** / **21** |
+| total power (typ) | **6.37 mW** |
+
+See [docs/verification.md](docs/verification.md) for the full routing and
+signal-integrity closure history.
 
 ## Quick start
 
