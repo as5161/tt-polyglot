@@ -642,19 +642,17 @@ async def test_usb_lowspeed_loopback(dut):
             chip.set_ui(0, _uo_bit(4))   # uo4 (D+) -> ui0
             chip.set_ui(1, _uo_bit(5))   # uo5 (D-) -> ui1
 
+    payload = bytes([0xFF, 0xFF])        # forces NRZI bit-stuffing
+    crc = usb_crc16(payload)
+    pkt = bytes([0x80, 0xC3]) + payload + bytes([crc & 0xFF, crc >> 8])
+    words = [pkt[i] | pkt[i + 1] << 8 for i in range(0, len(pkt), 2)]
+    await chip.push(0, *words)           # pre-fill TX FIFO before starting
+
     chip.set_ui(0, 0)
     chip.set_ui(1, 1)  # idle J
     loop = cocotb.start_soon(wire_usb())
     try:
         await chip.start(0x3)
-        await ClockCycles(dut.clk, 60)
-
-        payload = bytes([0xFF, 0xFF])    # forces NRZI bit-stuffing
-        crc = usb_crc16(payload)
-        pkt = bytes([0x80, 0xC3]) + payload + bytes([crc & 0xFF, crc >> 8])
-        words = [pkt[i] | pkt[i + 1] << 8 for i in range(0, len(pkt), 2)]
-        await chip.push(0, *words)
-
         got = await chip.pop_n(1, len(pkt) - 1)  # RX strips SYNC (0x80)
         assert bytes(got) == pkt[1:], [hex(b) for b in got]
 
@@ -663,7 +661,7 @@ async def test_usb_lowspeed_loopback(dut):
         assert (flags >> 1) & 1, f"TX done flag not set: {hex(flags)}"
         assert (flags >> 2) & 1, f"RX EOP flag not set: {hex(flags)}"
     finally:
-        loop.kill()
+        loop.cancel()
 
 
 @cocotb.test()
@@ -704,18 +702,20 @@ async def test_four_cores_and_256w_bank(dut):
     await chip.write(H.creg(3, 1), 6 << 7)   # WRAP_BOT=0, WRAP_TOP=6
     await chip.write(H.creg(3, H.R_PC), 0)   # start core 3 at PC = 0x00
 
+    await chip.push(2, 0xA5A5)               # pre-fill WS2812 before starting
+    await chip.push(3, 0x10, 0x20, 0x30)
+
     spi_log = []
     cocotb.start_soon(spi_slave(dut, [0x11, 0x22], spi_log))
-    uart_got = []
-    mon = cocotb.start_soon(uart_rx_monitor(dut, 0, 16, 3, uart_got))
     ws_tr = []
     rec = cocotb.start_soon(record(dut, 12 * 16 + 1500, lambda o: (o >> 1) & 1, ws_tr))
 
+    await chip.start(0xF)                    # uart_tx drives uo0 idle high
+
+    uart_got = []
+    mon = cocotb.start_soon(uart_rx_monitor(dut, 0, 16, 3, uart_got))
     await chip.push(0, *b"4C!")
     await chip.push(1, 0x55, 0xAA)
-    await chip.push(2, 0xA5A5)
-    await chip.push(3, 0x10, 0x20, 0x30)
-    await chip.start(0xF)
 
     spi_rx = await chip.pop_n(1, 2)
     pg_rx = await chip.pop_n(3, 3)
