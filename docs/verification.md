@@ -139,7 +139,7 @@ configure, start. Independent Python protocol models then check the pins:
 | USB low-speed loopback | on-chip Core 0 (`usb_ls_tx`) wired to Core 1 (`usb_ls_rx`), NRZI bit-stuffing, CRC-16/USB, TX done and RX EOP flags |
 | four cores + 256w bank | all 4 cores running concurrently (UART TX, SPI master, WS2812, and a 256-word Page 0 <-> Page 1 jump program on Core 3) |
 
-In addition, five standalone device-model tests in `test/proto/` run in CI
+In addition, six standalone device-model tests in `test/proto/` run in CI
 against the cycle-accurate golden model:
 
 | test (`test/proto/`) | checks |
@@ -149,6 +149,7 @@ against the cycle-accurate golden model:
 | `test_i2c_target.py` | reactive I2C target (`0x42`): multi-byte write ACK, wrong-address NACK + recovery, write + repeated START + 2-byte read, and live hardware clock stretching (155 cycles on empty TX) |
 | `test_usb_ls_rx.py` | independent Python USB-LS TX (ACK, IN token, DATA0 with bit-stuffing + CRC-16/USB) plus Core 0 TX -> Core 1 RX loopback |
 | `test_four_cores.py` | all 4 cores running simultaneously (SPI master, I2C target, 1-Wire master, and Core 3 crossing Page 0 <-> Page 1 in its 256-word bank) |
+| `test_can.py` | CAN 2.0A TX at 500 kbit/s: 5-bit stuffing, hardware CRC-15, ACK/NACK slot detection, bitwise arbitration loss and recovery |
 
 ### Bugs found by the protocol tests
 

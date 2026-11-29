@@ -25,7 +25,7 @@ planned for.
                        ui[4:0]  uo[6:0]  uio[7:0] (bidirectional)
 ```
 
-## What it speaks today (12 programs in `programs/`, all tested)
+## What it speaks today (13 programs in `programs/`, all tested)
 
 | protocol | words | notes |
 |---|---|---|
@@ -37,6 +37,7 @@ planned for.
 | WS2812 / NeoPixel | 4 | *never planned*: exact 400/800 ns pulses |
 | 10BASE-T Manchester | 6 | *never planned*: differential, **10 Mbit/s at 60 MHz** |
 | USB 1.1 low-speed TX / RX | 30 / 49 | *never planned*: NRZI, **bit stuffing/unstuffing**, SE0 EOP, on-chip TX-to-RX loopback |
+| CAN 2.0A TX | 122 | *never planned*: open-drain **bitwise arbitration**, 5-bit stuffing, **hardware CRC-15**, ACK/NACK (500 kbit/s at 60 MHz) |
 
 Four cores run concurrently on independent 256-word SRAM banks (1,024 words
 total). Both `i2c_target` (79 words) and `usb_ls_rx` (49 words) fit comfortably
@@ -72,7 +73,7 @@ in a single core's bank, and the test suite runs all four cores simultaneously
 | mutation testing of the checker | **21/21** injected bugs caught |
 | formal (SymbiYosys + Z3, unbounded) | timing contract, FIFO and SPI invariants **proven** (and found a latent SPI bug) |
 | protocol tests through the real SPI port (cocotb, RTL) | **12/12** (includes USB-LS TX->RX loopback & 4-core + 256w page crossing) |
-| protocol device-model suite (golden model) | **5/5** (1-Wire, SPI target, I2C target, USB-LS RX, 4-core simultaneous) |
+| protocol device-model suite (golden model) | **6/6** (1-Wire, SPI target, I2C target, USB-LS RX, CAN 2.0A TX, 4-core simultaneous) |
 | same cocotb suite on the IHP gate-level netlist | passing on CI (`gl_test`) |
 | Verilator `-Wall` lint | clean |
 

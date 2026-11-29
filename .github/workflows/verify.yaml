@@ -14,12 +14,13 @@ jobs:
         run: python3 test/cosim/run_cosim.py --seeds 100 --cycles 4000 --cov
       - name: Mutation testing (every injected bug must be caught)
         run: python3 test/cosim/mutate.py 30
-      - name: Protocol device-model tests (1-Wire, SPI target, I2C target, USB-LS RX, 4-core)
+      - name: Protocol device-model tests (1-Wire, SPI target, I2C target, USB-LS RX, CAN TX, 4-core)
         run: |
           python3 test/proto/test_onewire.py
           python3 test/proto/test_spi_target.py
           python3 test/proto/test_i2c_target.py
           python3 test/proto/test_usb_ls_rx.py
+          python3 test/proto/test_can.py
           python3 test/proto/test_four_cores.py
       - name: SRAM bank model vs the IHP SRAM's own Verilog model (lock-step)
         run: |
