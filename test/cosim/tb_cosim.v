@@ -25,8 +25,8 @@ module tb_cosim;
 `define CORE(i) u.g_core[i].u_core.pc, u.g_core[i].u_core.x, u.g_core[i].u_core.y, \
   u.g_core[i].u_core.isr, u.g_core[i].u_core.osr, u.g_core[i].u_core.crc, \
   u.g_core[i].u_core.isr_cnt, u.g_core[i].u_core.osr_cnt, u.g_core[i].u_core.dly, \
-  u.g_core[i].u_tx.cnt, u.g_core[i].u_rx.cnt, u.g_core[i].exec_pend, \
-  (u.g_core[i].u_rx.empty ? 16'h0 : u.g_core[i].u_rx.rdata), u.g_core[i].bank_q[23:0]
+  u.g_core[i].u_fifos.tx_cnt, u.g_core[i].u_fifos.rx_cnt, u.g_core[i].exec_pend, \
+  (u.g_core[i].u_fifos.rx_empty ? 16'h0 : u.g_core[i].u_fifos.rx_rdata), u.g_core[i].bank_q[23:0]
 
   initial begin
     if (!$value$plusargs("N=%d", n)) n = 1000;

@@ -76,7 +76,8 @@ class Program:
         self.origin = 0
         self.wrap_bot = None
         self.wrap_top = None
-        self.cfg = dict(clkdiv=0, jmp_pin=0, side_pindir=0, od=0, out_dir=0, in_dir=0,
+        self.cfg = dict(clkdiv=0, clkfrac=0, dpll_mode=0, fifo_join=0,
+                        jmp_pin=0, side_pindir=0, od=0, out_dir=0, in_dir=0,
                         autopull=0, autopush=0, pull_th=0, push_th=0, crc_src=0,
                         crc_reflect=0, out_base=0, out_cnt=0, set_base=0, set_cnt=0,
                         in_base=0, side_base=0, side_cnt=0, poly=0)
@@ -89,11 +90,12 @@ class Program:
         wb = (o + (self.wrap_bot if self.wrap_bot is not None else 0)) % PAGE_WORDS
         wt = (o + (self.wrap_top if self.wrap_top is not None else len(self.words) - 1)) % PAGE_WORDS
         return {
-            0: c["clkdiv"],
-            1: wb | wt << 7 | c["jmp_pin"] << 14 | c["side_pindir"] << 19 | c["od"] << 20,
+            0: (c["clkdiv"] & 0xFFFF) | ((c["clkfrac"] & 0xFF) << 16),
+            1: (wb | wt << 7 | c["jmp_pin"] << 14 | c["side_pindir"] << 19 |
+                c["od"] << 20 | (c["dpll_mode"] & 3) << 21),
             2: (c["out_dir"] | c["in_dir"] << 1 | c["autopull"] << 2 | c["autopush"] << 3 |
                 c["pull_th"] << 4 | c["push_th"] << 9 | c["crc_src"] << 14 |
-                c["crc_reflect"] << 16),
+                c["crc_reflect"] << 16 | (c["fifo_join"] & 3) << 17),
             3: c["out_base"] | c["out_cnt"] << 5 | c["set_base"] << 10 | c["set_cnt"] << 15,
             4: c["in_base"] | c["side_base"] << 5 | c["side_cnt"] << 10,
         }
@@ -181,7 +183,30 @@ def _directive(prog, line, defines, pc):
         if prog.wrap_bot is None:
             prog.wrap_bot = 0
     elif d == ".clkdiv":
-        c["clkdiv"] = n(1)
+        if "." in t[1]:
+            f = float(t[1])
+            iv = int(f)
+            fv = int(round((f - iv) * 256))
+            if fv == 256:
+                iv += 1
+                fv = 0
+            c["clkdiv"], c["clkfrac"] = iv & 0xFFFF, fv & 0xFF
+        else:
+            c["clkdiv"] = n(1) & 0xFFFF
+            if len(t) > 2:
+                c["clkfrac"] = n(2) & 0xFF
+    elif d == ".dpll":
+        modes = {"off": 0, "none": 0, "falling": 1, "fall": 1, "rising": 2, "rise": 2, "both": 3}
+        k = t[1].lower()
+        if k not in modes:
+            raise AsmError(f"bad .dpll mode '{k}' (use off|falling|rising|both)")
+        c["dpll_mode"] = modes[k]
+    elif d == ".fifo_join":
+        modes = {"none": 0, "split": 0, "tx": 1, "rx": 2}
+        k = t[1].lower()
+        if k not in modes:
+            raise AsmError(f"bad .fifo_join mode '{k}' (use none|tx|rx)")
+        c["fifo_join"] = modes[k]
     elif d == ".out":
         c["out_base"], c["out_cnt"] = n(1), n(2)
     elif d == ".set":
