@@ -894,7 +894,7 @@ async def test_fifo_joining(dut):
         .fifo_join rx
           set x, 1
         loop:
-          mov isr, x
+          in x, 16
           push block
           add x, 1
           jmp loop
