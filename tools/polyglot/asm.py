@@ -388,13 +388,18 @@ def load_file(path):
     with open(path) as f:
         return assemble(f.read(), name=path)
 
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Polyglot assembler")
     ap.add_argument("src")
     ap.add_argument("-o", "--output")
     ap.add_argument("--origin", type=int)
     ap.add_argument("--hex", action="store_true", help="print hex words")
+    ap.add_argument("--check-timing", action="store_true",
+                    help="run static branch cycle-count and loop timing analysis")
+    ap.add_argument("--clock", type=float, default=50e6,
+                    help="system clock in Hz for timing report (default: 50e6)")
+    ap.add_argument("--strict", action="store_true",
+                    help="exit non-zero on timing warnings/errors")
     ns = ap.parse_args(argv)
     try:
         p = load_file(ns.src)
@@ -403,6 +408,14 @@ def main(argv=None):
         return 1
     if ns.origin is not None:
         p.origin = ns.origin
+    if ns.check_timing:
+        from polyglot.timing import analyze, format_report
+        rep = analyze(p, clock_hz=ns.clock)
+        print(format_report(rep))
+        if rep["errors"] or (ns.strict and rep["warnings"]):
+            return 1
+        if not ns.hex and not ns.output:
+            return 0
     if ns.hex or not ns.output:
         for i, w in enumerate(p.relocated(p.origin)):
             print(f"{p.origin + i:02x}: {w:06x}   {disassemble(w)}")
