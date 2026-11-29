@@ -23,6 +23,7 @@ import json
 
 R_CTRL, R_STEP, R_FLAGS, R_FIFOSTAT, R_PINS, R_ID = 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5
 R_POLY = 0xA8
+R_DBG_X, R_DBG_Y, R_DBG_CRC = 0xAC, 0xB0, 0xB4
 CHIP_ID = 0x504702
 IMEM_WORDS = 256          # words per core bank (two 128-word pages)
 PAGE_WORDS = 128          # JMP and wrap are in-page: a program must not cross a page
@@ -31,6 +32,54 @@ BANK_BASE = 0x400         # IMEM of core c: BANK_BASE + 0x100 * c
 
 def creg(core, n):
     return 0x80 + 8 * core + n
+
+
+def i2c_word(byte, start=False, stop=False, ack=1):
+    """Pack one 16-bit TX word for programs/i2c_master.pga."""
+    return (int(start) << 15) | (int(stop) << 14) | (((byte << 1) | (ack & 1)) << 5)
+
+
+def usb_crc16(data):
+    """CRC-16/USB over payload bytes (inverted, reflected 0xA001)."""
+    crc = 0xFFFF
+    for b in data:
+        crc ^= b
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0xA001 if (crc & 1) else (crc >> 1)
+    return crc ^ 0xFFFF
+
+
+def pack_usb_ls(pid, payload=b""):
+    """Pack SYNC (0x80) + PID + payload (+ CRC-16/USB for DATA0/DATA1) into
+    16-bit little-endian TX words for programs/usb_ls_tx.pga."""
+    pkt = bytearray([0x80, pid & 0xFF])
+    pkt.extend(payload)
+    if pid in (0xC3, 0x4B):  # DATA0 / DATA1
+        crc = usb_crc16(payload)
+        pkt.append(crc & 0xFF)
+        pkt.append((crc >> 8) & 0xFF)
+    if len(pkt) & 1:
+        pkt.append(0)
+    return [pkt[i] | (pkt[i + 1] << 8) for i in range(0, len(pkt), 2)]
+
+
+def pack_can_frame(arb_id, data=b""):
+    """Pack a CAN 2.0A data frame into TX words for programs/can_tx.pga.
+    Hardware computes CRC-15, 5-bit stuffing, and ACK slot automatically."""
+    bits = [(arb_id >> i) & 1 for i in range(10, -1, -1)]
+    bits += [0, 0, 0] + [(len(data) >> i) & 1 for i in range(3, -1, -1)]
+    for b in data:
+        bits += [(b >> i) & 1 for i in range(7, -1, -1)]
+    words = [len(bits) - 1]
+    for i in range(0, len(bits), 16):
+        chunk = bits[i:i + 16]
+        if len(chunk) < 16:
+            chunk = chunk + [0] * (16 - len(chunk))
+        w = 0
+        for b in chunk:
+            w = (w << 1) | b
+        words.append(w)
+    return words
 
 
 class Polyglot:
@@ -149,3 +198,17 @@ class Polyglot:
 
     def flags(self):
         return self.read(R_FLAGS)
+
+    def clear_flags(self, value=0):
+        self.write(R_FLAGS, value & 0xFF)
+
+    def crc(self, core):
+        return self.read(R_DBG_CRC + core) & 0xFFFF
+
+    def send_can(self, core, arb_id, data=b""):
+        """Queue a CAN 2.0A data frame on a core running can_tx.pga."""
+        self.push(core, *pack_can_frame(arb_id, data))
+
+    def send_usb_ls(self, core, pid, payload=b""):
+        """Queue a USB 1.1 low-speed packet on a core running usb_ls_tx.pga."""
+        self.push(core, *pack_usb_ls(pid, payload))
