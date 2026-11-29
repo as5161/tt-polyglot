@@ -25,20 +25,23 @@ planned for.
                        ui[4:0]  uo[6:0]  uio[7:0] (bidirectional)
 ```
 
-## What it speaks today (all in `programs/`, all tested)
+## What it speaks today (12 programs in `programs/`, all tested)
 
 | protocol | words | notes |
 |---|---|---|
 | UART TX / RX | 4 / 8 | 8N1, any baud via divider, framing-error flag |
 | Modbus RX | 9 | **hardware CRC-16/MODBUS** at line rate (one `.crc` line) |
-| SPI master | 11 | mode 0, full duplex, automatic chip-select |
-| I2C master | 19 | open-drain, **repeated START, clock stretching**, ACK/NACK |
-| 1-Wire | — | open-drain, reset/presence pulse, bit slots, hardware CRC-8 |
+| SPI master / target | 11 / 25 | mode 0, full duplex, auto CS_n, reactive target with MISO tri-state |
+| I2C master / target | 19 / 79 | open-drain, **repeated START, hardware clock stretching**, ACK/NACK |
+| 1-Wire master | 22 | open-drain, reset/presence pulse, bit slots |
 | WS2812 / NeoPixel | 4 | *never planned*: exact 400/800 ns pulses |
 | 10BASE-T Manchester | 6 | *never planned*: differential, **10 Mbit/s at 60 MHz** |
-| USB 1.1 low-speed TX | 30 | *never planned*: NRZI, **bit stuffing**, EOP, all in software |
+| USB 1.1 low-speed TX / RX | 30 / 49 | *never planned*: NRZI, **bit stuffing/unstuffing**, SE0 EOP, on-chip TX-to-RX loopback |
 
-Four cores can run concurrently on independent instruction banks (1,024 words total).
+Four cores run concurrently on independent 256-word SRAM banks (1,024 words
+total). Both `i2c_target` (79 words) and `usb_ls_rx` (49 words) fit comfortably
+in a single core's bank, and the test suite runs all four cores simultaneously
+(including a 256-word Page 0 <-> Page 1 crossing test).
 
 ## What makes the architecture different
 
@@ -51,7 +54,7 @@ Four cores can run concurrently on independent instruction banks (1,024 words to
   with a per-instruction enable bit so no delay bits are sacrificed.
 - **Open-drain mode**: I2C, SMBus and 1-Wire with no extra instructions.
 - **`wait match`**: wait for a multi-pin pattern (`(pins & Y) == X`), for
-  example USB SE0 or bus-idle, in one instruction.
+  example USB SE0, I2C START/STOP, or SPI `{CS_n, SCK}`, in one instruction.
 - **Serial CRC engine per core** with programmable polynomial, fed for free
   by 1-bit shifts (Modbus, USB, CCITT, SMBus PEC, 1-Wire, CRC-5).
 - **Right-justified pushes**: bytes arrive as bytes, whatever the shift direction.
@@ -68,8 +71,9 @@ Four cores can run concurrently on independent instruction banks (1,024 words to
 | lock-step co-simulation, RTL vs golden model, random programs + host traffic + pins, ~55 fields/cycle | **2.5 M cycles, 0 mismatches**, 55/55 opcode bins |
 | mutation testing of the checker | **21/21** injected bugs caught |
 | formal (SymbiYosys + Z3, unbounded) | timing contract, FIFO and SPI invariants **proven** (and found a latent SPI bug) |
-| protocol tests through the real SPI port (cocotb) | passing on CI (`test` + `verify`) |
-| same tests on the IHP gate-level netlist | passing on CI (`gl_test`) |
+| protocol tests through the real SPI port (cocotb, RTL) | **12/12** (includes USB-LS TX->RX loopback & 4-core + 256w page crossing) |
+| protocol device-model suite (golden model) | **5/5** (1-Wire, SPI target, I2C target, USB-LS RX, 4-core simultaneous) |
+| same cocotb suite on the IHP gate-level netlist | passing on CI (`gl_test`) |
 | Verilator `-Wall` lint | clean |
 
 ## Physical (closed GDS, LibreLane + IHP SG13CMOS5L, 8x4 tiles)
@@ -98,7 +102,7 @@ pip install cocotb pytest                          # + iverilog
 cd tools
 python -m polyglot.asm ../programs/uart_tx.pga     # listing
 python -m polyglot.run ../programs/uart_tx.pga --push 0x48,0x69 --vcd uart.vcd   # simulate, no hardware
-cd ../test && make                                 # protocol tests on the RTL
+cd ../test && make                                 # 12 cocotb protocol tests on the RTL
 python3 cosim/run_cosim.py --seeds 50 --cov        # co-simulation
 ```
 
@@ -111,8 +115,8 @@ On the demo board: `firmware/polyglot_mp.py` (MicroPython, RP2350).
 | `src/` | RTL: `pg_core.v` (core), `pg_cluster.v` (banks, FIFOs, pins, registers), `pg_bank.v` (SRAM bank), `pg_host_spi.v`, `pg_fifo.v`, `project.v` (top) |
 | `librelane_plugin_polyglot.py`, `flow/`, `src/pdn_cfg.tcl` | SRAM power-stripe and pin-diode flow steps, adapted (Apache-2.0) from kdp1965/ihp-um-janestreet-prism via josusanmartin/wirelingo |
 | `tools/polyglot/` | assembler (`asm.py`), cycle-accurate golden model (`sim.py`), simulator CLI (`run.py`), host driver (`host.py`) |
-| `programs/` | example programs |
-| `test/` | cocotb protocol tests, `cosim/` co-simulation and mutation testing |
+| `programs/` | 12 example protocol programs |
+| `test/` | cocotb protocol tests, `proto/` device-model tests, `cosim/` co-simulation and mutation testing |
 | `formal/` | SymbiYosys proofs |
 | `synth/`, `tools/gl/` | area / netlist / timing estimation, gate-level model helper |
 | `firmware/` | RP2350 MicroPython host driver |
