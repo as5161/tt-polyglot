@@ -735,3 +735,119 @@ async def test_four_cores_and_256w_bank(dut):
             n = 0
     bits = [1 if h >= 6 else 0 for h in highs]
     assert int("".join(map(str, bits[:16])), 2) == 0xA5A5, bits
+
+def _can_crc15(bits):
+    crc = 0
+    for b in bits:
+        fb = ((crc >> 14) & 1) ^ b
+        crc = ((crc << 1) & 0x7FFF) ^ (0x4599 if fb else 0)
+    return crc
+
+
+def _can_pack(arb_id, data):
+    bits = [(arb_id >> i) & 1 for i in range(10, -1, -1)]
+    bits += [0, 0, 0] + [(len(data) >> i) & 1 for i in range(3, -1, -1)]
+    for b in data:
+        bits += [(b >> i) & 1 for i in range(7, -1, -1)]
+    words = [len(bits) - 1]
+    for i in range(0, len(bits), 16):
+        chunk = bits[i:i + 16] + [0] * max(0, 16 - len(bits[i:i + 16]))
+        w = 0
+        for b in chunk:
+            w = (w << 1) | b
+        words.append(w)
+    return words
+
+
+@cocotb.test()
+async def test_can_tx(dut):
+    """CAN 2.0A TX on uio7 (open-drain, 500 kbit/s): 5-bit stuffing, hardware
+    CRC-15, receiver ACK slot detection, and bitwise arbitration loss."""
+    BIT_CYC = 120  # clkdiv 5 * 24 ticks/bit
+    chip = await setup(dut)
+    dut.od_mask.value = 0x80
+    dut.uio_drv.value = 0xFF
+    await chip.load(prog("can_tx"), 0)
+
+    def _uio7():
+        s = str(dut.uio_in.value)
+        return 1 if s[len(s) - 1 - 7] == "1" else 0
+
+    async def can_rx_ack(dlc, out):
+        while _uio7() == 1:
+            await RisingEdge(dut.clk)
+        unstuffed, stuffed = [], 0
+        run_val, run_len = None, 0
+        need_total = 19 + 8 * dlc + 15
+        ack_start = ack_end = None
+        waiting_trail = False
+        next_sample = BIT_CYC // 2
+        t = 0
+        while True:
+            if ack_start is not None and ack_start <= t < ack_end:
+                dut.uio_drv.value = 0x7F  # drive dominant ACK
+            else:
+                dut.uio_drv.value = 0xFF
+            if t == next_sample and ack_start is None:
+                lvl = _uio7()
+                next_sample += BIT_CYC
+                if waiting_trail:
+                    stuffed += 1
+                    waiting_trail = False
+                    ack_start = t + BIT_CYC // 2 + BIT_CYC
+                    ack_end = ack_start + BIT_CYC
+                elif run_len == 5:
+                    assert lvl != run_val, f"CAN stuff error at bit {len(unstuffed)}"
+                    stuffed += 1
+                    run_val, run_len = lvl, 1
+                else:
+                    unstuffed.append(lvl)
+                    run_val, run_len = (lvl, run_len + 1) if lvl == run_val else (lvl, 1)
+                    if len(unstuffed) == need_total:
+                        if run_len == 5:
+                            waiting_trail = True
+                        else:
+                            ack_start = t + BIT_CYC // 2 + BIT_CYC
+                            ack_end = ack_start + BIT_CYC
+            if ack_end is not None and t >= ack_end + 8 * BIT_CYC:
+                dut.uio_drv.value = 0xFF
+                break
+            await RisingEdge(dut.clk)
+            t += 1
+        arb_id = sum(unstuffed[1 + k] << (10 - k) for k in range(11))
+        data = [sum(unstuffed[19 + 8 * j + k] << (7 - k) for k in range(8)) for j in range(dlc)]
+        rx_crc = sum(unstuffed[19 + 8 * dlc + k] << (14 - k) for k in range(15))
+        out.append((arb_id, data, rx_crc, _can_crc15(unstuffed[:19 + 8 * dlc]), stuffed))
+
+    # 1. Standard 2-byte frame with heavy bit-stuffing + hardware CRC-15 + ACK
+    words = _can_pack(0x123, [0x00, 0xFF])
+    await chip.push(0, *words)
+    rx_res = []
+    mon = cocotb.start_soon(can_rx_ack(2, rx_res))
+    await chip.start(1)
+    await mon
+    arb_id, data, rx_crc, exp_crc, stuffed = rx_res[0]
+    assert arb_id == 0x123 and data == [0x00, 0xFF], (hex(arb_id), data)
+    assert rx_crc == exp_crc and stuffed >= 3, (hex(rx_crc), hex(exp_crc), stuffed)
+    await ClockCycles(dut.clk, 200)
+    assert (await chip.read(H.R_FLAGS)) & (1 << 1), "CAN ACK flag 1 not set"
+
+    # 2. Bitwise arbitration loss (ID 0x123 loses to higher-priority ID 0x100)
+    await chip.write(H.R_CTRL, 0)
+    await chip.write(H.R_FLAGS, 0)
+    await chip.push(0, *_can_pack(0x123, [0xDE, 0xAD]))
+
+    async def contend_id(cid):
+        bits = [0] + [(cid >> i) & 1 for i in range(10, -1, -1)]
+        while _uio7() == 1:
+            await RisingEdge(dut.clk)
+        for b in bits:
+            dut.uio_drv.value = 0x7F if b == 0 else 0xFF
+            await ClockCycles(dut.clk, BIT_CYC)
+        dut.uio_drv.value = 0xFF
+
+    rival = cocotb.start_soon(contend_id(0x100))
+    await chip.start(1)
+    await rival
+    await ClockCycles(dut.clk, 400)
+    assert (await chip.read(H.R_FLAGS)) & (1 << 3), "CAN arbitration-loss flag 3 not set"
