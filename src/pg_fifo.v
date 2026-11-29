@@ -108,49 +108,48 @@ module pg_fifo_pair #(
   assign rx_full  = join_tx ? 1'b1 : (join_rx ? (rx_cnt == 4'd8) : (rx_cnt == 4'd4));
   assign rx_level = join_tx ? 3'd0 : (rx_cnt[3] ? 3'd7 : rx_cnt[2:0]);
 
-  wire [2:0] tx_raddr = join_tx ? tx_rp : {1'b0, tx_rp[1:0]};
-  wire [2:0] rx_raddr = join_rx ? rx_rp : {1'b1, rx_rp[1:0]};
-
-  assign tx_rdata = (tx_raddr == 3'd0) ? mem0 : (tx_raddr == 3'd1) ? mem1 :
-                    (tx_raddr == 3'd2) ? mem2 : (tx_raddr == 3'd3) ? mem3 :
-                    (tx_raddr == 3'd4) ? mem4 : (tx_raddr == 3'd5) ? mem5 :
-                    (tx_raddr == 3'd6) ? mem6 : mem7;
-  assign rx_rdata = (rx_raddr == 3'd0) ? mem0 : (rx_raddr == 3'd1) ? mem1 :
-                    (rx_raddr == 3'd2) ? mem2 : (rx_raddr == 3'd3) ? mem3 :
-                    (rx_raddr == 3'd4) ? mem4 : (rx_raddr == 3'd5) ? mem5 :
-                    (rx_raddr == 3'd6) ? mem6 : mem7;
-
   wire do_tx_push = tx_push & ~tx_full;
   wire do_tx_pop  = tx_pop  & ~tx_empty;
   wire do_rx_push = rx_push & ~rx_full;
   wire do_rx_pop  = rx_pop  & ~rx_empty;
 
-  wire [2:0] tx_waddr = join_tx ? tx_wp : {1'b0, tx_wp[1:0]};
-  wire [2:0] rx_waddr = join_rx ? rx_wp : {1'b1, rx_wp[1:0]};
+  // Bank A (mem0..3): owned by RX in join_rx, otherwise TX
+  wire [1:0]   ba_raddr = join_rx ? rx_rp[1:0] : tx_rp[1:0];
+  wire [1:0]   ba_waddr = join_rx ? rx_wp[1:0] : tx_wp[1:0];
+  wire [W-1:0] ba_wdata = join_rx ? rx_wdata   : tx_wdata;
+  wire         ba_we    = join_rx ? (do_rx_push & ~rx_wp[2])
+                                  : (do_tx_push & (~join_tx | ~tx_wp[2]));
+
+  // Bank B (mem4..7): owned by TX in join_tx, otherwise RX
+  wire [1:0]   bb_raddr = join_tx ? tx_rp[1:0] : rx_rp[1:0];
+  wire [1:0]   bb_waddr = join_tx ? tx_wp[1:0] : rx_wp[1:0];
+  wire [W-1:0] bb_wdata = join_tx ? tx_wdata   : rx_wdata;
+  wire         bb_we    = join_tx ? (do_tx_push &  tx_wp[2])
+                                  : (do_rx_push & (~join_rx |  rx_wp[2]));
+
+  wire [W-1:0] ba_rdata = (ba_raddr == 2'd0) ? mem0 : (ba_raddr == 2'd1) ? mem1 :
+                          (ba_raddr == 2'd2) ? mem2 : mem3;
+  wire [W-1:0] bb_rdata = (bb_raddr == 2'd0) ? mem4 : (bb_raddr == 2'd1) ? mem5 :
+                          (bb_raddr == 2'd2) ? mem6 : mem7;
+
+  assign tx_rdata = (join_tx &  tx_rp[2]) ? bb_rdata : ba_rdata;
+  assign rx_rdata = (join_rx & ~rx_rp[2]) ? ba_rdata : bb_rdata;
 
   always @(posedge clk) begin
-    if (do_tx_push) begin
-      case (tx_waddr)
-        3'd0: mem0 <= tx_wdata;
-        3'd1: mem1 <= tx_wdata;
-        3'd2: mem2 <= tx_wdata;
-        3'd3: mem3 <= tx_wdata;
-        3'd4: mem4 <= tx_wdata;
-        3'd5: mem5 <= tx_wdata;
-        3'd6: mem6 <= tx_wdata;
-        default: mem7 <= tx_wdata;
+    if (ba_we) begin
+      case (ba_waddr)
+        2'd0: mem0 <= ba_wdata;
+        2'd1: mem1 <= ba_wdata;
+        2'd2: mem2 <= ba_wdata;
+        default: mem3 <= ba_wdata;
       endcase
     end
-    if (do_rx_push) begin
-      case (rx_waddr)
-        3'd0: mem0 <= rx_wdata;
-        3'd1: mem1 <= rx_wdata;
-        3'd2: mem2 <= rx_wdata;
-        3'd3: mem3 <= rx_wdata;
-        3'd4: mem4 <= rx_wdata;
-        3'd5: mem5 <= rx_wdata;
-        3'd6: mem6 <= rx_wdata;
-        default: mem7 <= rx_wdata;
+    if (bb_we) begin
+      case (bb_waddr)
+        2'd0: mem4 <= bb_wdata;
+        2'd1: mem5 <= bb_wdata;
+        2'd2: mem6 <= bb_wdata;
+        default: mem7 <= bb_wdata;
       endcase
     end
   end
