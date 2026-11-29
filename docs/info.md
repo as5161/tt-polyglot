@@ -5,17 +5,23 @@ processors ("cores") whose instructions are all about pins, shift registers
 and time. A protocol is a program, not a circuit, so the chip can learn
 protocols that did not exist when it was made.
 
-- 4 cores (`AW=8`), each with its own 256-word instruction bank in an IHP SRAM macro (loaded over SPI, 1,024 instructions total)
-- every instruction takes exactly `1 + delay` ticks (delay 0..31), and each core has a 16-bit clock divider
+- 4 cores (`AW=8`), each with its own 256-word instruction bank in an IHP
+  `256x32` SRAM macro (loaded over SPI, 1,024 instructions total)
+- every instruction takes exactly `1 + delay` ticks (delay 0..31), and each
+  core has a 16-bit clock divider
 - per core: X/Y registers, 16-bit in/out shift registers with autopush/autopull,
   4-deep TX and RX FIFOs, a 16-bit serial CRC engine with programmable polynomial
 - side-set on up to 3 pins in parallel with any instruction, open-drain mode,
-  multi-pin pattern `wait`, NRZI-friendly `mov pins, !pins`, a free-running timer, 8 inter-core flags
-- host debug: single-step, instruction injection, register read-back
+  multi-pin pattern `wait`, NRZI-friendly `mov pins, !pins`, a free-running
+  timer, and 8 inter-core flags
+- host debug: single-step, instruction injection, register and CRC read-back
 
-Example programs: UART TX/RX, Modbus RX with hardware CRC, SPI master,
-I2C master (repeated start, clock stretching), 1-Wire, WS2812, 10 Mbit/s Manchester
-(10BASE-T style), and USB 1.1 low-speed TX with NRZI and bit stuffing.
+Example programs (13 in `programs/`): UART TX/RX, Modbus RX with hardware
+CRC-16, SPI master and reactive target, I2C master and reactive target
+(repeated START, hardware clock stretching), 1-Wire master, WS2812, 10 Mbit/s
+Manchester (10BASE-T style), USB 1.1 low-speed TX and RX (NRZI, bit stuffing,
+EOP), and CAN 2.0A TX (open-drain bitwise arbitration, 5-bit stuffing,
+hardware CRC-15, ACK/NACK).
 
 Full documentation: `docs/isa.md`, `docs/registers.md`, `docs/programming.md`,
 `docs/verification.md` in the repository.
@@ -24,16 +30,18 @@ Full documentation: `docs/isa.md`, `docs/registers.md`, `docs/programming.md`,
 
 1. Clock the project (50 MHz recommended; programs give `clkdiv` for 60 MHz).
 2. Pulse reset, then talk SPI mode 0 on `ui[7]`=CS_n, `ui[6]`=SCK (<= clk/8),
-   `ui[5]`=MOSI, `uo[7]`=MISO. Reading address `0xA5` returns `0x504701`.
-3. Assemble a program on a PC (`python -m polyglot.asm programs/uart_tx.pga`),
-   load it with `firmware/polyglot_mp.py` on the demo board's RP2350, start the core,
-   and push bytes. The UART appears on `uo[0]`.
+   `ui[5]`=MOSI, `uo[7]`=MISO. Reading address `0xA5` returns `0x504702`.
+3. Assemble a program on a PC (`python -m polyglot.asm programs/uart_tx.pga -o uart_tx.json`),
+   load it with `firmware/polyglot_mp.py` on the demo board's RP2350, start the
+   core, and push bytes. The UART output appears on `uo[0]`.
 
-The program must be reloaded after the project is deselected (state is lost).
+The program must be reloaded after the project is deselected (SRAM state is
+lost when power or selection is removed).
 
 ## External hardware
 
-Depends on the protocol: none for UART/SPI/WS2812 logic-level use. I2C
-and 1-Wire need pull-ups on the open-drain pins (e.g., `uio[4]`/`uio[5]`).
-USB needs a USB Pmod (level-shifting and series resistors), and 10BASE-T
-needs an Ethernet magnetics Pmod.
+Depends on the protocol: none for UART/SPI/WS2812 logic-level use. I2C,
+1-Wire, and CAN need pull-ups on the open-drain pins (e.g., `uio[4]`/`uio[5]`
+for I2C, `uio[7]` for CAN, or a CAN transceiver for bus-level signaling). USB
+needs a USB Pmod (level-shifting and series resistors), and 10BASE-T needs an
+Ethernet magnetics Pmod.

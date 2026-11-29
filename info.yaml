@@ -1,21 +1,15 @@
 # Tiny Tapeout project information
 project:
   title:        "Polyglot protocol emulator"      # Project title
-  author:       "Polyglot authors"      # Your name
-  discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "3-core cycle-exact programmable protocol engine (UART, SPI, I2C, WS2812, USB-LS, 10BASE-T Manchester)"
-  language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
-  clock_hz:     50000000       # Clock frequency in Hz (or 0 if not applicable)
+  author:       "Aamir Sohail"                    # Your name (or keep "Polyglot authors")
+  discord:      ""                                # Your discord username (optional, assigns Tapeout role)
+  description:  "4-core SRAM-backed cycle-exact programmable protocol engine (UART, SPI, I2C, 1-Wire, WS2812, USB-LS, CAN, 10BASE-T)"
+  language:     "Verilog"
+  clock_hz:     50000000
 
-  # How many tiles your design occupies? A single tile is about 202x155 uM.
-  tiles: "8x4"          # Valid values: 1x1, 1x2, 2x2, 3x2, 4x2, 6x2, 8x2, 3x4, 4x4, 5x4, 6x4 or 8x4
-
-  # Your top module name must start with "tt_um_". Make it unique by including your github username:
+  tiles: "8x4"
   top_module:  "tt_um_polyglot"
 
-  # List your project's source files here.
-  # Source files must be in ./src and you must list each source file separately, one per line.
-  # Don't forget to also update `PROJECT_SOURCES` in test/Makefile.
   source_files:
     - "project.v"
     - "pg_host_spi.v"
@@ -24,12 +18,10 @@ project:
     - "pg_fifo.v"
     - "pg_bank.v"
 
-# The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
-# This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
 pinout:
   # Inputs
-  ui[0]: "IN0 (pin 16, UART RX)"
-  ui[1]: "IN1 (pin 17)"
+  ui[0]: "IN0 (pin 16, UART RX / USB D+)"
+  ui[1]: "IN1 (pin 17, USB D-)"
   ui[2]: "IN2 (pin 18)"
   ui[3]: "IN3 (pin 19)"
   ui[4]: "IN4 (pin 20)"
@@ -55,7 +47,7 @@ pinout:
   uio[4]: "IO4 (pin 4, I2C SCL)"
   uio[5]: "IO5 (pin 5, I2C SDA)"
   uio[6]: "IO6 (pin 6)"
-  uio[7]: "IO7 (pin 7)"
+  uio[7]: "IO7 (pin 7, CAN)"
 
 # Do not change!
 yaml_version: 6
