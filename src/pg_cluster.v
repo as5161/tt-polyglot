@@ -173,6 +173,10 @@ module pg_cluster #(
       wire restart = w_ctrl && hwdata[4+c];
       wire divsync = w_ctrl && hwdata[8+c];
       wire fifoclr = w_ctrl && hwdata[12+c];
+      // Changing FIFO_JOIN re-maps the shared storage, so it empties both FIFOs
+      // (same cycle as the SHIFTCTRL write; the new mode starts from empty).
+      // Rewriting SHIFTCTRL with the same FIFO_JOIN keeps the contents.
+      wire join_chg = wsel && hn == 3'd2 && (hwdata[18:17] != fifo_join);
       wire step    = w_step && hwdata[c];
 
       wire jmp_val   = eff_pins[jmp_pin];
@@ -218,7 +222,7 @@ module pg_cluster #(
       wire host_fifo = sel && hn == 3'd5;
 
       pg_fifo_pair #(.W(16)) u_fifos (
-          .clk(clk), .rst_n(rst_n), .clr(fifoclr), .join_mode(fifo_join),
+          .clk(clk), .rst_n(rst_n), .clr(fifoclr | join_chg), .join_mode(fifo_join),
           .tx_push(hw_en && host_fifo), .tx_wdata(hwdata[15:0]),
           .tx_pop(tx_pop), .tx_rdata(tx_rdata),
           .tx_empty(tx_empty), .tx_full(tx_full), .tx_level(tx_level),

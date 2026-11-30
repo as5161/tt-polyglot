@@ -174,12 +174,16 @@ module pg_fifo_pair #(
 `ifdef FORMAL
   reg       f_init = 1'b1;
   reg [1:0] f_join_prev;
+  reg       f_clr_prev;
   always @(posedge clk) begin
     f_init      <= 1'b0;
     f_join_prev <= join_mode;
+    f_clr_prev  <= clr | !rst_n;
   end
   always @* if (f_init) assume (!rst_n);
-  always @* if (!f_init && rst_n && !clr) assume (join_mode == f_join_prev);
+  // Contract with pg_cluster: join_mode only changes on the edge after a
+  // clear (a FIFO_JOIN write asserts clr in the same cycle) or a reset.
+  always @* if (!f_init && !f_clr_prev) assume (join_mode == f_join_prev);
   always @* if (rst_n && !clr) begin
     if (join_tx) begin
       assert (tx_cnt <= 4'd8);
