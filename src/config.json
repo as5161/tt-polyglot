@@ -107,6 +107,8 @@
   "RUN_POST_GRT_DESIGN_REPAIR": true,
   "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 30,
   "GRT_DESIGN_REPAIR_MAX_CAP_PCT": 30,
+  "//wl": "Experiment: post-GRT repair also buffers wires longer than 400 um (SRAM input-pin slew).",
+  "GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH": 400,
 
   "//": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
   "//": "!!! DO NOT CHANGE ANYTHING BELOW THIS POINT !!!",
