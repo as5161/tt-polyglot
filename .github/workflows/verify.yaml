@@ -14,7 +14,7 @@ jobs:
         run: python3 test/cosim/run_cosim.py --seeds 100 --cycles 4000 --cov
       - name: Mutation testing (every injected bug must be caught)
         run: python3 test/cosim/mutate.py 30
-      - name: Protocol device-model tests (1-Wire, SPI target, I2C target, USB-LS RX, CAN TX, 4-core)
+      - name: Protocol device-model tests (1-Wire, SPI target, I2C target, USB-LS RX, CAN TX, 4-core, SWD, DShot600)
         run: |
           python3 test/proto/test_onewire.py
           python3 test/proto/test_spi_target.py
@@ -22,6 +22,8 @@ jobs:
           python3 test/proto/test_usb_ls_rx.py
           python3 test/proto/test_can.py
           python3 test/proto/test_four_cores.py
+          python3 test/proto/test_swd.py
+          python3 test/proto/test_dshot.py
       - name: SRAM bank model vs the IHP SRAM's own Verilog model (lock-step)
         run: |
           # the two model files from IHP-Open-PDK (Apache-2.0) at a pinned commit
@@ -48,7 +50,7 @@ jobs:
       - name: Prove (k-induction)
         run: |
           cd formal
-          for m in pg_core pg_fifo pg_host_spi; do yowasp-sby -f $m.sby; done
+          for m in pg_core pg_fifo pg_fifo_pair pg_host_spi; do yowasp-sby -f $m.sby; done
   asm:
     runs-on: ubuntu-24.04
     steps:

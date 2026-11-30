@@ -77,9 +77,103 @@ class Fifo:
         self.cnt += int(do_push) - int(do_pop)
 
 
+class _FifoView:
+    """View of the TX or RX side of a FifoPair, matching pg_fifo_pair."""
+
+    def __init__(self, pair, is_rx):
+        self._p = pair
+        self._rx = is_rx
+
+    @property
+    def cnt(self):
+        return self._p.rx_cnt if self._rx else self._p.tx_cnt
+
+    @property
+    def empty(self):
+        m = self._p.join_mode
+        if self._rx:
+            return True if m == 1 else (self._p.rx_cnt == 0)
+        return True if m == 2 else (self._p.tx_cnt == 0)
+
+    @property
+    def full(self):
+        m = self._p.join_mode
+        if self._rx:
+            return True if m == 1 else (self._p.rx_cnt == (8 if m == 2 else 4))
+        return True if m == 2 else (self._p.tx_cnt == (8 if m == 1 else 4))
+
+    @property
+    def level(self):
+        m = self._p.join_mode
+        if self._rx:
+            if m == 1:
+                return 0
+            return 7 if (self._p.rx_cnt & 8) else (self._p.rx_cnt & 7)
+        if m == 2:
+            return 0
+        return 7 if (self._p.tx_cnt & 8) else (self._p.tx_cnt & 7)
+
+    @property
+    def head(self):
+        m = self._p.join_mode
+        if self._rx:
+            addr = self._p.rx_rp if m == 2 else (4 | (self._p.rx_rp & 3))
+        else:
+            addr = self._p.tx_rp if m == 1 else (self._p.tx_rp & 3)
+        return self._p.mem[addr]
+
+
+class FifoPair:
+    """Joinable 4+4 / 8-TX / 8-RX FIFO pair, bit-exact with pg_fifo_pair."""
+
+    def __init__(self):
+        self.mem = [0] * 8
+        self.tx_rp = self.tx_wp = self.tx_cnt = 0
+        self.rx_rp = self.rx_wp = self.rx_cnt = 0
+        self.join_mode = 0
+        self.tx = _FifoView(self, False)
+        self.rx = _FifoView(self, True)
+
+    def update(self, clr, join_mode, tx_push, tx_wdata, tx_pop, rx_push, rx_wdata, rx_pop):
+        self.join_mode = join_mode
+        join_tx = (join_mode == 1)
+        join_rx = (join_mode == 2)
+        do_tx_push = bool(tx_push) and not self.tx.full
+        do_tx_pop = bool(tx_pop) and not self.tx.empty
+        do_rx_push = bool(rx_push) and not self.rx.full
+        do_rx_pop = bool(rx_pop) and not self.rx.empty
+
+        tx_waddr = self.tx_wp if join_tx else (self.tx_wp & 3)
+        rx_waddr = self.rx_wp if join_rx else (4 | (self.rx_wp & 3))
+        if do_tx_push:
+            self.mem[tx_waddr] = tx_wdata & M16
+        if do_rx_push:
+            self.mem[rx_waddr] = rx_wdata & M16
+
+        if clr:
+            self.tx_rp = self.tx_wp = self.tx_cnt = 0
+            self.rx_rp = self.rx_wp = self.rx_cnt = 0
+            return
+
+        if do_tx_push:
+            self.tx_wp = ((self.tx_wp + 1) & 7) if join_tx else ((self.tx_wp + 1) & 3)
+        if do_tx_pop:
+            self.tx_rp = ((self.tx_rp + 1) & 7) if join_tx else ((self.tx_rp + 1) & 3)
+        self.tx_cnt = (self.tx_cnt + int(do_tx_push) - int(do_tx_pop)) & 0xF
+
+        if do_rx_push:
+            self.rx_wp = ((self.rx_wp + 1) & 7) if join_rx else ((self.rx_wp + 1) & 3)
+        if do_rx_pop:
+            self.rx_rp = ((self.rx_rp + 1) & 7) if join_rx else ((self.rx_rp + 1) & 3)
+        self.rx_cnt = (self.rx_cnt + int(do_rx_push) - int(do_rx_pop)) & 0xF
+
+
 class CoreCfg:
     def __init__(self, aw):
         self.clkdiv = 0
+        self.clkfrac = 0
+        self.dpll_mode = 0
+        self.fifo_join = 0
         self.wrap_bot = 0
         self.wrap_top = (1 << min(aw, 7)) - 1   # 7-bit field (in-page when aw = 8)
         self.jmp_pin = 0
@@ -116,10 +210,14 @@ class Core:
         self.osr_cnt = 16
         self.dly = 0
         self.divcnt = 0
+        self.frac_acc = 0
+        self.frac_step = 0
+        self.jmp_pin_prev = 0
         self.exec_pend = 0
         self.exec_ir = 0
-        self.tx = Fifo()
-        self.rx = Fifo()
+        self.fifos = FifoPair()
+        self.tx = self.fifos.tx
+        self.rx = self.fifos.rx
         self.cov = None   # optional functional-coverage dict
 
     # ------------------------------------------------------------------
@@ -142,7 +240,7 @@ class Core:
         push_th = c.push_th or 16
         rin = rotr32(pins, c.in_base)
         osre = self.osr_cnt >= pull_th
-        tx_level, rx_level = self.tx.cnt, self.rx.cnt
+        tx_level, rx_level = self.tx.level, self.rx.level
         status = (flags << 8) | (rx_level << 3) | tx_level
         x, y, isr, osr, crc = self.x, self.y, self.isr, self.osr, self.crc
 
@@ -429,6 +527,12 @@ class Cluster:
         self.timer = 0
         self.pout = 0
         self.poe = 0
+        self.loopback = 0
+
+    def eff_pins(self, pins):
+        lb_val = ((~self.poe) | self.pout) & 0xFF
+        lo = (self.loopback & lb_val) | ((~self.loopback & 0xFF) & (pins & 0xFF))
+        return (pins & ~0xFF) | lo
 
     def imem_slot(self, addr):
         """(bank, word) if addr is an IMEM word, else None."""
@@ -453,12 +557,13 @@ class Cluster:
             c = core.cfg
             n = addr & 7
             if n == 0:
-                return c.clkdiv
+                return c.clkdiv | (c.clkfrac << 16)
             if n == 1:
-                return c.wrap_bot | (c.wrap_top << 7) | (c.jmp_pin << 14) | (c.side_pindir << 19) | (c.od << 20)
+                return (c.wrap_bot | (c.wrap_top << 7) | (c.jmp_pin << 14) |
+                        (c.side_pindir << 19) | (c.od << 20) | (c.dpll_mode << 21))
             if n == 2:
                 return (c.out_dir | c.in_dir << 1 | c.autopull << 2 | c.autopush << 3 | c.pull_th << 4 |
-                        c.push_th << 9 | c.crc_src << 14 | c.crc_reflect << 16)
+                        c.push_th << 9 | c.crc_src << 14 | c.crc_reflect << 16 | (c.fifo_join << 17))
             if n == 3:
                 return c.out_base | c.out_cnt << 5 | c.set_base << 10 | c.set_cnt << 15
             if n == 4:
@@ -467,7 +572,7 @@ class Cluster:
                 return 0 if core.rx.empty else (1 << 23) | core.rx.head
             if n == 6:
                 return core.pc
-            return (core.exec_pend << 7) | (core.rx.cnt << 3) | core.tx.cnt
+            return (core.exec_pend << 7) | (core.rx.level << 3) | core.tx.level
         if addr == 0xA0:
             return self.en
         if addr == 0xA2:
@@ -483,11 +588,13 @@ class Cluster:
                 v |= core.rx.empty << (12 + i)
             return v
         if addr == 0xA4:
-            return pins & 0xFFFFFF
+            return self.eff_pins(pins) & 0xFFFFFF
         if addr == 0xA5:
             return self.ID
         if addr == 0xA6:
             return self.timer
+        if addr == 0xA7:
+            return self.loopback
         if 0xA8 <= addr < 0xAC:
             return self.cores[addr & 3].cfg.poly if (addr & 3) < self.nc else 0
         if 0xAC <= addr < 0xB0:
@@ -503,7 +610,8 @@ class Cluster:
         rdata = self.read(haddr, pins)
         en_now = self.en
         w = lambda a: hw_en and haddr == a  # noqa: E731
-        w_ctrl, w_step, w_flags = w(0xA0), w(0xA1), w(0xA2)
+        w_ctrl, w_step, w_flags, w_loop = w(0xA0), w(0xA1), w(0xA2), w(0xA7)
+        epins = self.eff_pins(pins)
 
         effects = []
         for i, core in enumerate(self.cores):
@@ -511,7 +619,7 @@ class Cluster:
             div_tick = bool((self.en >> i) & 1) and core.divcnt == 0
             step = w_step and (hwdata >> i) & 1
             tick = bool(div_tick or step)
-            st = core.evaluate(tick, self.dout[i], pins, self.flags, self.timer)
+            st = core.evaluate(tick, self.dout[i], epins, self.flags, self.timer)
             effects.append(st)
 
         # flags & pins
@@ -529,24 +637,45 @@ class Cluster:
             restart = w_ctrl and (hwdata >> (4 + i)) & 1
             divsync = w_ctrl and (hwdata >> (8 + i)) & 1
             fifoclr = w_ctrl and (hwdata >> (12 + i)) & 1
+            # a FIFO_JOIN change empties both FIFOs (pg_cluster join_chg)
+            join_chg = w(base + 2) and ((hwdata >> 17) & 3) != c.fifo_join
             host_fifo = haddr == base + 5
-            core.tx.update(fifoclr, hw_en and host_fifo, hwdata, st["tx_pop"])
-            core.rx.update(fifoclr, st["rx_push"], st["rx_data"], hr_en and host_fifo)
+            core.fifos.update(
+                fifoclr or join_chg, c.fifo_join,
+                hw_en and host_fifo, hwdata, st["tx_pop"],
+                st["rx_push"], st["rx_data"], hr_en and host_fifo,
+            )
             # exec
             if w(base + 7):
                 core.exec_pend, core.exec_ir = 1, hwdata
             elif st["exec_done"] or restart:
                 core.exec_pend = 0
-            # divider
+            # divider / fractional accumulator / edge-sync DPLL
+            jmp_val = (epins >> c.jmp_pin) & 1
+            jmp_rise = jmp_val and not core.jmp_pin_prev
+            jmp_fall = (not jmp_val) and core.jmp_pin_prev
+            en_i = bool((self.en >> i) & 1)
+            dpll_sync = en_i and bool(((c.dpll_mode & 1) and jmp_fall) or ((c.dpll_mode & 2) and jmp_rise))
+            core.jmp_pin_prev = jmp_val
             div_m1 = 0 if c.clkdiv == 0 else c.clkdiv - 1
-            if divsync:
+            frac_sum = core.frac_acc + c.clkfrac
+            frac_carry = int(c.clkdiv != 0 and bool(frac_sum & 0x100))
+            eff_carry = frac_carry if core.divcnt == 0 else core.frac_step
+            div_lim = div_m1 + eff_carry
+            if divsync or dpll_sync:
                 core.divcnt = 0
-            elif (self.en >> i) & 1:
-                core.divcnt = 0 if core.divcnt >= div_m1 else core.divcnt + 1
+                core.frac_acc = 0
+                core.frac_step = 0
+            elif en_i:
+                if core.divcnt == 0:
+                    core.frac_acc = (frac_sum & 0xFF) if c.clkdiv != 0 else 0
+                    core.frac_step = frac_carry
+                core.divcnt = 0 if core.divcnt >= div_lim else ((core.divcnt + 1) & 0xFFFF)
             core.commit(st, w(base + 6), hwdata, restart)
             # config
             if w(base + 0):
                 c.clkdiv = hwdata & 0xFFFF
+                c.clkfrac = (hwdata >> 16) & 0xFF
             if w(base + 1):
                 am = (1 << min(self.aw, 7)) - 1
                 c.wrap_bot = hwdata & am
@@ -554,6 +683,7 @@ class Cluster:
                 c.jmp_pin = (hwdata >> 14) & 31
                 c.side_pindir = (hwdata >> 19) & 1
                 c.od = (hwdata >> 20) & 1
+                c.dpll_mode = (hwdata >> 21) & 3
             if w(base + 2):
                 c.out_dir = hwdata & 1
                 c.in_dir = (hwdata >> 1) & 1
@@ -563,6 +693,8 @@ class Cluster:
                 c.push_th = (hwdata >> 9) & 31
                 c.crc_src = (hwdata >> 14) & 3
                 c.crc_reflect = (hwdata >> 16) & 1
+                c.fifo_join = (hwdata >> 17) & 3
+                core.fifos.join_mode = c.fifo_join
             if w(base + 3):
                 c.out_base = hwdata & 31
                 c.out_cnt = (hwdata >> 5) & 31
@@ -590,6 +722,8 @@ class Cluster:
         if w_ctrl:
             self.en = hwdata & ((1 << self.nc) - 1)
         self.flags = (hwdata & 0xFF) if w_flags else ((self.flags & ~fclr) | fset) & 0xFF
+        if w_loop:
+            self.loopback = hwdata & 0xFF
         self.pout, self.poe = npout, npoe
         return rdata
 

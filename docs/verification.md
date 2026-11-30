@@ -87,8 +87,7 @@ The first run scored **17/19**. Two mutants survived:
 - *side-set vs. OUT priority swapped*: random pin bases rarely overlapped.
   Fix: a "side" seed mode that forces overlaps.
 
-After both fixes: **21/21 killed** (two more mutants were added for the
-fetch pipeline).
+After both fixes: **21/21 killed** (later expanded to **32/32** covering the fetch pipeline, fractional `clkdiv`, DPLL edge-sync, FIFO joining, and `R_LOOP`).
 
 ## 4. Formal verification
 
@@ -138,6 +137,7 @@ configure, start. Independent Python protocol models then check the pins:
 | bank ownership | running core's SRAM bank is protected from host writes/reads; accessible again once stopped |
 | USB low-speed loopback | on-chip Core 0 (`usb_ls_tx`) wired to Core 1 (`usb_ls_rx`), NRZI bit-stuffing, CRC-16/USB, TX done and RX EOP flags |
 | four cores + 256w bank | all 4 cores running concurrently (UART TX, SPI master, WS2812, and a 256-word Page 0 <-> Page 1 jump program on Core 3) |
+| v2.1 primitives (`clkdiv` frac, DPLL, FIFO join, `R_LOOP`) | fractional divider accuracy, edge-sync DPLL lock, 8-deep TX/RX FIFO join, `uio[7:0]` push-pull/open-drain loopback, and zero-jumper 8-byte UART TX->RX showcase |
 
 In addition, six standalone device-model tests in `test/proto/` run in CI
 against the cycle-accurate golden model:
@@ -169,7 +169,7 @@ against the cycle-accurate golden model:
 
 `synth/synth.ys` maps the design onto the IHP `sg13cmos5l` standard-cell
 library, and the **entire cocotb suite passes on the gate-level netlist**
-(12/12). Icarus 12 does not drive the `delayed_*` nets of the IHP cell
+(18/18). Icarus 12 does not drive the `delayed_*` nets of the IHP cell
 models, so `tools/gl/make_functional_models.sh` makes a functional copy for
 local runs. CI's `gl_test` job runs the full cocotb suite on the final
 LibreLane post-PnR netlist (including the IHP SRAM behavioral models).

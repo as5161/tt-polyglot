@@ -9,10 +9,11 @@
  *                          stopped (EN[c] = 0): writes are ignored and reads
  *                          return 0 while it runs.
  *   0x80+8c+n  per-core registers, c = 0..3:
- *        n=0 CLKDIV    [15:0]
- *        n=1 EXECCTRL  WRAP_BOT[6:0] WRAP_TOP[13:7] JMP_PIN[18:14] SIDE_PINDIR[19] OD[20]
+ *        n=0 CLKDIV    INT[15:0] FRAC[23:16]
+ *        n=1 EXECCTRL  WRAP_BOT[6:0] WRAP_TOP[13:7] JMP_PIN[18:14] SIDE_PINDIR[19]
+ *                      OD[20] DPLL_MODE[22:21]
  *        n=2 SHIFTCTRL OUT_DIR[0] IN_DIR[1] AUTOPULL[2] AUTOPUSH[3] PULL_TH[8:4]
- *                      PUSH_TH[13:9] CRC_SRC[15:14] CRC_REFLECT[16]
+ *                      PUSH_TH[13:9] CRC_SRC[15:14] CRC_REFLECT[16] FIFO_JOIN[18:17]
  *        n=3 PINCTRL   OUT_BASE[4:0] OUT_CNT[9:5] SET_BASE[14:10] SET_CNT[18:15]
  *        n=4 PINCTRL2  IN_BASE[4:0] SIDE_BASE[9:5] SIDE_CNT[11:10]
  *        n=5 FIFO      W: push TX FIFO   R: RX head {valid, 7'b0, data}; hr_en pops
@@ -83,6 +84,10 @@ module pg_cluster #(
   wire w_ctrl  = hw_en && page0 && ra == 8'hA0;
   wire w_step  = hw_en && page0 && ra == 8'hA1;
   wire w_flags = hw_en && page0 && ra == 8'hA2;
+  wire w_loop  = hw_en && page0 && ra == 8'hA7;
+  reg  [7:0]  loopback;
+  wire [7:0]  lb_val   = ~poe[7:0] | pout[7:0];
+  wire [31:0] eff_pins = {pins_in[31:8], (loopback & lb_val) | (~loopback & pins_in[7:0])};
 
   // ------------------------------------------------------------ per-core
   // The register map always has 4 core slots (NC may be 1..4).  Slots
@@ -108,6 +113,12 @@ module pg_cluster #(
       wire wsel = hw_en && sel;
 
       reg [15:0] clkdiv;
+      reg [7:0]  clkfrac;
+      reg [1:0]  dpll_mode;
+      reg [1:0]  fifo_join;
+      reg [7:0]  frac_acc;
+      reg        frac_step;
+      reg        jmp_pin_prev;
       reg [WW-1:0] wrap_bot, wrap_top;   // in-page (see pg_core: 7 bits when AW = 8)
       reg [4:0]  jmp_pin;
       reg        side_pindir, od;
@@ -127,21 +138,26 @@ module pg_cluster #(
 
       always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-          clkdiv <= 16'd0;  wrap_bot <= {WW{1'b0}};  wrap_top <= {WW{1'b1}};
+          clkdiv <= 16'd0;  clkfrac <= 8'd0;  dpll_mode <= 2'd0;  fifo_join <= 2'd0;
+          wrap_bot <= {WW{1'b0}};  wrap_top <= {WW{1'b1}};
           jmp_pin <= 5'd0;  side_pindir <= 1'b0;  od <= 1'b0;
           out_dir <= 1'b0;  in_dir <= 1'b0;  autopull <= 1'b0;  autopush <= 1'b0;
           pull_th <= 5'd0;  push_th <= 5'd0;  crc_src <= 2'd0;  crc_reflect <= 1'b0;
           out_base <= 5'd0; out_cnt <= 5'd0; set_base <= 5'd0; set_cnt <= 4'd0;
           in_base <= 5'd0;  side_base <= 5'd0; side_cnt <= 2'd0; poly <= 16'd0;
         end else begin
-          if (wsel && hn == 3'd0) clkdiv <= hwdata[15:0];
+          if (wsel && hn == 3'd0) begin
+            clkdiv <= hwdata[15:0];  clkfrac <= hwdata[23:16];
+          end
           if (wsel && hn == 3'd1) begin
             wrap_bot <= hwdata[WW-1:0];  wrap_top <= hwdata[7+WW-1:7];
             jmp_pin <= hwdata[18:14];  side_pindir <= hwdata[19];  od <= hwdata[20];
+            dpll_mode <= hwdata[22:21];
           end
           if (wsel && hn == 3'd2) begin
             out_dir <= hwdata[0];  in_dir <= hwdata[1];  autopull <= hwdata[2];  autopush <= hwdata[3];
             pull_th <= hwdata[8:4];  push_th <= hwdata[13:9];  crc_src <= hwdata[15:14];  crc_reflect <= hwdata[16];
+            fifo_join <= hwdata[18:17];
           end
           if (wsel && hn == 3'd3) begin
             out_base <= hwdata[4:0];  out_cnt <= hwdata[9:5];  set_base <= hwdata[14:10];  set_cnt <= hwdata[18:15];
@@ -153,38 +169,66 @@ module pg_cluster #(
         end
       end
 
-      // clock divider / tick
+      // clock divider / fractional accumulator / edge-sync DPLL
       wire restart = w_ctrl && hwdata[4+c];
       wire divsync = w_ctrl && hwdata[8+c];
       wire fifoclr = w_ctrl && hwdata[12+c];
+      // Changing FIFO_JOIN re-maps the shared storage, so it empties both FIFOs
+      // (same cycle as the SHIFTCTRL write; the new mode starts from empty).
+      // Rewriting SHIFTCTRL with the same FIFO_JOIN keeps the contents.
+      wire join_chg = wsel && hn == 3'd2 && (hwdata[18:17] != fifo_join);
       wire step    = w_step && hwdata[c];
-      wire [15:0] div_m1 = (clkdiv == 16'd0) ? 16'd0 : clkdiv - 16'd1;
-      wire div_tick = en[c] && (divcnt == 16'd0);
-      wire tick = div_tick | step;
+
+      wire jmp_val   = eff_pins[jmp_pin];
+      wire jmp_rise  = jmp_val & ~jmp_pin_prev;
+      wire jmp_fall  = ~jmp_val & jmp_pin_prev;
+      wire dpll_sync = en[c] && ((dpll_mode[0] & jmp_fall) | (dpll_mode[1] & jmp_rise));
+
+      wire [15:0] div_m1     = (clkdiv == 16'd0) ? 16'd0 : clkdiv - 16'd1;
+      wire [8:0]  frac_sum   = {1'b0, frac_acc} + {1'b0, clkfrac};
+      wire        frac_carry = (clkdiv != 16'd0) && frac_sum[8];
+      wire        eff_carry  = (divcnt == 16'd0) ? frac_carry : frac_step;
+      wire [16:0] div_lim    = {1'b0, div_m1} + {16'd0, eff_carry};
+      wire        div_tick   = en[c] && (divcnt == 16'd0);
+      wire        tick       = div_tick | step;
 
       always @(posedge clk or negedge rst_n) begin
-        if (!rst_n) divcnt <= 16'd0;
-        else if (divsync) divcnt <= 16'd0;
-        else if (en[c]) divcnt <= (divcnt >= div_m1) ? 16'd0 : divcnt + 16'd1;
+        if (!rst_n) begin
+          divcnt       <= 16'd0;
+          frac_acc     <= 8'd0;
+          frac_step    <= 1'b0;
+          jmp_pin_prev <= 1'b0;
+        end else begin
+          jmp_pin_prev <= jmp_val;
+          if (divsync || dpll_sync) begin
+            divcnt    <= 16'd0;
+            frac_acc  <= 8'd0;
+            frac_step <= 1'b0;
+          end else if (en[c]) begin
+            if (divcnt == 16'd0) begin
+              frac_acc  <= (clkdiv != 16'd0) ? frac_sum[7:0] : 8'd0;
+              frac_step <= frac_carry;
+            end
+            divcnt <= ({1'b0, divcnt} >= div_lim) ? 16'd0 : divcnt + 16'd1;
+          end
+        end
       end
 
-      // FIFOs
+      // FIFOs (4+4 split, 8-deep TX, or 8-deep RX)
       wire        tx_pop, rx_push;
       wire [15:0] rx_wdata, tx_rdata, rx_rdata;
       wire        tx_empty, tx_full, rx_empty, rx_full;
       wire [2:0]  tx_level, rx_level;
       wire host_fifo = sel && hn == 3'd5;
 
-      pg_fifo #(.W(16)) u_tx (
-          .clk(clk), .rst_n(rst_n), .clr(fifoclr),
-          .push(hw_en && host_fifo), .wdata(hwdata[15:0]),
-          .pop(tx_pop), .rdata(tx_rdata),
-          .empty(tx_empty), .full(tx_full), .level(tx_level));
-      pg_fifo #(.W(16)) u_rx (
-          .clk(clk), .rst_n(rst_n), .clr(fifoclr),
-          .push(rx_push), .wdata(rx_wdata),
-          .pop(hr_en && host_fifo), .rdata(rx_rdata),
-          .empty(rx_empty), .full(rx_full), .level(rx_level));
+      pg_fifo_pair #(.W(16)) u_fifos (
+          .clk(clk), .rst_n(rst_n), .clr(fifoclr | join_chg), .join_mode(fifo_join),
+          .tx_push(hw_en && host_fifo), .tx_wdata(hwdata[15:0]),
+          .tx_pop(tx_pop), .tx_rdata(tx_rdata),
+          .tx_empty(tx_empty), .tx_full(tx_full), .tx_level(tx_level),
+          .rx_push(rx_push), .rx_wdata(rx_wdata),
+          .rx_pop(hr_en && host_fifo), .rx_rdata(rx_rdata),
+          .rx_empty(rx_empty), .rx_full(rx_full), .rx_level(rx_level));
 
       assign tx_full_v[c]  = tx_full;
       assign tx_empty_v[c] = tx_empty;
@@ -234,7 +278,7 @@ module pg_cluster #(
           .crc_src(crc_src), .crc_reflect(crc_reflect), .crc_poly(poly),
           .out_base(out_base), .out_cnt(out_cnt), .set_base(set_base), .set_cnt(set_cnt),
           .in_base(in_base), .side_base(side_base), .side_cnt(side_cnt),
-          .pins(pins_in), .flags(flags), .time_i(timer),
+          .pins(eff_pins), .flags(flags), .time_i(timer),
           .tx_empty(tx_empty), .tx_data(tx_rdata), .tx_level(tx_level), .tx_pop(tx_pop),
           .rx_full(rx_full), .rx_level(rx_level), .rx_push(rx_push), .rx_data(rx_wdata),
           .pv_mask(c_pvm[c]), .pv_val(c_pvv[c]), .pd_mask(c_pdm[c]), .pd_val(c_pdv[c]),
@@ -244,9 +288,9 @@ module pg_cluster #(
       reg [23:0] rd;
       always @* begin
         case (hn)
-          3'd0: rd = {8'h0, clkdiv};
-          3'd1: rd = {3'b0, od, side_pindir, jmp_pin, {(7-WW){1'b0}}, wrap_top, {(7-WW){1'b0}}, wrap_bot};
-          3'd2: rd = {7'b0, crc_reflect, crc_src, push_th, pull_th, autopush, autopull, in_dir, out_dir};
+          3'd0: rd = {clkfrac, clkdiv};
+          3'd1: rd = {1'b0, dpll_mode, od, side_pindir, jmp_pin, {(7-WW){1'b0}}, wrap_top, {(7-WW){1'b0}}, wrap_bot};
+          3'd2: rd = {5'b0, fifo_join, crc_reflect, crc_src, push_th, pull_th, autopush, autopull, in_dir, out_dir};
           3'd3: rd = {5'b0, set_cnt, set_base, out_cnt, out_base};
           3'd4: rd = {12'b0, side_cnt, side_base, in_base};
           3'd5: rd = {~rx_empty, 7'b0, rx_empty ? 16'h0 : rx_rdata};
@@ -321,11 +365,13 @@ module pg_cluster #(
       en    <= {NC{1'b0}};
       flags <= 8'h0;
       timer <= 16'h0;
-      pout  <= 16'h0;
-      poe   <= 16'h0;
+      pout     <= 16'h0;
+      poe      <= 16'h0;
+      loopback <= 8'h0;
     end else begin
       timer <= timer + 16'd1;
       if (w_ctrl) en <= hwdata[NC-1:0];
+      if (w_loop)  loopback <= hwdata[7:0];
       if (w_flags) flags <= hwdata[7:0];
       else flags <= (flags & ~fclr) | fset;
       pout <= npout;
@@ -344,9 +390,10 @@ module pg_cluster #(
         8'hA0: gword = {{(24-NC){1'b0}}, en};
         8'hA2: gword = {16'h0, flags};
         8'hA3: gword = {8'h0, rx_empty_v, rx_full_v, tx_empty_v, tx_full_v};
-        8'hA4: gword = pins_in[23:0];
+        8'hA4: gword = eff_pins[23:0];
         8'hA5: gword = 24'h504702;
         8'hA6: gword = {8'h0, timer};
+        8'hA7: gword = {16'h0, loopback};
         default: gword = 24'h0;
       endcase
     end

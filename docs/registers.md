@@ -35,9 +35,9 @@ consumed only after the master has clocked out the **complete** 24-bit word
 | address | name | access | contents |
 |---|---|---|---|
 | `0x0400 + 0x100*c + n` | `IMEM[c][n]` | R/W | core `c`'s instruction bank, word `n` = 0..255 (24-bit instructions). Only while core `c` is stopped (`EN[c] = 0`): writes to a running core's bank are ignored and reads return 0 |
-| `0x80 + 8c + 0` | `CLKDIV` | R/W | `[15:0]` divider (0, 1 = full speed) |
-| `0x80 + 8c + 1` | `EXECCTRL` | R/W | `WRAP_BOT[6:0] WRAP_TOP[13:7] JMP_PIN[18:14] SIDE_PINDIR[19] OD[20]` (`WRAP_*` are in-page offsets within the current 128-word page) |
-| `0x80 + 8c + 2` | `SHIFTCTRL` | R/W | `OUT_DIR[0] IN_DIR[1] AUTOPULL[2] AUTOPUSH[3] PULL_TH[8:4] PUSH_TH[13:9] CRC_SRC[15:14] CRC_REFLECT[16]` (thresholds: 0 = 16; dir 0 = right/LSB first) |
+| `0x80 + 8c + 0` | `CLKDIV` | R/W | `INT[15:0]` integer divider (0, 1 = full speed), `FRAC[23:16]` 8-bit fractional increment (`FRAC / 256` extra cycles per tick) |
+| `0x80 + 8c + 1` | `EXECCTRL` | R/W | `WRAP_BOT[6:0] WRAP_TOP[13:7] JMP_PIN[18:14] SIDE_PINDIR[19] OD[20] DPLL_MODE[22:21]` (`WRAP_*` are in-page offsets; `DPLL_MODE`: `00` off, `01` falling, `10` rising, `11` both edges on `JMP_PIN` reset `divcnt`) |
+| `0x80 + 8c + 2` | `SHIFTCTRL` | R/W | `OUT_DIR[0] IN_DIR[1] AUTOPULL[2] AUTOPUSH[3] PULL_TH[8:4] PUSH_TH[13:9] CRC_SRC[15:14] CRC_REFLECT[16] FIFO_JOIN[18:17]` (thresholds: 0 = 16; dir 0 = right/LSB first; `FIFO_JOIN`: `00` 4+4 split, `01` 8-deep TX, `10` 8-deep RX, `11` = `00`; a write that changes `FIFO_JOIN` empties both of the core's FIFOs, a write with the same `FIFO_JOIN` keeps them) |
 | `0x80 + 8c + 3` | `PINCTRL` | R/W | `OUT_BASE[4:0] OUT_COUNT[9:5] SET_BASE[14:10] SET_COUNT[18:15]` |
 | `0x80 + 8c + 4` | `PINCTRL2` | R/W | `IN_BASE[4:0] SIDE_BASE[9:5] SIDE_COUNT[11:10]` |
 | `0x80 + 8c + 5` | `FIFO` | W: push TX / R: RX | read: `{valid, 7'b0, data[15:0]}`; full TX drops writes |
@@ -50,6 +50,7 @@ consumed only after the master has clocked out the **complete** 24-bit word
 | `0xA4` | `PINS` | R | synchronised pin space `[23:0]` |
 | `0xA5` | `ID` | R | `0x504702` ("PG", version 2) |
 | `0xA6` | `TIME` | R | 16-bit cycle counter |
+| `0xA7` | `LOOP` | R/W | `[7:0]` internal `uio[7:0]` core-to-core loopback mask (`~poe \| pout`: push-pull or open-drain with virtual pull-up) |
 | `0xA8 + c` | `POLY` | R/W | CRC polynomial for core c |
 | `0xAC + c` / `0xB0 + c` / `0xB4 + c` | `X` / `Y` / `CRC` | R | debug read-back |
 

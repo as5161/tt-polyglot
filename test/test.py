@@ -851,3 +851,295 @@ async def test_can_tx(dut):
     await rival
     await ClockCycles(dut.clk, 400)
     assert (await chip.read(H.R_FLAGS)) & (1 << 3), "CAN arbitration-loss flag 3 not set"
+@cocotb.test()
+async def test_fifo_joining(dut):
+    """8-deep TX and 8-deep RX FIFO joining modes (pg_fifo_pair)."""
+    chip = await setup(dut)
+
+    # Core 0: 8-deep TX FIFO
+    p_tx = asm.assemble("""
+        .program fifo_tx8
+        .fifo_join tx
+        .wrap_target
+          wait 1 flag 0
+          pull block
+          mov x, osr
+        .wrap
+    """)
+    await chip.load(p_tx, 0, 0)
+    st = await chip.read(H.R_FIFOSTAT)
+    assert not (st & 1) and ((st >> 4) & 1)          # TX not full, empty
+    assert ((st >> 8) & 1) and ((st >> 12) & 1)      # RX locked full & empty
+
+    await chip.write(H.creg(0, H.R_FIFO), *(0x1100 + k for k in range(7)))
+    st = await chip.read(H.R_FIFOSTAT)
+    assert not (st & 1) and not ((st >> 4) & 1)      # 7 words: not full yet (>4)
+
+    await chip.write(H.creg(0, H.R_FIFO), 0x1107)
+    st = await chip.read(H.R_FIFOSTAT)
+    assert (st & 1)                                  # 8 words: now full
+
+    await chip.start(1)
+    await ClockCycles(dut.clk, 10)
+    for k in range(8):
+        await chip.write(H.R_FLAGS, 1)
+        await ClockCycles(dut.clk, 10)
+        assert await chip.read(H.R_DBG_X + 0) == 0x1100 + k
+    assert ((await chip.read(H.R_FIFOSTAT)) >> 4) & 1
+    await chip.write(H.R_CTRL, 0)
+
+    # Core 1: 8-deep RX FIFO
+    p_rx = asm.assemble("""
+        .program fifo_rx8
+        .fifo_join rx
+          set x, 1
+        loop:
+          in x, 16
+          push block
+          add x, 1
+          jmp loop
+    """)
+    await chip.load(p_rx, 1, 0)
+    st = await chip.read(H.R_FIFOSTAT)
+    assert ((st >> 1) & 1) and ((st >> 5) & 1)       # TX locked full & empty
+    assert not ((st >> 9) & 1) and ((st >> 13) & 1)  # RX not full, empty
+
+    await chip.start(1 << 1)
+    await ClockCycles(dut.clk, 60)
+    await chip.write(H.R_CTRL, 0)
+    st = await chip.read(H.R_FIFOSTAT)
+    assert ((st >> 9) & 1) and not ((st >> 13) & 1)  # RX full with 8 words
+
+    ws = await chip.read(H.creg(1, H.R_FIFO), 8)
+    assert all((w >> 23) & 1 for w in ws)
+    assert [w & 0xFFFF for w in ws] == list(range(1, 9))
+    assert ((await chip.read(H.R_FIFOSTAT)) >> 13) & 1
+
+
+@cocotb.test()
+async def test_fifo_join_change_clears(dut):
+    """A FIFO_JOIN change empties both FIFOs; rewriting the same mode keeps them."""
+    chip = await setup(dut)
+
+    def tx_lvl(st, c=0):
+        return ("full" if (st >> c) & 1 else "") + ("empty" if (st >> (4 + c)) & 1 else "")
+
+    p = asm.assemble("""
+        .program idle
+          jmp 0
+    """)
+    await chip.load(p, 0, 0)                       # split 4+4 (FIFO_JOIN = 0)
+    sc = p.regs(0)[2]
+    await chip.write(H.creg(0, H.R_FIFO), 0x11, 0x22, 0x33)
+    assert tx_lvl(await chip.read(H.R_FIFOSTAT)) == ""
+    # same FIFO_JOIN (other SHIFTCTRL bits change): contents kept
+    await chip.write(H.creg(0, H.R_SHIFTCTRL), sc | 1 << 2)
+    assert tx_lvl(await chip.read(H.R_FIFOSTAT)) == ""
+    await chip.write(H.creg(0, H.R_FIFO), 0x44)
+    assert tx_lvl(await chip.read(H.R_FIFOSTAT)) == "full"   # 3 + 1 = 4: kept
+    # split -> 8-deep TX: cleared, then holds 8
+    await chip.write(H.creg(0, H.R_SHIFTCTRL), sc | 1 << 17)
+    assert tx_lvl(await chip.read(H.R_FIFOSTAT)) == "empty"
+    await chip.write(H.creg(0, H.R_FIFO), *range(0x100, 0x107))
+    assert tx_lvl(await chip.read(H.R_FIFOSTAT)) == ""
+    await chip.write(H.creg(0, H.R_FIFO), 0x107)
+    assert tx_lvl(await chip.read(H.R_FIFOSTAT)) == "full"
+    # 8-deep TX -> split: cleared (stale words 4..7 must not appear)
+    await chip.write(H.creg(0, H.R_SHIFTCTRL), sc)
+    st = await chip.read(H.R_FIFOSTAT)
+    assert tx_lvl(st) == "empty" and (st >> 12) & 1   # TX and RX empty
+    # the core pulls exactly the words pushed after the change
+    p2 = asm.assemble("""
+        .program pull2
+        .wrap_target
+          pull block
+          mov x, osr
+        .wrap
+    """)
+    await chip.load(p2, 0, 0)
+    await chip.write(H.creg(0, H.R_FIFO), 0x5A5A)
+    await chip.start(1)
+    await ClockCycles(dut.clk, 20)
+    assert await chip.read(H.R_DBG_X + 0) == 0x5A5A
+    assert tx_lvl(await chip.read(H.R_FIFOSTAT)) == "empty"
+    await chip.write(H.R_CTRL, 0)
+
+    # RX side: 8-deep RX with data -> split clears it
+    p3 = asm.assemble("""
+        .program rx8
+        .fifo_join rx
+          set x, 1
+        loop:
+          in x, 16
+          push block
+          add x, 1
+          jmp loop
+    """)
+    await chip.load(p3, 1, 0)
+    await chip.start(1 << 1)
+    await ClockCycles(dut.clk, 60)
+    await chip.write(H.R_CTRL, 0)
+    st = await chip.read(H.R_FIFOSTAT)
+    assert (st >> 9) & 1 and not (st >> 13) & 1     # RX full (8)
+    await chip.write(H.creg(1, H.R_SHIFTCTRL), p3.regs(0)[2] & ~(3 << 17))
+    st = await chip.read(H.R_FIFOSTAT)
+    assert not (st >> 9) & 1 and (st >> 13) & 1     # RX empty, not full
+    w = await chip.read(H.creg(1, H.R_FIFO))
+    assert not (w >> 23) & 1                         # nothing to pop
+
+
+@cocotb.test()
+async def test_fractional_clkdiv(dut):
+    """8-bit fractional divider: .clkdiv 4.5 ticks at exact 2x rate of .clkdiv 9."""
+    chip = await setup(dut)
+    p0 = asm.assemble("""
+        .program frac45
+        .clkdiv 4.5
+        .wrap_target
+          add x, 1
+        .wrap
+    """)
+    p1 = asm.assemble("""
+        .program int9
+        .clkdiv 9
+        .wrap_target
+          add x, 1
+        .wrap
+    """)
+    await chip.load(p0, 0, 0)
+    await chip.load(p1, 1, 0)
+    assert await chip.read(H.creg(0, 0)) == 0x800004
+
+    await chip.start(0b0011)
+    await ClockCycles(dut.clk, 450)
+    await chip.write(H.R_CTRL, 0)
+
+    x0 = await chip.read(H.R_DBG_X + 0)
+    x1 = await chip.read(H.R_DBG_X + 1)
+    assert x1 >= 50, f"expected >=50 ticks on core 1, got {x1}"
+    assert abs(x0 - 2 * x1) <= 1, f"frac 4.5 mismatch: x0={x0}, x1={x1}"
+
+
+@cocotb.test()
+async def test_dpll_edge_sync(dut):
+    """Hardware edge-sync DPLL resets divcnt on jmp_pin rising edges."""
+    chip = await setup(dut)
+
+    # Discover exact pins_in bit index of ui_in[0]
+    chip.set_ui(0, 0)
+    await ClockCycles(dut.clk, 6)
+    p_lo = await chip.read(H.R_PINS)
+    chip.set_ui(0, 1)
+    await ClockCycles(dut.clk, 6)
+    p_hi = await chip.read(H.R_PINS)
+    chip.set_ui(0, 0)
+    await ClockCycles(dut.clk, 6)
+    diff = p_hi ^ p_lo
+    assert diff and (diff & (diff - 1)) == 0, f"ui_in[0] pin map unexpected: {diff:#x}"
+    pin_idx = diff.bit_length() - 1
+
+    p0 = asm.assemble(f"""
+        .program dpll_on
+        .clkdiv 2000
+        .jmp_pin {pin_idx}
+        .dpll rising
+        .wrap_target
+          add x, 1
+        .wrap
+    """)
+    p1 = asm.assemble(f"""
+        .program dpll_off
+        .clkdiv 2000
+        .jmp_pin {pin_idx}
+        .dpll off
+        .wrap_target
+          add x, 1
+        .wrap
+    """)
+    await chip.load(p0, 0, 0)
+    await chip.load(p1, 1, 0)
+
+    await chip.start(0b0011)
+    await ClockCycles(dut.clk, 10)
+    for _ in range(6):
+        chip.set_ui(0, 1)
+        await ClockCycles(dut.clk, 10)
+        chip.set_ui(0, 0)
+        await ClockCycles(dut.clk, 10)
+    await chip.write(H.R_CTRL, 0)
+
+    x0 = await chip.read(H.R_DBG_X + 0)
+    x1 = await chip.read(H.R_DBG_X + 1)
+    assert x1 == 1, f"control core should tick once at clkdiv=2000, got {x1}"
+    assert x0 - x1 == 6, f"expected 6 DPLL sync ticks, got x0={x0}, x1={x1}"
+@cocotb.test()
+async def test_uio_internal_loopback(dut):
+    """R_LOOP (0xA7) loops uio[7:0] internally for push-pull and open-drain buses."""
+    chip = await setup(dut)
+    assert await chip.read(H.R_LOOP) == 0
+    await chip.write(H.R_LOOP, 0x03)
+    assert await chip.read(H.R_LOOP) == 0x03
+
+    p_drv = asm.assemble("""
+        .program lb_drv
+          set pindirs, 1
+          set pins, 1
+          wait 1 flag 0
+          set pindirs, 3
+          set pins, 0
+        done:
+          jmp done
+    """)
+    p_drv.cfg.update(set_base=0, set_cnt=2)
+
+    p_mon = asm.assemble("""
+        .program lb_mon
+        .wrap_target
+          in pins, 2
+          push block
+          wait 1 flag 1
+        .wrap
+    """)
+    p_mon.cfg.update(in_base=0)
+
+    await chip.load(p_drv, 0, 0)
+    await chip.load(p_mon, 1, 0)
+    await chip.start(0b0011)
+    await ClockCycles(dut.clk, 12)
+
+    assert (await chip.read(H.R_PINS) & 0x03) == 0x03
+    w0 = await chip.read(H.creg(1, H.R_FIFO))
+    assert (w0 >> 23) & 1 and (w0 & 0x03) == 0x03
+
+    await chip.write(H.R_FLAGS, 1)
+    await ClockCycles(dut.clk, 12)
+    assert (await chip.read(H.R_PINS) & 0x03) == 0x00
+    await chip.write(H.R_FLAGS, 2)
+    await ClockCycles(dut.clk, 12)
+    w1 = await chip.read(H.creg(1, H.R_FIFO))
+    assert (w1 >> 23) & 1 and (w1 & 0x03) == 0x00
+    await chip.write(H.R_CTRL, 0)
+@cocotb.test()
+async def test_uart_rloop_v21_showcase(dut):
+    """Zero-jumper core-to-core UART TX->RX on uio0 via R_LOOP + 8-deep FIFOs + .clkdiv 4.5."""
+    chip = await setup(dut)
+    await chip.write(H.R_LOOP, 0x01)
+
+    p_tx = prog("uart_tx", clkdiv=4, clkfrac=128, fifo_join=1, side_base=0, out_base=0, set_base=0, set_cnt=1)
+    p_rx = prog("uart_rx", clkdiv=4, clkfrac=128, fifo_join=2, in_base=0, jmp_pin=0)
+    await chip.load(p_tx, 0, 0)
+    await chip.load(p_rx, 1, 0)
+
+    await chip.write(H.creg(0, H.R_EXEC), asm.assemble("set pins, 1").words[0])
+    await chip.write(H.creg(0, H.R_EXEC), asm.assemble("set pindirs, 1").words[0])
+
+    msg = b"POLYGLOT"
+    await chip.write(H.creg(0, H.R_FIFO), *msg)
+    await chip.start(0b0011)
+    await ClockCycles(dut.clk, 3600)
+    await chip.write(H.R_CTRL, 0)
+
+    assert await chip.read(H.R_FLAGS) == 0
+    ws = await chip.read(H.creg(1, H.R_FIFO), 8)
+    assert all((w >> 23) & 1 for w in ws)
+    assert bytes(w & 0xFF for w in ws) == msg

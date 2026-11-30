@@ -8,12 +8,12 @@ protocols that did not exist when it was made.
 - 4 cores (`AW=8`), each with its own 256-word instruction bank in an IHP
   `256x32` SRAM macro (loaded over SPI, 1,024 instructions total)
 - every instruction takes exactly `1 + delay` ticks (delay 0..31), and each
-  core has a 16-bit clock divider
+  core has a 16.8-bit fractional clock divider with optional edge-sync DPLL on `JMP_PIN`
 - per core: X/Y registers, 16-bit in/out shift registers with autopush/autopull,
-  4-deep TX and RX FIFOs, a 16-bit serial CRC engine with programmable polynomial
+  joinable 4+4 / 8-deep TX or RX FIFOs, a 16-bit serial CRC engine with programmable polynomial
 - side-set on up to 3 pins in parallel with any instruction, open-drain mode,
   multi-pin pattern `wait`, NRZI-friendly `mov pins, !pins`, a free-running
-  timer, and 8 inter-core flags
+  timer, 8 inter-core flags, and `LOOP` (`0xA7`) internal `uio[7:0]` core-to-core loopback
 - host debug: single-step, instruction injection, register and CRC read-back
 
 Example programs (13 in `programs/`): UART TX/RX, Modbus RX with hardware

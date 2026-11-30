@@ -164,10 +164,13 @@ class Polyglot:
         n = len(p["words"])
         wb = p["wrap_bot"] if p["wrap_bot"] is not None else 0
         wt = p["wrap_top"] if p["wrap_top"] is not None else n - 1
-        regs = [c["clkdiv"],
-                wb | wt << 7 | c["jmp_pin"] << 14 | c["side_pindir"] << 19 | c["od"] << 20,
+        # .get(): JSON from older pgasm versions has no v2.1 fields
+        regs = [(c["clkdiv"] & 0xFFFF) | (c.get("clkfrac", 0) & 0xFF) << 16,
+                wb | wt << 7 | c["jmp_pin"] << 14 | c["side_pindir"] << 19 | c["od"] << 20 |
+                (c.get("dpll_mode", 0) & 3) << 21,
                 c["out_dir"] | c["in_dir"] << 1 | c["autopull"] << 2 | c["autopush"] << 3 |
-                c["pull_th"] << 4 | c["push_th"] << 9 | c["crc_src"] << 14 | c["crc_reflect"] << 16,
+                c["pull_th"] << 4 | c["push_th"] << 9 | c["crc_src"] << 14 | c["crc_reflect"] << 16 |
+                (c.get("fifo_join", 0) & 3) << 17,
                 c["out_base"] | c["out_cnt"] << 5 | c["set_base"] << 10 | c["set_cnt"] << 15,
                 c["in_base"] | c["side_base"] << 5 | c["side_cnt"] << 10]
         return self.load(p["words"], regs, c["poly"], core, origin)

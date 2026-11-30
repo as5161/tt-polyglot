@@ -1,0 +1,17 @@
+; DShot600 ESC protocol (drones/RC) on uo2, 16-bit frames MSB first:
+; throttle[10:0], telemetry request, CRC[3:0] (host computes the CRC).
+; Bit = 1.667 us = 8 ticks; '1' high 6 ticks (1.25 us), '0' high 3 ticks
+; (0.625 us).  .clkdiv 12.5 uses the fractional divider: 8 x 12.5 = 100
+; cycles per bit at 60 MHz.  An empty FIFO keeps the line low (frame gap).
+.program dshot600
+.clkdiv 12.5
+.side   uo2 1
+.shift  out left autopull 16
+.wrap_target
+bit:
+    out x, 1        side 0 [1]      ; 2 ticks low (stalls low between frames)
+    jmp !x zero     side 1 [2]      ; 3 ticks high
+    jmp bit         side 1 [2]      ; '1': 3 more ticks high
+zero:
+    nop             side 0 [2]      ; '0': 3 ticks low
+.wrap
