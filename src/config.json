@@ -106,6 +106,8 @@
   "RUN_POST_GRT_DESIGN_REPAIR": true,
   "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 30,
   "GRT_DESIGN_REPAIR_MAX_CAP_PCT": 30,
+  "//area": "ABC AREA 0 instead of DELAY 4: no ABC fanout buffering (9,064 synthesis buffers on main #71); repair_design buffers after placement. Probe #81: Metal3 72.3 % -> 49.7 %, GRT overflow 77 -> 2; mid-PnR setup estimate +13.1 -> +8.0 ns.",
+  "SYNTH_STRATEGY": "AREA 0",
 
   "//": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
   "//": "!!! DO NOT CHANGE ANYTHING BELOW THIS POINT !!!",
