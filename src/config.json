@@ -107,6 +107,8 @@
   "RUN_POST_GRT_DESIGN_REPAIR": true,
   "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 30,
   "GRT_DESIGN_REPAIR_MAX_CAP_PCT": 30,
+  "//area": "Experiment: ABC AREA 0 instead of DELAY 4 (fewer buffers/upsized cells -> less routing demand).",
+  "SYNTH_STRATEGY": "AREA 0",
 
   "//": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
   "//": "!!! DO NOT CHANGE ANYTHING BELOW THIS POINT !!!",
