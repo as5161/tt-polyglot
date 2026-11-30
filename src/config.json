@@ -3,7 +3,8 @@
     "flow": "Classic",
     "substituting_steps": {
       "+OpenROAD.GeneratePDN": "Project.ExtendPowerStripes",
-      "+OpenROAD.ResizerTimingPostCTS": "Project.DiodesOnSramPins"
+      "+OpenROAD.ResizerTimingPostCTS": "Project.DiodesOnSramPins",
+      "OpenROAD.DetailedRouting": "Project.StopAfterGlobalRouting"
     }
   },
   "//meta": "Project.* steps: librelane_plugin_polyglot.py (SRAM power stripes and SRAM pin diodes)",
@@ -34,8 +35,8 @@
   "CLOCK_PERIOD": 25,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
-  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
-  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
+  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.15,
+  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.1,
 
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
   "RUN_LINTER": 1,
