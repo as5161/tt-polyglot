@@ -1,0 +1,38 @@
+; SWD (ARM Serial Wire Debug) host PHY: SWCLK on uio2, SWDIO on uio3.
+; Command format as in a debug probe: the host pushes a header, then (for a
+; write) one data word.  Header [4:0] = bit count - 1 (1..16), [5] = 1 read.
+;   write: drives SWDIO LSB first; each bit is set while SWCLK is low and the
+;          target captures it on the rising edge.
+;   read : releases SWDIO; each bit is sampled just before a rising edge and
+;          the bits are pushed right-justified.  Read 4 right after a
+;          request = {ACK[2:0], turnaround clock in bit 0}.
+; SWCLK idles low.  Requests, parity and line resets are built by the host
+; (test/proto/test_swd.py).  2 ticks per bit: clkdiv 15 at 60 MHz = 2 MHz.
+.program swd
+.clkdiv 15
+.side   uio2 1
+.out    uio3 1
+.set    uio2 2                      ; bit 0 = SWCLK dir, bit 1 = SWDIO dir
+.in     uio3
+.shift  out right
+.shift  in  right
+    set pindirs, 1  side 0          ; drive SWCLK low, SWDIO released
+.wrap_target
+cmd:
+    pull            side 0          ; header
+    out x, 5        side 0          ; x = n - 1
+    out y, 1        side 0          ; y = 1: read
+    jmp !y wr       side 0
+    set pindirs, 1  side 0          ; release SWDIO
+rd:
+    in pins, 1      side 1          ; sample, then rising edge
+    jmp x-- rd      side 0
+    push            side 0
+.wrap
+wr:
+    set pindirs, 3  side 0          ; drive SWDIO
+    pull            side 0          ; data word, LSB first
+wbit:
+    out pins, 1     side 0          ; new bit while SWCLK is low
+    jmp x-- wbit    side 1          ; target captures it on the rising edge
+    jmp cmd         side 0
