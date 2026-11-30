@@ -87,7 +87,13 @@ chip.push(2, 0xFF00, 0x0F5A)
   `mov pins, !pins`, bit-stuffing via a `y` counter, and every branch
   balanced to exactly 40 ticks per bit. EOP generation and a completion flag.
 * `manchester_tx.pga`: 10BASE-T style differential Manchester at 6 clocks
-  per bit.
+  per bit (10 Mbit/s needs a 60 MHz clock; transmit only).
+* `swd.pga`: ARM Serial Wire Debug in 14 words: host-driven request and
+  data phases, SWDIO released for turnaround, ACK and parity sampled with a
+  cycle of setup. `test/proto/test_swd.py` runs it against an ADIv5 SW-DP model.
+* `dshot600.pga`: a complete drone-ESC protocol in 4 words. `.clkdiv 12.5`
+  uses the fractional divider so every bit is exactly 100 clocks (1.667 us at
+  60 MHz); T1H and T0H come from the delay fields.
 * `i2c_master.pga`: START, repeated START, STOP, ACK/NACK and clock
   stretching in 19 instructions, with a host-friendly 1-word-per-byte command format.
 * The test suite writes a pulse-width meter *inline in a test* and runs it

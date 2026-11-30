@@ -23,7 +23,7 @@ Six layers, each catching a different class of bug:
 |---|---|---|---|---|
 | 1 | Lock-step co-simulation | RTL == golden model, cycle by cycle, for random programs, configs, host traffic and pins | iverilog + Python | `test/cosim/run_cosim.py` |
 | 2 | Functional coverage | every opcode x variant executed, every stall type hit | Python | `--cov` |
-| 3 | Mutation testing | the checker detects realistic bugs (21 injected, 21 killed) | Python | `test/cosim/mutate.py` |
+| 3 | Mutation testing | the checker detects realistic bugs (32 injected, 32 killed) | Python | `test/cosim/mutate.py` |
 | 4 | Formal (unbounded) | timing contract, counter bounds, FIFO and SPI invariants | SymbiYosys + Z3 | `formal/*.sby` |
 | 5 | Protocol tests | real protocols work end-to-end through the SPI host port + device-model tests | cocotb + Python | `test/test.py`, `test/proto/` |
 | 6 | Gate-level simulation | the IHP-mapped netlist behaves like the RTL | cocotb + IHP cells | `make GATES=yes` |
@@ -74,7 +74,7 @@ cosim: 500/500 seeds passed, 2500000 cycles compared
 ## 3. Mutation testing: checking the checker
 
 A green regression only means something if it can go red. `mutate.py`
-injects 21 realistic single-line bugs into the RTL (off-by-one thresholds,
+injects 32 realistic single-line bugs into the RTL (off-by-one thresholds,
 inverted conditions, priority swaps, missing auto-clear, wrong CRC tap,
 FIFO depth, divider running while disabled, missing fetch bypass, ...) and
 requires the co-simulation to fail on each.
@@ -87,7 +87,7 @@ The first run scored **17/19**. Two mutants survived:
 - *side-set vs. OUT priority swapped*: random pin bases rarely overlapped.
   Fix: a "side" seed mode that forces overlaps.
 
-After both fixes: **21/21 killed** (later expanded to **32/32** covering the fetch pipeline, fractional `clkdiv`, DPLL edge-sync, FIFO joining, and `R_LOOP`).
+After both fixes: **21/21 killed**. The set has since grown to **32/32**, covering the fetch pipeline, fractional `clkdiv`, DPLL edge-sync, FIFO joining (including "a FIFO_JOIN change keeps stale contents"), and `R_LOOP`.
 
 ## 4. Formal verification
 
@@ -103,6 +103,7 @@ SymbiYosys with Z3, `prove` mode (k-induction, so the results are
   - shift counts never exceed 16; the core never pushes into a full FIFO
     or pops an empty one; nothing has side effects unless issued.
 - **pg_fifo**: occupancy bounds and pointer consistency.
+- **pg_fifo_pair** (joinable 4+4 / 8-deep FIFOs): occupancy and pointer invariants in every join mode, under the contract that the join mode only changes on the cycle after a clear or reset, which `pg_cluster` guarantees by clearing the FIFOs whenever `FIFO_JOIN` changes.
 - **pg_host_spi**: one bus operation per cycle; only FIFO reads can have
   side effects; bit counters bounded.
 
@@ -138,8 +139,10 @@ configure, start. Independent Python protocol models then check the pins:
 | USB low-speed loopback | on-chip Core 0 (`usb_ls_tx`) wired to Core 1 (`usb_ls_rx`), NRZI bit-stuffing, CRC-16/USB, TX done and RX EOP flags |
 | four cores + 256w bank | all 4 cores running concurrently (UART TX, SPI master, WS2812, and a 256-word Page 0 <-> Page 1 jump program on Core 3) |
 | v2.1 primitives (`clkdiv` frac, DPLL, FIFO join, `R_LOOP`) | fractional divider accuracy, edge-sync DPLL lock, 8-deep TX/RX FIFO join, `uio[7:0]` push-pull/open-drain loopback, and zero-jumper 8-byte UART TX->RX showcase |
+| FIFO_JOIN change clears | rewriting the same mode keeps the FIFO; split -> 8 TX, 8 TX -> split and 8 RX -> split all empty it (no stale words). Fails on the pre-fix RTL |
+| CAN 2.0A TX | a CAN 2.0A frame from `can_tx.pga` through the SPI port, checked on RTL and the gate-level netlist |
 
-In addition, six standalone device-model tests in `test/proto/` run in CI
+In addition, eight standalone device-model tests in `test/proto/` run in CI
 against the cycle-accurate golden model:
 
 | test (`test/proto/`) | checks |
@@ -150,6 +153,8 @@ against the cycle-accurate golden model:
 | `test_usb_ls_rx.py` | independent Python USB-LS TX (ACK, IN token, DATA0 with bit-stuffing + CRC-16/USB) plus Core 0 TX -> Core 1 RX loopback |
 | `test_four_cores.py` | all 4 cores running simultaneously (SPI master, I2C target, 1-Wire master, and Core 3 crossing Page 0 <-> Page 1 in its 256-word bank) |
 | `test_can.py` | CAN 2.0A TX at 500 kbit/s: 5-bit stuffing, hardware CRC-15, ACK/NACK slot detection, bitwise arbitration loss and recovery |
+| `test_swd.py` | ARM SWD host against an ADIv5 SW-DP model: line reset, DPIDR-first rule, request parity/stop/park, turnaround, ACK, data parity, WDATAERR, ABORT, CTRL/STAT power-up handshake; SWDIO sampled with one cycle of setup. Kills 4/4 program mutants (sample after rise, data on rise, MSB first, SWDIO not released) |
+| `test_dshot.py` | DShot600 against an ESC-style decoder: value, CRC nibble, throttle/telemetry, bit period +-3 %, T1H/T0H +-5 % over 5 frames. Kills 4/4 program mutants (integer divider, LSB first, short T1H, idle high) |
 
 ### Bugs found by the protocol tests
 
@@ -164,12 +169,21 @@ against the cycle-accurate golden model:
 - Several bugs in my own *programs* (label targets, USB slot timing off by a
   tick, I2C SDA changing on the same tick as SCL falling) were found by
   hand-timing every program in comments, then confirmed by the models.
+- **Stale FIFO words after a join-mode change** (v2.1). The joinable FIFOs
+  re-map the same storage, so changing `FIFO_JOIN` with data inside left the
+  pointers describing words that belonged to the other mode. Found in RTL
+  review; fixed by clearing both FIFOs on a mode change (RTL, golden model and
+  formal contract), with a cocotb test that fails on the old RTL and a new
+  mutant.
+- **Host driver silently dropped v2.1 settings.** `firmware/polyglot_mp.py`
+  did not write the fractional divider, DPLL mode or FIFO join bits from the
+  assembler output. Fixed.
 
 ## 6. Gate-level simulation
 
 `synth/synth.ys` maps the design onto the IHP `sg13cmos5l` standard-cell
 library, and the **entire cocotb suite passes on the gate-level netlist**
-(18/18). Icarus 12 does not drive the `delayed_*` nets of the IHP cell
+(19/19). Icarus 12 does not drive the `delayed_*` nets of the IHP cell
 models, so `tools/gl/make_functional_models.sh` makes a functional copy for
 local runs. CI's `gl_test` job runs the full cocotb suite on the final
 LibreLane post-PnR netlist (including the IHP SRAM behavioral models).
@@ -208,18 +222,27 @@ macros:
 | v1 run 3 | placement at **67% utilization** (55,364 cells, 764,000 um^2) | LibreLane synthesis + buffering was ~1.65x larger than bare `synth; abc` | halved flop IMEM from 64 to 32 words (-23% area) |
 | v1 run 7 | placement 44.9%, 0 setup violations, but **Metal3 horizontal routing at 104%** (102,358 DRVs) | 2.4:1 wide die with Metal2-Metal4 signal routing; shared flop IMEM read muxes saturated Metal3 | v1 fallback to 3 cores, then redesigned in v2 to **4 per-core IHP `256x32` SRAM macros** (eliminating 768 IMEM flops and all shared read muxes) |
 | v2 (`v4-both`) | **clean GDS closure** with 4 cores and 1,024 instruction words | per-core SRAM banks cut standard cells to 34,183 (52.5% utilization) and removed horizontal mux congestion | custom PDN stripes + pin-diode flow (`librelane_plugin_polyglot.py`, `src/pdn_cfg.tcl`) |
+| v2.1 attempts | 16.67 ns target: 6 h timeouts (detailed routing stuck at 200, then 6 Metal2 shorts), then 536 DRC / 17 LVS / setup -4.44 ns | the critical path is SRAM clk->q (5.37 ns) plus decode/execute in one cycle, too long for 60 MHz at the slow corner; `GRT_ADJUSTMENT` 0.22 cut router capacity 14 % | back to 25 ns and `GRT_ADJUSTMENT` 0.1 |
+| v2.1 on the v2 config | routes (all green) but sits at the edge: Metal3 72 %, **77 global-routing overflows** | the ABC `DELAY 4` script left ~9,000 synthesis buffers | `SYNTH_STRATEGY "AREA 0"` (no ABC buffering): Metal3 50 %, 2 overflows, but ~4 ns slower post-CTS, which failed slow-corner setup |
+| v2.1 (`v21-am6`) | **clean closure**, 1 h 16 min flow | | `AREA 0` + `PL_RESIZER_SETUP_SLACK_MARGIN 6` (post-CTS timing repair on every path within 6 ns of failing) |
 
-### Post-PnR signoff summary (`v4-both`, 8x4 tiles, 50 MHz target)
+### Post-PnR signoff summary (v2.1, gds #85/#86, 8x4 tiles, 25 ns / 40 MHz clock)
 
-| metric | value |
-|---|---|
-| DRC / LVS / antenna violations | **0 / 0 / 0** |
-| standard cells + macros | 34,183 cells + 4x `RM_IHPSG13_1P_256x32_c2_bm_bist` (52.5% utilization) |
-| setup slack (slow 1.08 V / 125 C) | **+5.06 ns** |
-| setup slack (typ 1.20 V / 25 C) | **+12.69 ns** |
-| hold slack (slow / fast) | **+0.55 ns** / **+0.055 ns** (0 hold violations) |
-| max-cap / max-slew violations (slow) | **0** / **21** |
-| total power (typ) | **6.37 mW** |
+| metric | v2 (`v4-both`) | **v2.1 (`v21-am6`, main)** |
+|---|---|---|
+| DRC / LVS / antenna violations | 0 / 0 / 0 | **0 / 0 / 0** |
+| standard cells + macros | 34,183 + 4 SRAM (52.5 %) | **26,421 + 4 SRAM (45.6 %)** |
+| wirelength | 2.42 m | **1.77 m** |
+| setup slack, slow 1.08 V / 125 C | +5.06 ns | **+2.76 ns** (about 45 MHz) |
+| setup slack, typ 1.20 V / 25 C | +12.69 ns | **+10.97 ns** (about 71 MHz) |
+| hold slack, slow / typ / fast | +0.55 / not recorded / +0.055 ns | **+0.34 / +0.12 / +0.0005 ns** (0.25 ns clock uncertainty included) |
+| max-cap / max-slew violations (slow) | 0 / 21 | **0 / 6** |
+| total power (typ) | 6.37 mW | **6.48 mW** |
+| flow time | 3 h 03 | **1 h 16** |
+
+The remaining slew violations are long nets into SRAM input pins (the SRAM
+library is characterized to 0.595 ns input transition); timing still closes
+with margin.
 
 Lessons: early area estimates from a plain Yosys run were 1.65x optimistic
 for this flow, and on this stack the real budget is horizontal wiring on
@@ -230,12 +253,12 @@ words to 1,024 words (256 per core).
 ## How to run everything
 
 ```sh
-cd test && make                                  # 12 protocol tests, RTL
-cd test && make GATES=yes PDK_ROOT=...           # 12 protocol tests, gate level
+cd test && make                                  # 19 protocol tests, RTL
+cd test && make GATES=yes PDK_ROOT=...           # 19 protocol tests, gate level
 python3 test/cosim/run_cosim.py --seeds 200 --cov   # lock-step co-simulation
 python3 test/cosim/mutate.py                     # mutation score
-python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores
-cd formal && sby -f pg_core.sby                  # proofs (also pg_fifo, pg_host_spi)
+python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_swd, test_dshot
+cd formal && sby -f pg_core.sby                  # proofs (also pg_fifo, pg_fifo_pair, pg_host_spi)
 ```
 
 ## Use of AI tools
