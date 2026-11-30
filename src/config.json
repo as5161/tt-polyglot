@@ -107,6 +107,8 @@
   "RUN_POST_GRT_DESIGN_REPAIR": true,
   "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 30,
   "GRT_DESIGN_REPAIR_MAX_CAP_PCT": 30,
+  "//rb": "Experiment: remove synthesis buffers (5.5k buf_1 from ABC DELAY 4 fanout buffering) and let repair_design re-buffer with placement.",
+  "DESIGN_REPAIR_REMOVE_BUFFERS": true,
 
   "//": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
   "//": "!!! DO NOT CHANGE ANYTHING BELOW THIS POINT !!!",
