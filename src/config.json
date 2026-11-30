@@ -110,6 +110,9 @@
   "SYNTH_STRATEGY": "AREA 0",
   "//margin": "Post-CTS repair_timing works on paths with < 6 ns slack (default 0.05): probe v21-p-am6 mid-PnR setup +8.0 -> +10.4 ns (157 buffers, 135 upsizes), Metal3 unchanged (49.8 %).",
   "PL_RESIZER_SETUP_SLACK_MARGIN": 6,
+  "//postgrt": "Timing repair on global-routing parasitics (off by default in LibreLane). Post-CTS repair reaches about +5.7 ns slow-corner slack but the routed design signs off at +2.76 (main #85/#86): routing parasitics cost about 3 ns. Margin 5 ns: work on every path that would fail at 50 MHz.",
+  "RUN_POST_GRT_RESIZER_TIMING": true,
+  "GRT_RESIZER_SETUP_SLACK_MARGIN": 5,
 
   "//": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
   "//": "!!! DO NOT CHANGE ANYTHING BELOW THIS POINT !!!",
