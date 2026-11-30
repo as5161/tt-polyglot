@@ -66,6 +66,7 @@ MUTANTS = [
     ('pg_cluster.v', "wire [16:0] div_lim    = {1'b0, div_m1} + {16'd0, eff_carry};", "wire [16:0] div_lim    = {1'b0, div_m1};", 'fractional clkdiv carry ignored'),
     ('pg_cluster.v', 'if (divsync || dpll_sync) begin', 'if (divsync) begin', 'DPLL edge-sync ignored'),
     ('pg_fifo.v', "assign tx_full  = join_rx ? 1'b1 : (join_tx ? (tx_cnt == 4'd8) : (tx_cnt == 4'd4));", "assign tx_full  = join_rx ? 1'b1 : (tx_cnt == 4'd4);", 'FIFO join_tx capped at 4'),
+    ('pg_cluster.v', '.clr(fifoclr | join_chg)', '.clr(fifoclr)', 'FIFO_JOIN change keeps stale contents'),
     ('pg_cluster.v', 'wire [31:0] eff_pins = {pins_in[31:8], (loopback & lb_val) | (~loopback & pins_in[7:0])};', 'wire [31:0] eff_pins = pins_in;', 'R_LOOP internal loopback ignored'),
 ]
 

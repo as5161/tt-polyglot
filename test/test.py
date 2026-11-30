@@ -917,6 +917,78 @@ async def test_fifo_joining(dut):
 
 
 @cocotb.test()
+async def test_fifo_join_change_clears(dut):
+    """A FIFO_JOIN change empties both FIFOs; rewriting the same mode keeps them."""
+    chip = await setup(dut)
+
+    def tx_lvl(st, c=0):
+        return ("full" if (st >> c) & 1 else "") + ("empty" if (st >> (4 + c)) & 1 else "")
+
+    p = asm.assemble("""
+        .program idle
+          jmp 0
+    """)
+    await chip.load(p, 0, 0)                       # split 4+4 (FIFO_JOIN = 0)
+    sc = p.regs(0)[2]
+    await chip.write(H.creg(0, H.R_FIFO), 0x11, 0x22, 0x33)
+    assert tx_lvl(await chip.read(H.R_FIFOSTAT)) == ""
+    # same FIFO_JOIN (other SHIFTCTRL bits change): contents kept
+    await chip.write(H.creg(0, H.R_SHIFTCTRL), sc | 1 << 2)
+    assert tx_lvl(await chip.read(H.R_FIFOSTAT)) == ""
+    await chip.write(H.creg(0, H.R_FIFO), 0x44)
+    assert tx_lvl(await chip.read(H.R_FIFOSTAT)) == "full"   # 3 + 1 = 4: kept
+    # split -> 8-deep TX: cleared, then holds 8
+    await chip.write(H.creg(0, H.R_SHIFTCTRL), sc | 1 << 17)
+    assert tx_lvl(await chip.read(H.R_FIFOSTAT)) == "empty"
+    await chip.write(H.creg(0, H.R_FIFO), *range(0x100, 0x107))
+    assert tx_lvl(await chip.read(H.R_FIFOSTAT)) == ""
+    await chip.write(H.creg(0, H.R_FIFO), 0x107)
+    assert tx_lvl(await chip.read(H.R_FIFOSTAT)) == "full"
+    # 8-deep TX -> split: cleared (stale words 4..7 must not appear)
+    await chip.write(H.creg(0, H.R_SHIFTCTRL), sc)
+    st = await chip.read(H.R_FIFOSTAT)
+    assert tx_lvl(st) == "empty" and (st >> 12) & 1   # TX and RX empty
+    # the core pulls exactly the words pushed after the change
+    p2 = asm.assemble("""
+        .program pull2
+        .wrap_target
+          pull block
+          mov x, osr
+        .wrap
+    """)
+    await chip.load(p2, 0, 0)
+    await chip.write(H.creg(0, H.R_FIFO), 0x5A5A)
+    await chip.start(1)
+    await ClockCycles(dut.clk, 20)
+    assert await chip.read(H.R_DBG_X + 0) == 0x5A5A
+    assert tx_lvl(await chip.read(H.R_FIFOSTAT)) == "empty"
+    await chip.write(H.R_CTRL, 0)
+
+    # RX side: 8-deep RX with data -> split clears it
+    p3 = asm.assemble("""
+        .program rx8
+        .fifo_join rx
+          set x, 1
+        loop:
+          in x, 16
+          push block
+          add x, 1
+          jmp loop
+    """)
+    await chip.load(p3, 1, 0)
+    await chip.start(1 << 1)
+    await ClockCycles(dut.clk, 60)
+    await chip.write(H.R_CTRL, 0)
+    st = await chip.read(H.R_FIFOSTAT)
+    assert (st >> 9) & 1 and not (st >> 13) & 1     # RX full (8)
+    await chip.write(H.creg(1, H.R_SHIFTCTRL), p3.regs(0)[2] & ~(3 << 17))
+    st = await chip.read(H.R_FIFOSTAT)
+    assert not (st >> 9) & 1 and (st >> 13) & 1     # RX empty, not full
+    w = await chip.read(H.creg(1, H.R_FIFO))
+    assert not (w >> 23) & 1                         # nothing to pop
+
+
+@cocotb.test()
 async def test_fractional_clkdiv(dut):
     """8-bit fractional divider: .clkdiv 4.5 ticks at exact 2x rate of .clkdiv 9."""
     chip = await setup(dut)
