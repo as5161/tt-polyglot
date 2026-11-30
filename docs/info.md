@@ -16,19 +16,21 @@ protocols that did not exist when it was made.
   timer, 8 inter-core flags, and `LOOP` (`0xA7`) internal `uio[7:0]` core-to-core loopback
 - host debug: single-step, instruction injection, register and CRC read-back
 
-Example programs (13 in `programs/`): UART TX/RX, Modbus RX with hardware
+Example programs (15 in `programs/`): UART TX/RX, Modbus RX with hardware
 CRC-16, SPI master and reactive target, I2C master and reactive target
-(repeated START, hardware clock stretching), 1-Wire master, WS2812, 10 Mbit/s
-Manchester (10BASE-T style), USB 1.1 low-speed TX and RX (NRZI, bit stuffing,
-EOP), and CAN 2.0A TX (open-drain bitwise arbitration, 5-bit stuffing,
-hardware CRC-15, ACK/NACK).
+(repeated START, hardware clock stretching), 1-Wire master, WS2812,
+10BASE-T-style differential Manchester TX (6 clocks/bit: 10 Mbit/s at 60 MHz,
+transmit-only line-code demo), USB 1.1 low-speed TX and RX (NRZI, bit stuffing,
+EOP), CAN 2.0A TX (open-drain bitwise arbitration, 5-bit stuffing, hardware
+CRC-15, ACK/NACK), ARM SWD host (Serial Wire Debug PHY), and DShot600 for drone
+ESCs (exact bit time from the fractional divider).
 
 Full documentation: `docs/isa.md`, `docs/registers.md`, `docs/programming.md`,
 `docs/verification.md` in the repository.
 
 ## How to test
 
-1. Clock the project (50 MHz recommended; programs give `clkdiv` for 60 MHz).
+1. Clock the project at up to 40 MHz (signed off at the slow corner, 25 ns with +2.76 ns slack; typical silicon has margin to about 70 MHz). The example programs give `clkdiv` for 60 MHz; scale it for your clock.
 2. Pulse reset, then talk SPI mode 0 on `ui[7]`=CS_n, `ui[6]`=SCK (<= clk/8),
    `ui[5]`=MOSI, `uo[7]`=MISO. Reading address `0xA5` returns `0x504702`.
 3. Assemble a program on a PC (`python -m polyglot.asm programs/uart_tx.pga -o uart_tx.json`),
@@ -43,5 +45,8 @@ lost when power or selection is removed).
 Depends on the protocol: none for UART/SPI/WS2812 logic-level use. I2C,
 1-Wire, and CAN need pull-ups on the open-drain pins (e.g., `uio[4]`/`uio[5]`
 for I2C, `uio[7]` for CAN, or a CAN transceiver for bus-level signaling). USB
-needs a USB Pmod (level-shifting and series resistors), and 10BASE-T needs an
-Ethernet magnetics Pmod.
+needs a USB Pmod (level-shifting and series resistors). SWD connects to a
+target's SWCLK/SWDIO (`uio[2]`/`uio[3]`) at logic level, and DShot600 drives an
+ESC signal input directly. The Manchester TX demo is logic-level; a real
+10BASE-T link would also need magnetics and link pulses, which are not
+implemented.
