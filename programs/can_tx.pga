@@ -1,6 +1,9 @@
 ; CAN 2.0A transmitter: open-drain bitwise arbitration, 5-bit stuffing,
 ; hardware CRC-15 (poly 0x4599 << 1 = 0x8B32), ACK slot detection, and EOF.
-; uio7 = CAN bus (open-drain: 0 = dominant, 1 = recessive with pull-up).
+; Default wiring: uio7 = CAN bus (open-drain: 0 = dominant, 1 = recessive with
+; pull-up). With a CAN transceiver, set TXD to the pin wired to its TXD input and
+; RXD to the pin wired to its RXD output (e.g. .define TXD uio7 / .define RXD uio5).
+; TXD is driven open-drain: the transceiver's TXD input needs a pull-up.
 ; 24 ticks/bit at clkdiv 5 => 500 kbit/s at 60 MHz.
 ;
 ; TX FIFO format:
@@ -14,9 +17,10 @@
 .program can_tx
 .clkdiv 5
 .opendrain
-.define CAN 7
-.set     uio7 1
-.jmp_pin uio7
+.define TXD uio7                 ; pin driven onto the bus (transceiver TXD)
+.define RXD uio7                 ; pin the bus level is read from (transceiver RXD)
+.set     TXD 1
+.jmp_pin RXD
 .shift   out left autopull 16
 .crc     0x8B32 out              ; CAN CRC-15 (0x4599) left-aligned in bits 15:1
 .wrap_target
@@ -26,7 +30,7 @@ idle:
     mov isr, osr                 ; keep remaining bit count in ISR
     pull block                   ; word 1: first 16 bits of header
     mov crc, null                ; init CRC-15 = 0x0000
-    wait 1 gpio CAN              ; wait for bus recessive before SOF
+    wait 1 gpio RXD              ; wait for bus recessive before SOF
     nop             [1]          ; 0..1
     set pins, 0     [19]         ; 2..21: drive SOF (dominant 0)
     set y, 3                     ; 22: SOF is 1st '0' (4 more before stuff)
