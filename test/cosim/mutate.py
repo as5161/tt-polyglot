@@ -63,6 +63,10 @@ MUTANTS = [
      "wire       imem_hit  = (haddr[13:10] == 4'b0001) && (ra < DEPTH);", "IMEM decode ignores A14"),
     ("pg_core.v", "    if (pc_we) pc_next = pc_wdata;\n", "", "host PC write not fetched"),
     ("pg_core.v", "4'd8:  cond = ~pins[jmp_pin];", "4'd8:  cond = ~pins[jmp_pin+1];", "!PIN wrong pin"),
+    ('pg_cluster.v', "wire [16:0] div_lim    = {1'b0, div_m1} + {16'd0, eff_carry};", "wire [16:0] div_lim    = {1'b0, div_m1};", 'fractional clkdiv carry ignored'),
+    ('pg_cluster.v', 'if (divsync || dpll_sync) begin', 'if (divsync) begin', 'DPLL edge-sync ignored'),
+    ('pg_fifo.v', "assign tx_full  = join_rx ? 1'b1 : (join_tx ? (tx_cnt == 4'd8) : (tx_cnt == 4'd4));", "assign tx_full  = join_rx ? 1'b1 : (tx_cnt == 4'd4);", 'FIFO join_tx capped at 4'),
+    ('pg_cluster.v', 'wire [31:0] eff_pins = {pins_in[31:8], (loopback & lb_val) | (~loopback & pins_in[7:0])};', 'wire [31:0] eff_pins = pins_in;', 'R_LOOP internal loopback ignored'),
 ]
 
 

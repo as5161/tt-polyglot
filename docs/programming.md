@@ -76,6 +76,10 @@ chip.push(2, 0xFF00, 0x0F5A)
 | byte framing to the host | `.shift in right autopush 8`: bytes arrive right-justified |
 | coordinate cores | `flag set n` / `wait 1 flag n` (auto-clears) |
 | several lanes in phase | start them with one `CTRL` write (EN + DIVSYNC) |
+| exact non-integer baud rate | `.clkdiv 4.5` (8-bit fractional divider in `CLKDIV[23:16]`) |
+| lock divider to incoming edges | `.dpll fall` / `rise` / `both` (resets `divcnt` on `JMP_PIN` edges) |
+| burst 8 words in one direction | `.fifo_join tx` or `.fifo_join rx` (reconfigures 4+4 into 8-deep FIFO) |
+| core-to-core loopback without jumpers | write pin mask to `LOOP` (`0xA7`) to loop `uio[7:0]` internally |
 
 ## Bigger examples in the repo
 

@@ -72,7 +72,7 @@ in a single core's bank, and the test suite runs all four cores simultaneously
 | lock-step co-simulation, RTL vs golden model, random programs + host traffic + pins, ~55 fields/cycle | **2.5 M cycles, 0 mismatches**, 55/55 opcode bins |
 | mutation testing of the checker | **21/21** injected bugs caught |
 | formal (SymbiYosys + Z3, unbounded) | timing contract, FIFO and SPI invariants **proven** (and found a latent SPI bug) |
-| protocol tests through the real SPI port (cocotb, RTL) | **12/12** (includes USB-LS TX->RX loopback & 4-core + 256w page crossing) |
+| protocol tests through the real SPI port (cocotb, RTL) | **18/18** (includes USB-LS TX->RX loopback, 4-core + 256w page crossing, fractional `clkdiv`, DPLL, FIFO join, and `R_LOOP` UART showcase) |
 | protocol device-model suite (golden model) | **6/6** (1-Wire, SPI target, I2C target, USB-LS RX, CAN 2.0A TX, 4-core simultaneous) |
 | same cocotb suite on the IHP gate-level netlist | passing on CI (`gl_test`) |
 | Verilator `-Wall` lint | clean |
@@ -103,7 +103,7 @@ pip install cocotb pytest                          # + iverilog
 cd tools
 python -m polyglot.asm ../programs/uart_tx.pga     # listing
 python -m polyglot.run ../programs/uart_tx.pga --push 0x48,0x69 --vcd uart.vcd   # simulate, no hardware
-cd ../test && make                                 # 12 cocotb protocol tests on the RTL
+cd ../test && make                                 # 18 cocotb protocol tests on the RTL
 python3 cosim/run_cosim.py --seeds 50 --cov        # co-simulation
 ```
 

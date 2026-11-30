@@ -527,6 +527,12 @@ class Cluster:
         self.timer = 0
         self.pout = 0
         self.poe = 0
+        self.loopback = 0
+
+    def eff_pins(self, pins):
+        lb_val = ((~self.poe) | self.pout) & 0xFF
+        lo = (self.loopback & lb_val) | ((~self.loopback & 0xFF) & (pins & 0xFF))
+        return (pins & ~0xFF) | lo
 
     def imem_slot(self, addr):
         """(bank, word) if addr is an IMEM word, else None."""
@@ -582,11 +588,13 @@ class Cluster:
                 v |= core.rx.empty << (12 + i)
             return v
         if addr == 0xA4:
-            return pins & 0xFFFFFF
+            return self.eff_pins(pins) & 0xFFFFFF
         if addr == 0xA5:
             return self.ID
         if addr == 0xA6:
             return self.timer
+        if addr == 0xA7:
+            return self.loopback
         if 0xA8 <= addr < 0xAC:
             return self.cores[addr & 3].cfg.poly if (addr & 3) < self.nc else 0
         if 0xAC <= addr < 0xB0:
@@ -602,7 +610,8 @@ class Cluster:
         rdata = self.read(haddr, pins)
         en_now = self.en
         w = lambda a: hw_en and haddr == a  # noqa: E731
-        w_ctrl, w_step, w_flags = w(0xA0), w(0xA1), w(0xA2)
+        w_ctrl, w_step, w_flags, w_loop = w(0xA0), w(0xA1), w(0xA2), w(0xA7)
+        epins = self.eff_pins(pins)
 
         effects = []
         for i, core in enumerate(self.cores):
@@ -610,7 +619,7 @@ class Cluster:
             div_tick = bool((self.en >> i) & 1) and core.divcnt == 0
             step = w_step and (hwdata >> i) & 1
             tick = bool(div_tick or step)
-            st = core.evaluate(tick, self.dout[i], pins, self.flags, self.timer)
+            st = core.evaluate(tick, self.dout[i], epins, self.flags, self.timer)
             effects.append(st)
 
         # flags & pins
@@ -640,7 +649,7 @@ class Cluster:
             elif st["exec_done"] or restart:
                 core.exec_pend = 0
             # divider / fractional accumulator / edge-sync DPLL
-            jmp_val = (pins >> c.jmp_pin) & 1
+            jmp_val = (epins >> c.jmp_pin) & 1
             jmp_rise = jmp_val and not core.jmp_pin_prev
             jmp_fall = (not jmp_val) and core.jmp_pin_prev
             en_i = bool((self.en >> i) & 1)
@@ -711,6 +720,8 @@ class Cluster:
         if w_ctrl:
             self.en = hwdata & ((1 << self.nc) - 1)
         self.flags = (hwdata & 0xFF) if w_flags else ((self.flags & ~fclr) | fset) & 0xFF
+        if w_loop:
+            self.loopback = hwdata & 0xFF
         self.pout, self.poe = npout, npoe
         return rdata
 

@@ -48,7 +48,7 @@ jobs:
       - name: Prove (k-induction)
         run: |
           cd formal
-          for m in pg_core pg_fifo pg_host_spi; do yowasp-sby -f $m.sby; done
+          for m in pg_core pg_fifo pg_fifo_pair pg_host_spi; do yowasp-sby -f $m.sby; done
   asm:
     runs-on: ubuntu-24.04
     steps:

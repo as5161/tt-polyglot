@@ -1000,3 +1000,74 @@ async def test_dpll_edge_sync(dut):
     x1 = await chip.read(H.R_DBG_X + 1)
     assert x1 == 1, f"control core should tick once at clkdiv=2000, got {x1}"
     assert x0 - x1 == 6, f"expected 6 DPLL sync ticks, got x0={x0}, x1={x1}"
+@cocotb.test()
+async def test_uio_internal_loopback(dut):
+    """R_LOOP (0xA7) loops uio[7:0] internally for push-pull and open-drain buses."""
+    chip = await setup(dut)
+    assert await chip.read(H.R_LOOP) == 0
+    await chip.write(H.R_LOOP, 0x03)
+    assert await chip.read(H.R_LOOP) == 0x03
+
+    p_drv = asm.assemble("""
+        .program lb_drv
+          set pindirs, 1
+          set pins, 1
+          wait 1 flag 0
+          set pindirs, 3
+          set pins, 0
+        done:
+          jmp done
+    """)
+    p_drv.cfg.update(set_base=0, set_cnt=2)
+
+    p_mon = asm.assemble("""
+        .program lb_mon
+        .wrap_target
+          in pins, 2
+          push block
+          wait 1 flag 1
+        .wrap
+    """)
+    p_mon.cfg.update(in_base=0)
+
+    await chip.load(p_drv, 0, 0)
+    await chip.load(p_mon, 1, 0)
+    await chip.start(0b0011)
+    await ClockCycles(dut.clk, 12)
+
+    assert (await chip.read(H.R_PINS) & 0x03) == 0x03
+    w0 = await chip.read(H.creg(1, H.R_FIFO))
+    assert (w0 >> 23) & 1 and (w0 & 0x03) == 0x03
+
+    await chip.write(H.R_FLAGS, 1)
+    await ClockCycles(dut.clk, 12)
+    assert (await chip.read(H.R_PINS) & 0x03) == 0x00
+    await chip.write(H.R_FLAGS, 2)
+    await ClockCycles(dut.clk, 12)
+    w1 = await chip.read(H.creg(1, H.R_FIFO))
+    assert (w1 >> 23) & 1 and (w1 & 0x03) == 0x00
+    await chip.write(H.R_CTRL, 0)
+@cocotb.test()
+async def test_uart_rloop_v21_showcase(dut):
+    """Zero-jumper core-to-core UART TX->RX on uio0 via R_LOOP + 8-deep FIFOs + .clkdiv 4.5."""
+    chip = await setup(dut)
+    await chip.write(H.R_LOOP, 0x01)
+
+    p_tx = prog("uart_tx", clkdiv=4, clkfrac=128, fifo_join=1, side_base=0, out_base=0, set_base=0, set_cnt=1)
+    p_rx = prog("uart_rx", clkdiv=4, clkfrac=128, fifo_join=2, in_base=0, jmp_pin=0)
+    await chip.load(p_tx, 0, 0)
+    await chip.load(p_rx, 1, 0)
+
+    await chip.write(H.creg(0, H.R_EXEC), asm.assemble("set pins, 1").words[0])
+    await chip.write(H.creg(0, H.R_EXEC), asm.assemble("set pindirs, 1").words[0])
+
+    msg = b"POLYGLOT"
+    await chip.write(H.creg(0, H.R_FIFO), *msg)
+    await chip.start(0b0011)
+    await ClockCycles(dut.clk, 3600)
+    await chip.write(H.R_CTRL, 0)
+
+    assert await chip.read(H.R_FLAGS) == 0
+    ws = await chip.read(H.creg(1, H.R_FIFO), 8)
+    assert all((w >> 23) & 1 for w in ws)
+    assert bytes(w & 0xFF for w in ws) == msg

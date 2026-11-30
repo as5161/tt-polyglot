@@ -84,6 +84,10 @@ module pg_cluster #(
   wire w_ctrl  = hw_en && page0 && ra == 8'hA0;
   wire w_step  = hw_en && page0 && ra == 8'hA1;
   wire w_flags = hw_en && page0 && ra == 8'hA2;
+  wire w_loop  = hw_en && page0 && ra == 8'hA7;
+  reg  [7:0]  loopback;
+  wire [7:0]  lb_val   = ~poe[7:0] | pout[7:0];
+  wire [31:0] eff_pins = {pins_in[31:8], (loopback & lb_val) | (~loopback & pins_in[7:0])};
 
   // ------------------------------------------------------------ per-core
   // The register map always has 4 core slots (NC may be 1..4).  Slots
@@ -171,7 +175,7 @@ module pg_cluster #(
       wire fifoclr = w_ctrl && hwdata[12+c];
       wire step    = w_step && hwdata[c];
 
-      wire jmp_val   = pins_in[jmp_pin];
+      wire jmp_val   = eff_pins[jmp_pin];
       wire jmp_rise  = jmp_val & ~jmp_pin_prev;
       wire jmp_fall  = ~jmp_val & jmp_pin_prev;
       wire dpll_sync = en[c] && ((dpll_mode[0] & jmp_fall) | (dpll_mode[1] & jmp_rise));
@@ -270,7 +274,7 @@ module pg_cluster #(
           .crc_src(crc_src), .crc_reflect(crc_reflect), .crc_poly(poly),
           .out_base(out_base), .out_cnt(out_cnt), .set_base(set_base), .set_cnt(set_cnt),
           .in_base(in_base), .side_base(side_base), .side_cnt(side_cnt),
-          .pins(pins_in), .flags(flags), .time_i(timer),
+          .pins(eff_pins), .flags(flags), .time_i(timer),
           .tx_empty(tx_empty), .tx_data(tx_rdata), .tx_level(tx_level), .tx_pop(tx_pop),
           .rx_full(rx_full), .rx_level(rx_level), .rx_push(rx_push), .rx_data(rx_wdata),
           .pv_mask(c_pvm[c]), .pv_val(c_pvv[c]), .pd_mask(c_pdm[c]), .pd_val(c_pdv[c]),
@@ -357,11 +361,13 @@ module pg_cluster #(
       en    <= {NC{1'b0}};
       flags <= 8'h0;
       timer <= 16'h0;
-      pout  <= 16'h0;
-      poe   <= 16'h0;
+      pout     <= 16'h0;
+      poe      <= 16'h0;
+      loopback <= 8'h0;
     end else begin
       timer <= timer + 16'd1;
       if (w_ctrl) en <= hwdata[NC-1:0];
+      if (w_loop)  loopback <= hwdata[7:0];
       if (w_flags) flags <= hwdata[7:0];
       else flags <= (flags & ~fclr) | fset;
       pout <= npout;
@@ -380,9 +386,10 @@ module pg_cluster #(
         8'hA0: gword = {{(24-NC){1'b0}}, en};
         8'hA2: gword = {16'h0, flags};
         8'hA3: gword = {8'h0, rx_empty_v, rx_full_v, tx_empty_v, tx_full_v};
-        8'hA4: gword = pins_in[23:0];
+        8'hA4: gword = eff_pins[23:0];
         8'hA5: gword = 24'h504702;
         8'hA6: gword = {8'h0, timer};
+        8'hA7: gword = {16'h0, loopback};
         default: gword = 24'h0;
       endcase
     end

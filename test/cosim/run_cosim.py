@@ -74,10 +74,10 @@ def gen(seed, cycles):
             op(1, 0, BANK + 0x100 * c + i, rand_instr(r, mode, wts))
     for c in range(4):
         b = 0x80 + 8 * c
-        op(1, 0, b + 0, r.choice([0, 0, 1, 2, 3, r.randrange(8)]))
+        op(1, 0, b + 0, r.choice([0, 0, 1, 2, 3, r.randrange(8)]) | (r.choice([0, 0, 64, 128, 192, r.randrange(256)]) << 16))
         wb, wt = sorted([r.randrange(min(plen, 128)), r.randrange(min(plen, 128))])   # 7-bit in-page fields
-        op(1, 0, b + 1, wb | wt << 7 | r.randrange(32) << 14 | r.getrandbits(2) << 19)
-        op(1, 0, b + 2, r.getrandbits(17))
+        op(1, 0, b + 1, wb | wt << 7 | r.randrange(32) << 14 | r.getrandbits(2) << 19 | r.choice([0, 0, 1, 2, 3]) << 21)
+        op(1, 0, b + 2, r.getrandbits(17) | (r.choice([0, 0, 1, 2]) << 17))
         pb = lambda: r.choice([r.randrange(32), r.randrange(4), r.randrange(8, 12)])  # noqa: E731
         ob, sb = pb(), pb()
         if mode == "side":
@@ -86,6 +86,7 @@ def gen(seed, cycles):
         op(1, 0, b + 4, pb() | sb << 5 | r.randrange(1, 4) << 10)
         op(1, 0, b + 6, r.randrange(plen))
         op(1, 0, 0xA8 + c, r.getrandbits(16))
+    op(1, 0, 0xA7, r.choice([0, 0, r.getrandbits(8)]))
     op(1, 0, 0xA0, r.randrange(1, 16) | 0xFF0)
     rate = r.choice([0.02, 0.05, 0.2])
     while len(stim) < cycles:
@@ -115,6 +116,8 @@ def gen(seed, cycles):
                 op(1, 0, 0xA1, r.getrandbits(4))              # step
             elif k < 0.92:
                 op(1, 0, 0xA2, r.getrandbits(8))              # flags
+            elif k < 0.94:
+                op(1, 0, 0xA7, r.getrandbits(8))              # loopback
             elif k < 0.97:
                 op(1, 0, b + r.randrange(5), r.getrandbits(24))  # reconfigure
             else:

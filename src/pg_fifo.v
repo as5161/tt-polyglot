@@ -171,4 +171,32 @@ module pg_fifo_pair #(
       rx_cnt <= rx_cnt + {3'b0, do_rx_push} - {3'b0, do_rx_pop};
     end
   end
+`ifdef FORMAL
+  reg       f_init = 1'b1;
+  reg [1:0] f_join_prev;
+  always @(posedge clk) begin
+    f_init      <= 1'b0;
+    f_join_prev <= join_mode;
+  end
+  always @* if (f_init) assume (!rst_n);
+  always @* if (!f_init && rst_n && !clr) assume (join_mode == f_join_prev);
+  always @* if (rst_n && !clr) begin
+    if (join_tx) begin
+      assert (tx_cnt <= 4'd8);
+      assert (tx_cnt[2:0] == (tx_wp - tx_rp));
+      assert (rx_cnt == 4'd0 && rx_wp == 3'd0 && rx_rp == 3'd0);
+      assert (!(ba_we && bb_we));
+    end else if (join_rx) begin
+      assert (rx_cnt <= 4'd8);
+      assert (rx_cnt[2:0] == (rx_wp - rx_rp));
+      assert (tx_cnt == 4'd0 && tx_wp == 3'd0 && tx_rp == 3'd0);
+      assert (!(ba_we && bb_we));
+    end else begin
+      assert (tx_cnt <= 4'd4 && tx_wp[2] == 1'b0 && tx_rp[2] == 1'b0);
+      assert (tx_cnt[1:0] == (tx_wp[1:0] - tx_rp[1:0]));
+      assert (rx_cnt <= 4'd4 && rx_wp[2] == 1'b0 && rx_rp[2] == 1'b0);
+      assert (rx_cnt[1:0] == (rx_wp[1:0] - rx_rp[1:0]));
+    end
+  end
+`endif
 endmodule
