@@ -637,9 +637,11 @@ class Cluster:
             restart = w_ctrl and (hwdata >> (4 + i)) & 1
             divsync = w_ctrl and (hwdata >> (8 + i)) & 1
             fifoclr = w_ctrl and (hwdata >> (12 + i)) & 1
+            # a FIFO_JOIN change empties both FIFOs (pg_cluster join_chg)
+            join_chg = w(base + 2) and ((hwdata >> 17) & 3) != c.fifo_join
             host_fifo = haddr == base + 5
             core.fifos.update(
-                fifoclr, c.fifo_join,
+                fifoclr or join_chg, c.fifo_join,
                 hw_en and host_fifo, hwdata, st["tx_pop"],
                 st["rx_push"], st["rx_data"], hr_en and host_fifo,
             )
