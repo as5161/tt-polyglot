@@ -3,7 +3,8 @@
     "flow": "Classic",
     "substituting_steps": {
       "+OpenROAD.GeneratePDN": "Project.ExtendPowerStripes",
-      "+OpenROAD.ResizerTimingPostCTS": "Project.DiodesOnSramPins"
+      "+OpenROAD.ResizerTimingPostCTS": "Project.DiodesOnSramPins",
+      "OpenROAD.DetailedRouting": "Project.StopAfterGlobalRouting"
     }
   },
   "//meta": "Project.* steps: librelane_plugin_polyglot.py (SRAM power stripes and SRAM pin diodes)",
@@ -107,7 +108,7 @@
   "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 30,
   "GRT_DESIGN_REPAIR_MAX_CAP_PCT": 30,
   "//area": "ABC AREA 0 instead of DELAY 4: no ABC fanout buffering (9,064 synthesis buffers on main #71); repair_design buffers after placement. Probe #81: Metal3 72.3 % -> 49.7 %, GRT overflow 77 -> 2; mid-PnR setup estimate +13.1 -> +8.0 ns.",
-  "SYNTH_STRATEGY": "AREA 0",
+  "SYNTH_STRATEGY": "DELAY 1",
   "//margin": "Post-CTS repair_timing works on paths with < 6 ns slack (default 0.05): probe v21-p-am6 mid-PnR setup +8.0 -> +10.4 ns (157 buffers, 135 upsizes), Metal3 unchanged (49.8 %).",
   "PL_RESIZER_SETUP_SLACK_MARGIN": 6,
 
