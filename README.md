@@ -26,7 +26,7 @@ planned for.
                        ui[4:0]  uo[6:0]  uio[7:0] (bidirectional)
 ```
 
-## What it speaks today (15 programs in `programs/`, all tested)
+## What it speaks today (16 programs in `programs/`, all tested)
 
 | protocol | words | notes |
 |---|---|---|
@@ -36,9 +36,10 @@ planned for.
 | I2C master / target | 19 / 79 | open-drain, **repeated START, hardware clock stretching**, ACK/NACK |
 | 1-Wire master | 22 | open-drain, reset/presence pulse, bit slots |
 | WS2812 / NeoPixel | 4 | *never planned*: exact 400/800 ns pulses |
-| 10BASE-T-style Manchester TX | 6 | *never planned*: differential TD+/TD-, 6 clocks/bit (**10 Mbit/s at 60 MHz**, a typical-corner clock; 6.7 Mbit/s at the 40 MHz sign-off clock). Transmit only, no link pulses: a line-code demo, not an Ethernet PHY |
+| 10BASE-T-style Manchester TX | 6 | *never planned*: differential TD+/TD-, 6 clocks/bit (**10 Mbit/s at 60 MHz**, a typical-corner clock; 8.3 Mbit/s at the 50 MHz slow-corner clock). Transmit only, no link pulses: a line-code demo, not an Ethernet PHY |
 | USB 1.1 low-speed TX / RX | 30 / 49 | *never planned*: NRZI, **bit stuffing/unstuffing**, SE0 EOP, on-chip TX-to-RX loopback |
 | CAN 2.0A TX | 122 | *never planned*: open-drain **bitwise arbitration**, 5-bit stuffing, **hardware CRC-15**, ACK/NACK (500 kbit/s at 60 MHz) |
+| CAN 2.0A RX | 121 | *never planned*: every base frame (data DLC 0-15, remote frames); SOF hard sync + **DPLL re-sync on every falling edge**, de-stuffing, **hardware CRC-15 check**, drives the ACK slot, stuff/form/CRC error flags; locks to a sender -0.55 % to +0.47 % off nominal (1 frame in 5 without the DPLL); wired-AND bus or a CAN transceiver (one `.define`) |
 | ARM SWD host | 14 | *never planned*: Serial Wire Debug PHY (SWCLK/SWDIO turnaround), tested against an ADIv5 SW-DP model (line reset, ACK, parity, WDATAERR, power-up handshake) |
 | DShot600 | 4 | *never planned*: drone ESC protocol; `.clkdiv 12.5` (fractional divider) gives exactly 1.667 us/bit at 60 MHz |
 
@@ -81,7 +82,7 @@ in a single core's bank, and the test suite runs all four cores simultaneously
 | mutation testing of the checker | **32/32** injected bugs caught |
 | formal (SymbiYosys + Z3, unbounded) | timing contract, FIFO and SPI invariants **proven** (and found a latent SPI bug) |
 | protocol tests through the real SPI port (cocotb, RTL) | **19/19** (includes USB-LS TX->RX loopback, CAN TX, 4-core + 256w page crossing, fractional `clkdiv`, DPLL, FIFO join and FIFO-join-clears, `R_LOOP` UART showcase) |
-| protocol device-model suite (golden model) | **8/8** (1-Wire, SPI target, I2C target, USB-LS RX, CAN 2.0A TX, 4-core simultaneous, SWD vs ADIv5 SW-DP, DShot600 vs ESC decoder; SWD and DShot each kill 4/4 program mutants) |
+| protocol device-model suite (golden model) | **9/9** (1-Wire, SPI target, I2C target, USB-LS RX, CAN 2.0A TX, CAN 2.0A RX against `can_tx` on a shared bus, 4-core simultaneous, SWD vs ADIv5 SW-DP, DShot600 vs ESC decoder; SWD, DShot and CAN RX catch 4/4, 4/4 and 9/9 program mutants) |
 | same cocotb suite on the IHP gate-level netlist | passing on CI (`gl_test`) |
 | Verilator `-Wall` lint | clean |
 
@@ -93,20 +94,25 @@ allowing 4 cores with 1,024 total instruction words to close cleanly on an 8x4
 tile. The v2.1 features pushed routing over the edge (Metal3 72 %, 77 global-
 routing overflows); area-oriented synthesis (`SYNTH_STRATEGY "AREA 0"`, no ABC
 fanout buffering) plus a 6 ns post-CTS setup-repair margin brought it back to
-Metal3 50 % and 2 overflows, with 27 % less wire and a 1 h 16 min flow.
+Metal3 50 % and 2 overflows, with 27 % less wire. Timing repair on the
+global-routing parasitics (`RUN_POST_GRT_RESIZER_TIMING`, off by default in
+LibreLane) then won back the ~3 ns that real wires cost after CTS: slow-corner
+setup slack +2.76 -> +5.63 ns and 50x more fast-corner hold margin, at +0.7 %
+area, in a 54 min flow.
 
-| metric | post-PnR result (v2.1, gds #85/#86) |
+| metric | post-PnR result (v2.1, gds #95) |
 |---|---|
 | DRC / LVS / antenna violations | **0 / 0 / 0** |
-| standard cells + macros | 26,421 cells + 4 SRAM macros (`45.6%` utilization), 1.77 m of wire |
-| setup slack @ 25 ns (slow 1.08 V / 125 C) | **+2.76 ns** (about 45 MHz worst case; typ 1.20 V / 25 C: **+10.97 ns**, about 71 MHz) |
-| hold slack (slow / typ / fast) | **+0.34** / **+0.12** / **+0.0005 ns** (0 hold violations, 0.25 ns clock uncertainty included) |
+| standard cells + macros | 26,626 cells + 4 SRAM macros (`45.9%` utilization), 1.76 m of wire |
+| setup slack @ 25 ns (slow 1.08 V / 125 C) | **+5.63 ns**: the worst path needs 19.37 ns (**51.6 MHz** worst case; typ 1.20 V / 25 C: **+12.93 ns**, about 83 MHz) |
+| hold slack (slow / typ / fast) | **+0.38** / **+0.15** / **+0.026 ns** (0 hold violations, 0.25 ns clock uncertainty included) |
 | max-cap / max-slew violations (slow) | **0** / **6** |
 | total power (typ) | **6.48 mW** |
 
-Signed-off clock: **40 MHz** (25 ns) at the slow corner. The example programs
-quote `clkdiv` values for 60 MHz, a typical-corner clock; at 40 MHz scale the
-divider (or use the fractional divider) for the same bit rates.
+Clock: **50 MHz** meets setup at the slow corner (worst path 19.37 ns, flow
+constraint 25 ns). The example programs quote `clkdiv` values for 60 MHz, a
+typical-corner clock; at 50 MHz scale the divider (or use the fractional
+divider) for the same bit rates.
 
 See [docs/verification.md](docs/verification.md) for the full routing and
 signal-integrity closure history.
@@ -131,7 +137,7 @@ On the demo board: `firmware/polyglot_mp.py` (MicroPython, RP2350).
 | `src/` | RTL: `pg_core.v` (core), `pg_cluster.v` (banks, FIFOs, pins, registers), `pg_bank.v` (SRAM bank), `pg_host_spi.v`, `pg_fifo.v` (`pg_fifo` and the joinable `pg_fifo_pair`), `project.v` (top) |
 | `librelane_plugin_polyglot.py`, `flow/`, `src/pdn_cfg.tcl` | SRAM power-stripe and pin-diode flow steps, adapted (Apache-2.0) from kdp1965/ihp-um-janestreet-prism via josusanmartin/wirelingo |
 | `tools/polyglot/` | assembler (`asm.py`), static timing checker (`timing.py`, `--check-timing`), cycle-accurate golden model (`sim.py`), simulator CLI (`run.py`), host driver (`host.py`) |
-| `programs/` | 15 example protocol programs |
+| `programs/` | 16 example protocol programs |
 | `test/` | cocotb protocol tests, `proto/` device-model tests, `cosim/` co-simulation and mutation testing |
 | `formal/` | SymbiYosys proofs |
 | `synth/`, `tools/gl/` | area / netlist / timing estimation, gate-level model helper |
