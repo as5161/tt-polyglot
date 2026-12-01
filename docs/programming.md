@@ -94,6 +94,14 @@ chip.push(2, 0xFF00, 0x0F5A)
 * `dshot600.pga`: a complete drone-ESC protocol in 4 words. `.clkdiv 12.5`
   uses the fractional divider so every bit is exactly 100 clocks (1.667 us at
   60 MHz); T1H and T0H come from the delay fields.
+* `ir_nec_tx.pga`: an NEC IR remote with the 38 kHz carrier made in
+  software (one carrier period = 3 ticks, 1 high + 2 low). With X and Y busy
+  counting carrier periods and space ticks, the 32-bit counter lives in ISR
+  (`mov x, isr` / `jmp x-- more` / `mov isr, x`) and `pull ifempty` refills
+  OSR at the same cost in every bit, so every bit is exact.
+* `dmx512_tx.pga` and `lin_tx.pga`: one FIFO word per byte, with bit 8
+  requesting a BREAK (plus MAB, or delimiter and SYNC 0x55 for LIN) before
+  the byte; the fetch of the next word is counted as the stop bits.
 * `i2c_master.pga`: START, repeated START, STOP, ACK/NACK and clock
   stretching in 19 instructions, with a host-friendly 1-word-per-byte command format.
 * The test suite writes a pulse-width meter *inline in a test* and runs it

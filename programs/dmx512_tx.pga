@@ -1,0 +1,36 @@
+; DMX512-A (ANSI E1.11) transmitter on uo0, 250 kbit/s, 8N2, LSB first.
+; Drive an RS-485 transceiver (DE tied high): uo0 high = mark (idle).
+;
+; Host framing (TX FIFO, one 16-bit word per slot):
+;   0x100 | start_code   bit 8 set: emit BREAK + MAB, then this byte as the
+;                        start code of a new packet (0x00 = dimmer data)
+;   0x00XX               a data slot (bits 15..9 are ignored)
+; e.g. 0x100, ch1, ch2, ... chN.  Between packets, and whenever the FIFO runs
+; dry mid-packet, the line idles at mark (allowed: MBB and MTBS are 0..1 s).
+;
+; Tick = 0.5 us (.clkdiv 30 at 60 MHz), bit = 8 ticks = 4 us exactly.
+;   BREAK = 353 ticks = 176.5 us (spec: >= 92 us, typical 176 us)
+;   MAB   =  32 ticks =  16 us   (spec: >= 12 us)
+;   2 stop bits = the 16 ticks spent fetching the next word (back-to-back
+;   slots with a full FIFO; MTBS = 0)
+.program dmx512_tx
+.clkdiv 30
+.side   uo0 1            ; side-set drives the line (mark/break/start/stop)
+.out    uo0 1            ; data bits
+.shift  out right        ; LSB first
+.wrap_target
+    pull            side 1 [3]   ; stop bits / idle mark, wait for a word
+    out x, 8        side 1 [3]   ; X = slot byte
+    out y, 1        side 1 [3]   ; Y = start-of-packet flag (bit 8)
+    mov osr, x      side 1 [1]   ; OSR = byte, 8 bits to send
+    jmp !y slot     side 1 [1]   ; 16 ticks high = 2 stop bits
+    set x, 10       side 0       ; BREAK: 1 + 11 x 32 = 353 ticks low
+brk:
+    jmp x-- brk     side 0 [31]
+    nop             side 1 [31]  ; MAB: 32 ticks high
+slot:
+    set x, 7        side 0 [7]   ; start bit
+bit:
+    out pins, 1                  ; data bit
+    jmp x-- bit            [6]
+.wrap

@@ -14,7 +14,7 @@ jobs:
         run: python3 test/cosim/run_cosim.py --seeds 100 --cycles 4000 --cov
       - name: Mutation testing (every injected bug must be caught)
         run: python3 test/cosim/mutate.py 30
-      - name: Protocol device-model tests (1-Wire, SPI target, I2C target, USB-LS RX, CAN TX, CAN RX, 4-core, SWD, DShot600)
+      - name: Protocol device-model tests (1-Wire, SPI target, I2C target, USB-LS RX, CAN TX, CAN RX, 4-core, SWD, DShot600, DMX512, LIN, NEC IR, MIDI, edge capture)
         run: |
           python3 test/proto/test_onewire.py
           python3 test/proto/test_spi_target.py
@@ -25,6 +25,11 @@ jobs:
           python3 test/proto/test_four_cores.py
           python3 test/proto/test_swd.py
           python3 test/proto/test_dshot.py
+          python3 test/proto/test_dmx512.py
+          python3 test/proto/test_lin.py
+          python3 test/proto/test_ir_nec.py
+          python3 test/proto/test_midi.py
+          python3 test/proto/test_edge_capture.py
       - name: SRAM bank model vs the IHP SRAM's own Verilog model (lock-step)
         run: |
           # the two model files from IHP-Open-PDK (Apache-2.0) at a pinned commit

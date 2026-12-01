@@ -1,0 +1,32 @@
+; Edge capture ("learn mode" in software): watches N input pins from IN_BASE
+; and, on every change, pushes the new pin state and then the 16-bit TIME
+; stamp into the RX FIFO.  A logic analyser / protocol sniffer as a program.
+;
+; Sampling: one sample every 4 ticks (67 ns at 60 MHz with .clkdiv 1).  Dead
+; time after an edge: 6 ticks; an edge inside it is recorded at the next
+; sample with the correct pin state.  TIME is the shared 16-bit system-clock
+; counter and wraps every 65536 cycles (1.09 ms at 60 MHz); the host unwraps
+; it, using its own coarse clock for edges further apart than that.
+; `in pins, N` into a cleared ISR masks the window to the watched pins (the
+; 16-pin window would otherwise include MISO and the host SPI pins, which
+; toggle while the host drains the FIFO).  pgasm --check-timing reports the
+; loop as SKEW (4 ticks, or 9 when an edge is recorded): expected.
+.program edge_capture
+.define N 4
+.in      ui0
+.shift   in left
+.fifo_join rx
+    mov x, !null                 ; impossible pin state: the first sample is pushed
+.wrap_target
+sample:
+    mov isr, null
+    in  pins, N
+    mov y, isr
+    jmp x!=y edge
+.wrap
+edge:
+    mov x, y
+    push noblock                 ; pin state
+    in  time, 16
+    push noblock                 ; time stamp
+    jmp sample

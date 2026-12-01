@@ -142,7 +142,7 @@ configure, start. Independent Python protocol models then check the pins:
 | FIFO_JOIN change clears | rewriting the same mode keeps the FIFO; split -> 8 TX, 8 TX -> split and 8 RX -> split all empty it (no stale words). Fails on the pre-fix RTL |
 | CAN 2.0A TX | a CAN 2.0A frame from `can_tx.pga` through the SPI port, checked on RTL and the gate-level netlist |
 
-In addition, nine standalone device-model tests in `test/proto/` run in CI
+In addition, fourteen standalone device-model tests in `test/proto/` run in CI
 against the cycle-accurate golden model:
 
 | test (`test/proto/`) | checks |
@@ -156,6 +156,11 @@ against the cycle-accurate golden model:
 | `test_can_rx.py` | CAN 2.0A RX on core 1 against `can_tx` on core 0 on one bus (no other node, so the transmitter's ACK can only come from the receiver). 25 checks: data frames DLC 0-8 with all-0 / all-1 payloads, remote frames DLC 0/4/8/15 and data frames DLC 9/15 decode exactly (ID, RTR, DLC, data, CRC) and agree with an independent RTR-aware bus decoder; every header-to-data handoff path is statically 12 ticks; lock with the sender -0.55 % and +0.47 % off nominal through the DPLL on 11 frames (DPLL off: 1 of 5 decodes at nominal); a corrupted bit gives the CRC-error flag and no ACK; 8 dominant bits give the stuff-error flag; recovery after both; transceiver wiring (separate TXD/RXD, 0 and 250 ns loop delay) decodes and ACKs, loses arbitration to a third node and recovers; a receiver left on single-pin wiring puts no ACK on the bus. Catches 9/9 program mutants (DPLL off, no de-stuffing, no ACK, CRC check skipped, wrong bit timing, header read in one run, remote-frame length off, DLC 9-15 length off, wrong kernel state after DLC3). Extended (29-bit) frames and error frames are not supported |
 | `test_swd.py` | ARM SWD host against an ADIv5 SW-DP model: line reset, DPIDR-first rule, request parity/stop/park, turnaround, ACK, data parity, WDATAERR, ABORT, CTRL/STAT power-up handshake; SWDIO sampled with one cycle of setup. Kills 4/4 program mutants (sample after rise, data on rise, MSB first, SWDIO not released) |
 | `test_dshot.py` | DShot600 against an ESC-style decoder: value, CRC nibble, throttle/telemetry, bit period +-3 %, T1H/T0H +-5 % over 5 frames. Kills 4/4 program mutants (integer divider, LSB first, short T1H, idle high) |
+| `test_dmx512.py` | DMX512-A transmitter against an E1.11 receiver model: BREAK detected at >= 88 us and checked >= 92 us, MAB >= 12 us, 250 kbit/s slots with every edge on the 4 us grid (+-2 %) and both stop bits high; 3 packets (start codes 0x00 / 0x17, 8 / 2 / 24 slots) decode exactly, back-to-back slots 44 us apart, idle at mark. Kills 4/4 program mutants (32 us BREAK, 8 us MAB, one stop bit, MSB first) |
+| `test_lin.py` | LIN 2.x commander against a responder model that detects BREAK (>= 11 bits), measures the bit time from the SYNC field's falling edges and samples at that rate: BREAK >= 13 bits, delimiter >= 1 bit, SYNC 0x55, 19.2 kbit/s +-0.5 %, PID parity, classic (0x3C) and enhanced checksums, T_frame <= 1.4 x nominal, over 5 frames (1/2/4/8 data bytes and a header-only frame). Kills 4/4 program mutants (10-bit BREAK, no delimiter, short SYNC, MSB first) |
+| `test_ir_nec.py` | NEC IR transmitter against an envelope decoder: carrier 38 kHz +-2 % and 25-50 % duty in every burst; 9 ms leader, 4.5 ms space, 562.5 us bursts, 562.5 / 1687.5 us spaces and the stop burst all within +-5 %; standard (complemented address) and extended-address messages queued back to back, the second leader >= 108 ms after the first. Kills 5/5 program mutants on a 20 ms prefix (33 kHz carrier, 2/3 duty, '1' space = '0' space, MSB first, short leader). Slowest proto test (~2 min: 280 ms of 60 MHz clock) |
+| `test_midi.py` | MIDI IN receiver against a 31250 baud sender: a running-status stream (Note On, CC, Program Change, a clock byte inside a message, pitch bend, active sensing) arrives byte-exact in the RX FIFO and parses to the right messages with the sender at 0 / +1 % / -1 %; a low stop bit sets flag 1 and the receiver resynchronises. Kills 4/4 program mutants (wrong baud, sampling at the bit edge, no stop-bit check, MSB first) |
+| `test_edge_capture.py` | edge_capture (a software logic analyser) against random stimulus on 4 watched pins plus noise on an unwatched pin: every watched change recorded in order with the right state, none for the unwatched pin, timestamp lag constant within one 4-cycle sampling period over 2 seeds (83 / 90 edges), edges 3 cycles apart merge into one record with the final state. Kills 3/3 program mutants (no ISR clear, window too wide, state not saved) |
 
 ### Bugs found by the protocol tests
 
@@ -259,7 +264,7 @@ cd test && make                                  # 19 protocol tests, RTL
 cd test && make GATES=yes PDK_ROOT=...           # 19 protocol tests, gate level
 python3 test/cosim/run_cosim.py --seeds 200 --cov   # lock-step co-simulation
 python3 test/cosim/mutate.py                     # mutation score
-python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_can_rx, test_swd, test_dshot
+python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_can_rx, test_swd, test_dshot, test_dmx512, test_lin, test_ir_nec, test_midi, test_edge_capture
 cd formal && sby -f pg_core.sby                  # proofs (also pg_fifo, pg_fifo_pair, pg_host_spi)
 ```
 

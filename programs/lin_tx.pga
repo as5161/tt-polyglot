@@ -1,0 +1,40 @@
+; LIN 2.x commander (master) frame header + response transmitter on uo1,
+; 19.2 kbit/s, bytes 8N1 LSB first.  uo1 drives the LIN transceiver's TXD
+; (1 = recessive, 0 = dominant).
+;
+; Host framing (TX FIFO, one 16-bit word per byte):
+;   0x100 | PID   bit 8 set: emit BREAK (13 bits dominant), break delimiter
+;                 (1 bit recessive), the SYNC byte 0x55, then this byte as
+;                 the protected identifier
+;   0x00XX        a data byte, and finally the checksum byte
+; The host computes the PID parity bits (P0 = ID0^ID1^ID2^ID4,
+; P1 = ~(ID1^ID3^ID4^ID5)) and the checksum (classic or enhanced: inverted
+; 8-bit sum with carry wrap-around; enhanced includes the PID).  The program
+; only serialises; it does not know the frame length.  Header-only frames
+; (a responder answers) are a lone 0x100 | PID word.
+;
+; Tick = 1/96 kHz (.clkdiv 625 at 60 MHz), bit = 5 ticks = 52.083 us exactly.
+.program lin_tx
+.clkdiv 625
+.side   uo1 1
+.out    uo1 1
+.shift  out right        ; LSB first
+.wrap_target
+    pull            side 1       ; stop bit / idle recessive, wait for a word
+    out x, 8        side 1       ; X = byte
+    out y, 1        side 1       ; Y = header flag (bit 8)
+    mov osr, x      side 1       ; OSR = byte, 8 bits to send
+    jmp !y byte     side 1       ; 5 ticks recessive = 1 stop bit
+    set x, 11       side 0 [4]   ; BREAK: 5 + 12 x 5 = 65 ticks = 13 bits
+brk:
+    jmp x-- brk     side 0 [4]
+    set x, 4        side 1 [4]   ; break delimiter: 1 bit recessive
+sync:                            ; SYNC 0x55 = start, 1,0,1,0,1,0,1,0, stop:
+    nop             side 0 [4]   ;   five 0/1 bit pairs
+    jmp x-- sync    side 1 [4]
+byte:
+    set x, 7        side 0 [4]   ; start bit
+bit:
+    out pins, 1                  ; data bit
+    jmp x-- bit            [3]
+.wrap

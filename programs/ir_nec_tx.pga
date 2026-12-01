@@ -1,0 +1,64 @@
+; NEC infrared remote transmitter on uo2 with a 38 kHz carrier (drive an IR
+; LED through a transistor; 1 = LED on).  The carrier is generated in
+; software: tick = 526 cycles at 60 MHz (8.767 us), one carrier period =
+; 3 ticks (1 high, 2 low) = 38.02 kHz, 1/3 duty.
+;
+; Host framing: push TWO words per message, LSB first on the air:
+;   word 0 = address | (~address << 8)   (or a 16-bit extended-NEC address)
+;   word 1 = command | (~command << 8)
+; The program waits until both words are in the FIFO before it starts, so a
+; message is never stretched by a late host.  Repeat codes (9 ms + 2.25 ms
+; + stop burst) are not generated.
+;
+; Waveform (burst = carrier on, space = off):
+;   leader  342 periods (8.995 ms)  + 513 ticks space (4.497 ms)
+;   bit     21 periods  (552.3 us)  + space 64 ticks (561.1 us) for 0,
+;                                          193 ticks (1692 us) for 1
+;   stop    21 periods  (552.3 us), then >= 40.4 ms off before the next
+;           leader: back-to-back standard messages start every 108.2 ms
+; ISR is used as the bit counter (no autopush); OSR is refilled for the
+; second word by `pull ifempty`, which costs the same tick in every bit.
+.program ir_nec_tx
+.clkdiv 526
+.side   uo2 1
+.shift  out right        ; LSB first, pull threshold 16
+.wrap_target
+    pull            side 0       ; word 0 (idle: LED off)
+w2: jmp txne lead   side 0       ; wait for word 1 too
+    jmp w2          side 0
+lead:
+    set y, 85       side 0
+    set yh, 1       side 0       ; Y = 341 -> 342 carrier periods
+    set x, 31       side 0
+    mov isr, x      side 0       ; ISR = bits left after the current one
+lb: nop             side 1       ; leader burst
+    jmp y-- lb      side 0 [1]
+    set y, 20       side 0       ; leader space: 1 + 1 + 15 x 32 + 31 = 513
+    set x, 14       side 0
+ls: jmp x-- ls      side 0 [31]
+    jmp bb          side 0 [30]
+more:
+    mov isr, x                   ; save the bit counter
+    pull ifempty                 ; second word after bit 15 (never stalls)
+bb: nop             side 1       ; bit burst: 21 periods
+    jmp y-- bb      side 0 [1]
+    out x, 1                     ; space starts: 3 + loop + 5 (+1 for '1')
+    jmp !x zero
+    set x, 22
+s1: jmp x-- s1             [7]   ; '1': 23 x 8 = 184 -> 193 ticks
+    jmp tail
+zero:
+    set x, 6
+s0: jmp x-- s0             [7]   ; '0':  7 x 8 =  56 ->  64 ticks
+tail:
+    set y, 20
+    mov x, isr
+    jmp x-- more
+    nop                    [1]   ; last bit: same space length as `more`
+stop:
+    nop             side 1       ; stop burst: 21 periods
+    jmp y-- stop    side 0 [1]
+    set x, 143      side 0       ; quiet time: 1 + 144 x 32 ticks = 40.4 ms,
+gap:                             ; so a standard message repeats every 108 ms
+    jmp x-- gap     side 0 [31]
+.wrap
