@@ -31,7 +31,7 @@
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
   "//": "25 ns: the flow checks the slow corner (1.08 V, 125 C). v21-postgrt gds #95: slow-corner setup slack +5.63 ns at 25 ns, i.e. paths close at 19.37 ns (51.6 MHz); typical +12.93 (83 MHz).",
-  "CLOCK_PERIOD": 25,
+  "CLOCK_PERIOD": 16.67,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
@@ -108,11 +108,12 @@
   "GRT_DESIGN_REPAIR_MAX_CAP_PCT": 30,
   "//area": "ABC AREA 0 instead of DELAY 4: no ABC fanout buffering (9,064 synthesis buffers on main #71); repair_design buffers after placement. Probe #81: Metal3 72.3 % -> 49.7 %, GRT overflow 77 -> 2; mid-PnR setup estimate +13.1 -> +8.0 ns.",
   "SYNTH_STRATEGY": "AREA 0",
+  "//v22clk": "v22 retarget probe: CLOCK_PERIOD 16.67 with small repair margins (PL 1, GRT 0.5) so the resizer works on the SRAM->npoe paths (gds #102 at 25 ns: worst 18.73 ns, weak buf_1 fanout trees, slew up to 1 ns).",
   "//margin": "Post-CTS repair_timing works on paths with < 6 ns slack (default 0.05): probe v21-p-am6 mid-PnR setup +8.0 -> +10.4 ns (157 buffers, 135 upsizes), Metal3 unchanged (49.8 %).",
-  "PL_RESIZER_SETUP_SLACK_MARGIN": 6,
+  "PL_RESIZER_SETUP_SLACK_MARGIN": 1,
   "//postgrt": "Timing repair on global-routing parasitics (off by default in LibreLane). Post-CTS repair reaches about +5.7 ns slow-corner slack but the routed design signs off at +2.76 (main #85/#86): routing parasitics cost about 3 ns. Margin 5 ns: work on every path that would fail at 50 MHz. Probe #94: +1.76 -> +4.99 ns on GRT parasitics; full build #95: slow setup +2.76 -> +5.63, fast hold +0.0005 -> +0.026, DRC/LVS/antenna 0.",
   "RUN_POST_GRT_RESIZER_TIMING": true,
-  "GRT_RESIZER_SETUP_SLACK_MARGIN": 5,
+  "GRT_RESIZER_SETUP_SLACK_MARGIN": 0.5,
 
   "//": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
   "//": "!!! DO NOT CHANGE ANYTHING BELOW THIS POINT !!!",
