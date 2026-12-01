@@ -142,7 +142,7 @@ configure, start. Independent Python protocol models then check the pins:
 | FIFO_JOIN change clears | rewriting the same mode keeps the FIFO; split -> 8 TX, 8 TX -> split and 8 RX -> split all empty it (no stale words). Fails on the pre-fix RTL |
 | CAN 2.0A TX | a CAN 2.0A frame from `can_tx.pga` through the SPI port, checked on RTL and the gate-level netlist |
 
-In addition, eight standalone device-model tests in `test/proto/` run in CI
+In addition, nine standalone device-model tests in `test/proto/` run in CI
 against the cycle-accurate golden model:
 
 | test (`test/proto/`) | checks |
@@ -153,6 +153,7 @@ against the cycle-accurate golden model:
 | `test_usb_ls_rx.py` | independent Python USB-LS TX (ACK, IN token, DATA0 with bit-stuffing + CRC-16/USB) plus Core 0 TX -> Core 1 RX loopback |
 | `test_four_cores.py` | all 4 cores running simultaneously (SPI master, I2C target, 1-Wire master, and Core 3 crossing Page 0 <-> Page 1 in its 256-word bank) |
 | `test_can.py` | CAN 2.0A TX at 500 kbit/s: 5-bit stuffing, hardware CRC-15, ACK/NACK slot detection, bitwise arbitration loss and recovery |
+| `test_can_rx.py` | CAN 2.0A RX on core 1 against `can_tx` on core 0 on one bus (no other node, so the transmitter's ACK can only come from the receiver). 25 checks: data frames DLC 0-8 with all-0 / all-1 payloads, remote frames DLC 0/4/8/15 and data frames DLC 9/15 decode exactly (ID, RTR, DLC, data, CRC) and agree with an independent RTR-aware bus decoder; every header-to-data handoff path is statically 12 ticks; lock with the sender -0.55 % and +0.47 % off nominal through the DPLL on 11 frames (DPLL off: 1 of 5 decodes at nominal); a corrupted bit gives the CRC-error flag and no ACK; 8 dominant bits give the stuff-error flag; recovery after both; transceiver wiring (separate TXD/RXD, 0 and 250 ns loop delay) decodes and ACKs, loses arbitration to a third node and recovers; a receiver left on single-pin wiring puts no ACK on the bus. Catches 9/9 program mutants (DPLL off, no de-stuffing, no ACK, CRC check skipped, wrong bit timing, header read in one run, remote-frame length off, DLC 9-15 length off, wrong kernel state after DLC3). Extended (29-bit) frames and error frames are not supported |
 | `test_swd.py` | ARM SWD host against an ADIv5 SW-DP model: line reset, DPIDR-first rule, request parity/stop/park, turnaround, ACK, data parity, WDATAERR, ABORT, CTRL/STAT power-up handshake; SWDIO sampled with one cycle of setup. Kills 4/4 program mutants (sample after rise, data on rise, MSB first, SWDIO not released) |
 | `test_dshot.py` | DShot600 against an ESC-style decoder: value, CRC nibble, throttle/telemetry, bit period +-3 %, T1H/T0H +-5 % over 5 frames. Kills 4/4 program mutants (integer divider, LSB first, short T1H, idle high) |
 
@@ -224,21 +225,22 @@ macros:
 | v2 (`v4-both`) | **clean GDS closure** with 4 cores and 1,024 instruction words | per-core SRAM banks cut standard cells to 34,183 (52.5% utilization) and removed horizontal mux congestion | custom PDN stripes + pin-diode flow (`librelane_plugin_polyglot.py`, `src/pdn_cfg.tcl`) |
 | v2.1 attempts | 16.67 ns target: 6 h timeouts (detailed routing stuck at 200, then 6 Metal2 shorts), then 536 DRC / 17 LVS / setup -4.44 ns | the critical path is SRAM clk->q (5.37 ns) plus decode/execute in one cycle, too long for 60 MHz at the slow corner; `GRT_ADJUSTMENT` 0.22 cut router capacity 14 % | back to 25 ns and `GRT_ADJUSTMENT` 0.1 |
 | v2.1 on the v2 config | routes (all green) but sits at the edge: Metal3 72 %, **77 global-routing overflows** | the ABC `DELAY 4` script left ~9,000 synthesis buffers | `SYNTH_STRATEGY "AREA 0"` (no ABC buffering): Metal3 50 %, 2 overflows, but ~4 ns slower post-CTS, which failed slow-corner setup |
-| v2.1 (`v21-am6`) | **clean closure**, 1 h 16 min flow | | `AREA 0` + `PL_RESIZER_SETUP_SLACK_MARGIN 6` (post-CTS timing repair on every path within 6 ns of failing) |
+| v2.1 (`v21-am6`) | **clean closure**, 1 h 16 min flow, slow-corner setup +2.76 ns | | `AREA 0` + `PL_RESIZER_SETUP_SLACK_MARGIN 6` (post-CTS timing repair on every path within 6 ns of failing) |
+| v2.1 (`v21-postgrt`, main) | post-CTS repair reached about +5.7 ns, but the routed design signed off at +2.76: real wires cost ~3 ns and nothing repaired timing after routing. Of the 51 paths that would fail at 48 MHz, 31 were SRAM clk->q (5.46 ns) -> decode -> pin merge with ~1 ns slews on weak buffers, and 20 started at the host write strobe (the worst carried a 51-buffer chain inserted by setup repair) | `RUN_POST_GRT_RESIZER_TIMING` is off by default in LibreLane | `RUN_POST_GRT_RESIZER_TIMING` + `GRT_RESIZER_SETUP_SLACK_MARGIN 5`: slow setup **+5.63 ns**, fast hold +0.026 ns, 54 min flow. Also tried: setup margin 10 (failed fast-corner hold), `DELAY 1/2` synthesis (Metal3 58 %, slower) |
 
-### Post-PnR signoff summary (v2.1, gds #85/#86, 8x4 tiles, 25 ns / 40 MHz clock)
+### Post-PnR signoff summary (8x4 tiles, 25 ns flow constraint)
 
-| metric | v2 (`v4-both`) | **v2.1 (`v21-am6`, main)** |
-|---|---|---|
-| DRC / LVS / antenna violations | 0 / 0 / 0 | **0 / 0 / 0** |
-| standard cells + macros | 34,183 + 4 SRAM (52.5 %) | **26,421 + 4 SRAM (45.6 %)** |
-| wirelength | 2.42 m | **1.77 m** |
-| setup slack, slow 1.08 V / 125 C | +5.06 ns | **+2.76 ns** (about 45 MHz) |
-| setup slack, typ 1.20 V / 25 C | +12.69 ns | **+10.97 ns** (about 71 MHz) |
-| hold slack, slow / typ / fast | +0.55 / not recorded / +0.055 ns | **+0.34 / +0.12 / +0.0005 ns** (0.25 ns clock uncertainty included) |
-| max-cap / max-slew violations (slow) | 0 / 21 | **0 / 6** |
-| total power (typ) | 6.37 mW | **6.48 mW** |
-| flow time | 3 h 03 | **1 h 16** |
+| metric | v2 (`v4-both`) | v2.1 (`v21-am6`, gds #85/#86) | **v2.1 (`v21-postgrt`, gds #95, main)** |
+|---|---|---|---|
+| DRC / LVS / antenna violations | 0 / 0 / 0 | 0 / 0 / 0 | **0 / 0 / 0** |
+| standard cells + macros | 34,183 + 4 SRAM (52.5 %) | 26,421 + 4 SRAM (45.6 %) | **26,626 + 4 SRAM (45.9 %)** |
+| wirelength | 2.42 m | 1.77 m | **1.76 m** |
+| setup slack, slow 1.08 V / 125 C | +5.06 ns | +2.76 ns (about 45 MHz) | **+5.63 ns** (worst path 19.37 ns, 51.6 MHz) |
+| setup slack, typ 1.20 V / 25 C | +12.69 ns | +10.97 ns (about 71 MHz) | **+12.93 ns** (about 83 MHz) |
+| hold slack, slow / typ / fast | +0.55 / not recorded / +0.055 ns | +0.34 / +0.12 / +0.0005 ns | **+0.38 / +0.15 / +0.026 ns** (0.25 ns clock uncertainty included) |
+| max-cap / max-slew violations (slow) | 0 / 21 | 0 / 6 | **0 / 6** |
+| total power (typ) | 6.37 mW | 6.48 mW | **6.48 mW** |
+| flow time | 3 h 03 | 1 h 16 | **54 min** |
 
 The remaining slew violations are long nets into SRAM input pins (the SRAM
 library is characterized to 0.595 ns input transition); timing still closes
@@ -257,7 +259,7 @@ cd test && make                                  # 19 protocol tests, RTL
 cd test && make GATES=yes PDK_ROOT=...           # 19 protocol tests, gate level
 python3 test/cosim/run_cosim.py --seeds 200 --cov   # lock-step co-simulation
 python3 test/cosim/mutate.py                     # mutation score
-python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_swd, test_dshot
+python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_can_rx, test_swd, test_dshot
 cd formal && sby -f pg_core.sby                  # proofs (also pg_fifo, pg_fifo_pair, pg_host_spi)
 ```
 

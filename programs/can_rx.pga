@@ -1,0 +1,236 @@
+; CAN 2.0A receiver: hard sync on SOF, DPLL re-sync on every recessive->dominant
+; edge, 5-bit de-stuffing, hardware CRC-15 check, dominant ACK in the ACK slot.
+; Default wiring: uio6 = CAN bus (open-drain: 0 = dominant, 1 = recessive with
+; pull-up); for a transceiver set TXD/RXD below (two .define lines).
+; 12 ticks/bit at clkdiv 10 => 500 kbit/s at 60 MHz (matches can_tx.pga).
+;
+; Clock recovery: a DPLL restart (.dpll falling) can only pull the tick grid
+; forward, so the divider deliberately runs 0.7 % slow (.clkdiv 10.07) and
+; every falling bus edge pulls it back into phase. CAN stuffing guarantees a
+; falling edge at least every 10 bits. Measured on the cycle-accurate model
+; (test/proto/test_can_rx.py): frames decode with the sender anywhere from
+; -0.55 % to +0.47 % off nominal; with the DPLL off, 1 frame in 5 decodes even
+; at exactly nominal.
+;
+; Sample point: the branch at tick 0 of each bit (50 % into the bit), the data
+; shift (`in pins`) at tick 2 (67 %).
+;
+; Frames: every CAN 2.0A base frame. Remote frames (RTR = 1) have no data
+; field whatever the DLC; data frames carry min(DLC, 8) bytes (DLC 9..15 mean
+; 8 bytes, ISO 11898-1). Extended frames (IDE = 1) are not supported.
+;
+; RX FIFO (8 deep, .fifo_join rx; 16-bit words, values right-justified), per frame:
+;   word 0:  14 bits  ID[10:0], RTR, IDE, r0 (MSB first; auto-pushed at r0)
+;   words 1..: one MSB-first bit stream  DLC[3:0], data bytes, CRC[14:0],
+;          14 bits per word, the last word holding the remaining bits:
+;            n     = 0 if RTR else min(DLC, 8)       (data bytes)
+;            bits  = 4 + 8 * n + 15 = 19 + 8 * n
+;            words = 1 + ceil(bits / 14)             (3 .. 7)
+;            last word: bits mod 14 (5,13,7,1,9,3,11,5,13 for n = 0..8; never 0)
+;          Word 1 is always full, so DLC = word 1 >> 10.
+; The receiver never sends CAN error frames; it is a listen-and-ACK node.
+; Flags (4-6, so they don't collide with can_tx's 1-3):
+;   flag 4 = frame received, CRC good, ACK sent
+;   flag 5 = CRC error (no ACK)
+;   flag 6 = stuff error or form error (CRC delimiter dominant)
+.program can_rx
+; Pin wiring. Wired-AND logic-level bus (default): TXD = RXD = the bus pin.
+; With a CAN transceiver (MCP2551, TJA1051, ...): point TXD at the pin wired to
+; the transceiver's TXD input and RXD at the pin wired to its RXD output, e.g.
+;   .define TXD uio4
+;   .define RXD uio6
+; TXD is driven open-drain (0 = dominant, released = recessive): the
+; transceiver's TXD input needs a pull-up (internal on most parts, else external).
+.define TXD uio6
+.define RXD uio6
+.clkdiv 10.07
+.dpll falling
+.opendrain
+.set     TXD 1
+.in      RXD
+.jmp_pin RXD
+.shift   in left autopush 14
+.shift   out right               ; OSR: exit-table constant / DLC scratch (no autopull)
+.crc     0x8B32 in               ; CAN CRC-15 (0x4599) left-aligned, fed by `in pins, 1`
+.fifo_join rx
+
+idle:
+    set pins, 1                  ; release the bus
+    set y, 10
+idle_l:
+    jmp !pin idle                ; need 11 recessive samples in a row
+    jmp y-- idle_l  [10]
+sof:
+    wait 0 pin 0                 ; E: SOF falling edge (hard sync; the DPLL also restarts the divider)
+    mov crc, null                ; E+1
+    mov isr, null                ; E+2
+    set x, 20                    ; E+3  OSR = 81 << 8 | 20: X for the 1-exits
+    set xh, 81                   ; E+4    of header runs 1 and 2 (see header)
+    mov osr, x                   ; E+5  OSR count 0 = "not empty" = runs 1, 2
+    jmp pin idle                 ; E+6: SOF must still be dominant mid-bit
+    set x, 11                    ; E+7: run 1 = 12 bits (ID[10:0], RTR)
+    set y, 4        [9]          ; E+8..17: SOF starts a dominant run; bit 1 sampled at E+18
+
+; ---- header kernel (last bit 0 / last bit 1), 12 ticks per bit ----
+; The header is read in up to three runs of this kernel. Every exit (X ran
+; out at t3 or t4) dispatches on `!osre` (OSR count < 16) and on the value of
+; the bit just read (which exit site we are in):
+;   run 1  ID, RTR        RTR=0: h0_more: X=2, run 2         RTR=1: h1_more: X=20 -> data kernel
+;   run 2  IDE, r0, DLC3  DLC3=0: h0_more: X=2, run 3        DLC3=1: h1_more: X=81 -> data kernel
+;   run 3  DLC2..0        h0_last / h1_last: X = 8*DLC+14 -> data kernel
+; h0_more consumes 8 OSR bits (count 0 -> 8 -> 16 = empty, which selects
+; h?_last after run 3); h1_more takes X from the next 8-bit OSR field.
+; X = (bits left) - 1: remote 21 (IDE r0 DLC CRC), DLC>=8: 82 (DLC2..0, 64,
+; CRC), DLC<8: 8*DLC+15 (data, CRC).
+hl0:
+    jmp pin hl0_one              ; t0  sample
+    jmp y-- hl0_d                ; t1  another 0
+    jmp serr                     ; t2  sixth 0 in a row
+hl0_d:
+    in pins, 1                   ; t2  data 0 (feeds CRC)
+    jmp x-- hl0_pad              ; t3
+    jmp !osre h0_more_p          ; t4  exit, last bit 0: runs 1, 2
+    jmp h0_last                  ; t5  run 3 -> h0_last at t6
+h0_more_p:
+    nop                          ; t5
+h0_more:
+    out null, 8                  ; t6  next run (count 8, or 16 after run 2)
+    set x, 2                     ; t7  3 more header bits
+    jmp hl0         [3]          ; t8..11
+hl0_pad:
+    nop             [6]          ; t4..10
+    jmp hl0                      ; t11
+hl0_one:
+    jmp !y hl0_st                ; t1  1 after five 0s: stuff bit
+    in pins, 1                   ; t2  data 1
+    set y, 4                     ; t3
+    jmp x-- hl01_pad             ; t4
+    jmp !osre h1_more            ; t5  exit, last bit 1: runs 1, 2 -> t6
+h1_last:                         ;     run 3: ISR = DLC (4 bits, count 4), DLC < 8
+    mov osr, isr                 ; t6  OSR = DLC
+    in null, 3                   ; t7  ISR = DLC << 3 (count 7, no CRC feed)
+    mov x, isr                   ; t8  X = 8 * DLC
+    out isr, 4                   ; t9  ISR = DLC, count 4 again (OSR shifts right)
+    add x, 14                    ; t10 X = 8 * DLC + 14 -> 8 * DLC + 15 bits
+    jmp dl1                      ; t11
+hl01_pad:
+    nop             [5]          ; t5..10
+    jmp hl1                      ; t11
+hl0_st:
+    set y, 4        [8]          ; t2..10
+    jmp hl1                      ; t11
+
+hl1:
+    jmp !pin hl1_zero            ; t0
+    jmp y-- hl1_d                ; t1
+    jmp serr                     ; t2  sixth 1 in a row
+hl1_d:
+    in pins, 1                   ; t2
+    jmp x-- hl1_pad              ; t3
+    jmp !osre h1_more_p          ; t4  exit, last bit 1: runs 1, 2
+    jmp h1_last                  ; t5  run 3 -> h1_last at t6
+h1_more_p:
+    nop                          ; t5
+h1_more:
+    out x, 8                     ; t6  X = 20 (after RTR) or 81 (after DLC3)
+    jmp dl1         [4]          ; t7..11
+hl1_pad:
+    nop             [6]
+    jmp hl1                      ; t11
+hl1_zero:
+    jmp !y hl1_st                ; t1
+    in pins, 1                   ; t2
+    set y, 4                     ; t3
+    jmp x-- hl10_pad             ; t4
+    jmp !osre h0_more            ; t5  exit, last bit 0: runs 1, 2 -> t6
+h0_last:
+    mov osr, isr                 ; t6  (as h1_last)
+    in null, 3                   ; t7
+    mov x, isr                   ; t8
+    out isr, 4                   ; t9
+    add x, 14                    ; t10
+    jmp dl0                      ; t11
+hl10_pad:
+    nop             [5]
+    jmp hl0                      ; t11
+hl1_st:
+    set y, 4        [8]
+    jmp hl0                      ; t11
+
+; ---- data + CRC kernel ----
+dl0:
+    jmp pin dl0_one              ; t0
+    jmp y-- dl0_d                ; t1
+    jmp serr                     ; t2
+dl0_d:
+    in pins, 1                   ; t2
+    jmp x-- dl0_pad              ; t3
+    jmp de          [2]          ; t4..6 -> de at t7
+dl0_pad:
+    nop             [6]
+    jmp dl0                      ; t11
+dl0_one:
+    jmp !y dl0_st                ; t1
+    in pins, 1                   ; t2
+    set y, 4                     ; t3
+    jmp x-- dl01_pad             ; t4
+    jmp de          [1]          ; t5..6
+dl01_pad:
+    nop             [5]
+    jmp dl1                      ; t11
+dl0_st:
+    set y, 4        [8]
+    jmp dl1                      ; t11
+
+dl1:
+    jmp !pin dl1_zero            ; t0
+    jmp y-- dl1_d                ; t1
+    jmp serr                     ; t2
+dl1_d:
+    in pins, 1                   ; t2
+    jmp x-- dl1_pad              ; t3
+    jmp de          [2]          ; t4..6
+dl1_pad:
+    nop             [6]
+    jmp dl1                      ; t11
+dl1_zero:
+    jmp !y dl1_st                ; t1
+    in pins, 1                   ; t2
+    set y, 4                     ; t3
+    jmp x-- dl10_pad             ; t4
+    jmp de          [1]          ; t5..6
+dl10_pad:
+    nop             [5]
+    jmp dl0                      ; t11
+dl1_st:
+    set y, 4        [8]
+    jmp dl0                      ; t11
+
+; last CRC bit done at t7. If it closed a run of five, the next bit is a
+; stuff bit; then comes the CRC delimiter, then the ACK slot.
+de:
+    push                         ; t7   last (partial) data/CRC word
+    mov x, crc                   ; t8   0 = CRC good
+    jmp !y de_st                 ; t9
+    jmp delim       [1]          ; t10..11 -> delimiter sampled at t12
+de_st:
+    nop             [12]         ; t10..22
+    jmp delim                    ; t23 -> delimiter sampled at t24
+delim:
+    jmp !pin ferr                ; d0   CRC delimiter must be recessive
+    jmp !x ack                   ; d1
+    flag set 5                   ; d2   CRC error: no ACK
+    jmp idle
+ack:
+    nop             [3]          ; d2..5
+    set pins, 0     [11]         ; d6..17: dominant for the whole ACK slot
+    set pins, 1                  ; d18
+    flag set 4                   ; frame OK
+    set y, 7
+ack_wait:
+    jmp y-- ack_wait [11]        ; ACK delimiter + EOF (8 recessive bits)
+    jmp sof
+serr:
+ferr:
+    flag set 6
+    jmp idle
