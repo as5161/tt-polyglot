@@ -36,7 +36,7 @@ planned for.
 | I2C master / target | 19 / 79 | open-drain, **repeated START, hardware clock stretching**, ACK/NACK |
 | 1-Wire master | 22 | open-drain, reset/presence pulse, bit slots |
 | WS2812 / NeoPixel | 4 | *never planned*: exact 400/800 ns pulses |
-| 10BASE-T-style Manchester TX | 6 | *never planned*: differential TD+/TD-, 6 clocks/bit (**10 Mbit/s at 60 MHz**, the declared clock, inside the 70 MHz slow-corner sign-off). Transmit only, no link pulses: a line-code demo, not an Ethernet PHY |
+| 10BASE-T-style Manchester TX | 6 | *never planned*: differential TD+/TD-, 6 clocks/bit (**10 Mbit/s at 60 MHz**, the declared clock, inside the 73 MHz slow-corner sign-off). Transmit only, no link pulses: a line-code demo, not an Ethernet PHY |
 | USB 1.1 low-speed TX / RX | 30 / 49 | *never planned*: NRZI, **bit stuffing/unstuffing**, SE0 EOP, on-chip TX-to-RX loopback |
 | CAN 2.0A TX | 122 | *never planned*: open-drain **bitwise arbitration**, 5-bit stuffing, **hardware CRC-15**, ACK/NACK (500 kbit/s at 60 MHz) |
 | CAN 2.0A RX | 121 | *never planned*: every base frame (data DLC 0-15, remote frames); SOF hard sync + **DPLL re-sync on every falling edge**, de-stuffing, **hardware CRC-15 check**, drives the ACK slot, stuff/form/CRC error flags; locks to a sender -0.55 % to +0.47 % off nominal (1 frame in 5 without the DPLL); wired-AND bus or a CAN transceiver (one `.define`) |
@@ -84,8 +84,8 @@ in a single core's bank, and the test suite runs all four cores simultaneously
 | layer | result |
 |---|---|
 | lock-step co-simulation, RTL vs golden model, random programs + host traffic + pins, ~55 fields/cycle | **2.5 M cycles, 0 mismatches**, 55/55 opcode bins |
-| mutation testing of the checker | **39/39** injected bugs caught |
-| RTL-vs-RTL formal equivalence (yosys `equiv_*`) | every v2.2 timing rewrite of the core **proven equivalent** to the previous core (both fetch modes, all outputs and next-state functions) |
+| mutation testing of the checker | **42/42** injected bugs caught |
+| RTL-vs-RTL formal equivalence (yosys `equiv_*`, SymbiYosys) | every v2.2 timing rewrite of the core **proven equivalent** to the previous core (both fetch modes, all outputs and next-state functions); the v2.3 pin-state retiming **proven** cycle-exact against the shared pin register it replaces (k-induction) |
 | formal (SymbiYosys + Z3, unbounded) | timing contract, FIFO and SPI invariants **proven** (and found a latent SPI bug) |
 | protocol tests through the real SPI port (cocotb, RTL) | **19/19** (includes USB-LS TX->RX loopback, CAN TX, 4-core + 256w page crossing, fractional `clkdiv`, DPLL, FIFO join and FIFO-join-clears, `R_LOOP` UART showcase) |
 | protocol device-model suite (golden model) | **14/14** (1-Wire, SPI target, I2C target, USB-LS RX, CAN 2.0A TX, CAN 2.0A RX against `can_tx` on a shared bus, 4-core simultaneous, SWD vs ADIv5 SW-DP, DShot600 vs ESC decoder, DMX512 receiver, LIN responder, NEC IR decoder, MIDI sender, edge capture vs random stimulus; SWD, DShot, CAN RX, DMX512, LIN, NEC IR, MIDI and edge capture catch 4/4, 4/4, 9/9, 4/4, 4/4, 5/5, 4/4 and 3/3 program mutants) |
@@ -118,18 +118,28 @@ then asked for the real target (`CLOCK_PERIOD` 14.29 ns, small repair
 margins), the worst case went from 19.37 ns to **14.20 ns: 51.6 -> 70.4 MHz
 at 1.08 V / 125 C**, for +5.7 % cells.
 
-| metric | post-PnR result (v2.2, gds #111) |
+v2.3 removed the next wall. At 75 MHz every failing path still ran from an
+SRAM output, through that core's OUT/SET logic, across the die into the one
+shared pin register that merges the four cores' pin writes (the SRAMs sit up
+to 1.3 mm apart). Each core's writes are now registered next to the core, and
+the pin state is formed from those registers and the previous state, so the
+pins change on exactly the same cycles as before (proven by k-induction, and
+checked against the golden model every cycle). On the same 75 MHz probe the
+post-routing slack went from -1.26 to -0.48 ns and the hold-fix buffers from
+2,133 to 15; the worst case is now **13.63 ns: 73.4 MHz at 1.08 V / 125 C**.
+
+| metric | post-PnR result (v2.3, gds #117) |
 |---|---|
 | DRC / LVS / antenna violations | **0 / 0 / 0** |
-| standard cells + macros | 28,154 cells + 4 SRAM macros (`47.5%` utilization), 1.88 m of wire |
-| setup slack @ 14.29 ns (slow 1.08 V / 125 C) | **+0.09 ns**: the worst path needs 14.20 ns (**70.4 MHz** worst case; typ 1.20 V / 25 C: **+5.46 ns**, 8.83 ns, about 113 MHz) |
-| hold slack (slow / typ / fast) | **+0.40** / **+0.17** / **+0.034 ns** (0 hold violations, 0.25 ns clock uncertainty included) |
-| max-cap / max-slew violations (slow) | **0** / **9** |
-| total power (typ, at 70 MHz) | **11.3 mW** |
+| standard cells + macros | 28,969 cells + 4 SRAM macros (`49.1%` utilization), 1.94 m of wire |
+| setup slack @ 13.70 ns (slow 1.08 V / 125 C) | **+0.07 ns**: the worst path needs 13.63 ns (**73.4 MHz** worst case; typ 1.20 V / 25 C: **+5.22 ns**, 8.48 ns, about 118 MHz) |
+| hold slack (slow / typ / fast) | **+0.40** / **+0.17** / **+0.030 ns** (0 hold violations, 0.25 ns clock uncertainty included) |
+| max-cap / max-slew violations (slow) | **0** / **12** |
+| total power (typ, at 73 MHz) | **13.0 mW** |
 
 Clock: `info.yaml` declares **60 MHz**, the board clock Tiny Tapeout has
-confirmed, which leaves 2.5 ns of setup margin at the slow corner (the flow
-signs off at 70 MHz). The example programs quote `clkdiv` values for 60 MHz.
+confirmed, which leaves 3.0 ns of setup margin at the slow corner (the flow
+signs off at 73 MHz). The example programs quote `clkdiv` values for 60 MHz.
 
 See [docs/verification.md](docs/verification.md) for the full routing and
 signal-integrity closure history.
