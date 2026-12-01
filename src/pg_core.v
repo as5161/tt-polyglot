@@ -26,6 +26,7 @@ module pg_core #(
     input  wire [23:0] exec_instr,
     output wire        exec_done,
     input  wire [23:0] imem_next,     // EXT_IR=0: imem[pc_next]; EXT_IR=1: imem[pc] (registered)
+    input  wire [7:0]  imem_pd,       // EXT_IR=1: pg_predecode(imem_next), stored next to it in the bank
     output wire [AW-1:0] pc_o,
     output reg  [AW-1:0] pc_next,
 
@@ -84,9 +85,12 @@ module pg_core #(
 );
 
   // ---------------------------------------------------------------- opcodes
+  // (IN, OUT, PP, MOV and SET are decoded by pg_predecode, see below)
+  /* verilator lint_off UNUSEDPARAM */
   localparam OP_JMP = 4'd0, OP_WAIT = 4'd1, OP_IN = 4'd2, OP_OUT = 4'd3,
              OP_PP  = 4'd4, OP_MOV  = 4'd5, OP_FLAG = 4'd6, OP_SET = 4'd7,
              OP_ADD = 4'd8;
+  /* verilator lint_on UNUSEDPARAM */
 
   // ---------------------------------------------------------------- state
   reg [AW-1:0] pc;
@@ -146,8 +150,17 @@ module pg_core #(
   endfunction
 
   // ---------------------------------------------------------------- decode
+  // Timing (60 MHz): with EXT_IR the instruction comes straight from the
+  // SRAM output (5.5 ns clk->q), so as little logic as possible sits between
+  // an instruction bit and a register: the shift amount and the opcode class
+  // come predecoded from the bank (pg_predecode, bits [31:24] of each word),
+  // and configuration/state-only terms are computed off that path.
   wire [23:0] ir_f    = EXT_IR ? imem_next : ir_q;
   wire [23:0] ir      = exec_valid ? exec_instr : ir_f;
+  wire [7:0]  pd_q, pd_x;
+  pg_predecode u_pd_q (.w(ir_q), .pd(pd_q));          // EXT_IR = 0 only
+  pg_predecode u_pd_x (.w(exec_instr), .pd(pd_x));    // host EXEC word (a register)
+  wire [7:0]  pd      = exec_valid ? pd_x : (EXT_IR ? imem_pd : pd_q);
   wire [3:0]  op      = ir[23:20];
   wire        side_en = ir[19];
   wire [2:0]  side_v  = ir[18:16];
@@ -155,6 +168,21 @@ module pg_core #(
   wire [10:0] a       = ir[10:0];
   wire [2:0]  f3      = a[10:8];
   wire [4:0]  nbits   = (a[3:0] == 4'd0) ? 5'd16 : {1'b0, a[3:0]};
+  // 4-bit shift amounts (nbits = 1..16): x << nbits == (x << 1) << nm1 and
+  // x >> (16 - nbits) == x >> sh16, with no 5-bit subtract in front.
+  wire [3:0]  sh16    = {pd[2:0], a[0]};        // 16 - nbits (mod 16)
+  wire [3:0]  nm1     = ~sh16;                  // nbits - 1
+  wire [15:0] mask_n  = 16'hffff >> sh16;       // mask16(nbits)
+  // one-hot opcode: IN/OUT/PUSH-PULL/MOV/SET predecoded, the rest decoded here
+  wire        is_in   = pd[3];
+  wire        is_out  = pd[4];
+  wire        is_pp   = pd[5];
+  wire        is_mov  = pd[6];
+  wire        is_set  = pd[7];
+  wire        is_jmp  = (op == OP_JMP);
+  wire        is_wait = (op == OP_WAIT);
+  wire        is_flag = (op == OP_FLAG);
+  wire        is_add  = (op == OP_ADD);
 
   wire        go      = exec_valid | (tick & (dly == 5'd0));
 
@@ -177,9 +205,7 @@ module pg_core #(
   reg [15:0]  nx, ny, nisr, nosr, ncrc;
   reg [4:0]   nisr_cnt, nosr_cnt;
 
-  reg         mw_en, mw_dir;
-  reg [4:0]   mw_base, mw_cnt;
-  reg [15:0]  mw_data;
+  reg         mw_en, mw_dir;   // main-op pin write (data and window: see pin writes)
 
   // temporaries
   reg [15:0]  srcv, movv;
@@ -203,23 +229,36 @@ module pg_core #(
       default: in_src = time_i;
     endcase
   end
-  wire [15:0] idata   = in_src & mask16(nbits);
-  wire [15:0] isr_sh  = in_dir ? ((isr << nbits) | idata) : ((isr >> nbits) | (idata << (5'd16 - nbits)));
+  wire [15:0] idata   = in_src & mask_n;
+  // (in_src & mask16(nbits)) << (16 - nbits) == in_src << (16 - nbits)
+  wire [15:0] isr_sh  = in_dir ? (((isr << 1) << nm1) | idata) : (((isr >> 1) >> nm1) | (in_src << sh16));
   wire [4:0]  cnt_sum = (({1'b0, isr_cnt} + {1'b0, nbits}) > 6'd16) ? 5'd16 : (isr_cnt + nbits);
+  // autopush threshold cnt_sum >= push_th, as nbits - 1 >= push_th - isr_cnt - 1
+  // (the subtraction is state-only, so only a 4-bit compare is left after the
+  // instruction).  cnt_sum saturates at 16, so a threshold above 16 never hits.
+  wire [5:0]  ap_e    = {1'b0, push_th} - {1'b0, isr_cnt} - 6'd1;
+  wire        ap_ok   = ~(push_th[4] & (push_th[3:0] != 4'd0));      // push_th <= 16
+  wire        ap_hit  = ap_ok & (ap_e[5] | (~ap_e[4] & (nm1 >= ap_e[3:0])));
   // OUT path (autopull refills the OSR in the same instruction)
   wire        refill   = autopull & osre & ~tx_empty;
+  wire        out_stall = autopull & osre & tx_empty;   // OUT stalls (state only)
   wire [15:0] osr_src  = refill ? tx_data : osr;
   wire [4:0]  osr_csrc = refill ? 5'd0 : osr_cnt;
-  wire [15:0] odata    = out_dir ? (osr_src >> (5'd16 - nbits)) : (osr_src & mask16(nbits));
-  wire [15:0] osr_sh   = out_dir ? (osr_src << nbits) : (osr_src >> nbits);
+  wire [15:0] odata    = out_dir ? (osr_src >> sh16) : (osr_src & mask_n);
+  wire [15:0] osr_sh   = out_dir ? ((osr_src << 1) << nm1) : ((osr_src >> 1) >> nm1);
   wire [4:0]  osr_csum = (({1'b0, osr_csrc} + {1'b0, nbits}) > 6'd16) ? 5'd16 : (osr_csrc + nbits);
   // CRC is fed by 1-bit IN / OUT shifts only (one engine per core)
-  wire        crc_bit = (op == OP_IN) ? idata[0] : odata[0];
+  wire        crc_bit = is_in ? in_src[0] : (out_dir ? osr_src[sh16] : osr_src[0]);  // idata[0] : odata[0]
   wire [15:0] crc_out = crc_step(crc, crc_bit, crc_reflect, crc_poly);
-  // right-justified push data (IN autopush or PUSH)
-  wire [15:0] j_v     = (op == OP_IN) ? isr_sh : isr;
-  wire [4:0]  j_cnt   = (op == OP_IN) ? cnt_sum : isr_cnt;
-  wire [15:0] j_out   = in_dir ? j_v : (j_v >> (5'd16 - j_cnt));
+  // right-justified push data.  PUSH: ISR >> (16 - isr_cnt) (state only).
+  // IN with autopush: isr_sh >> (16 - cnt_sum) without a second late shift:
+  // if isr_cnt + nbits <= 16 it is (ISR >> (16 - isr_cnt)) | (idata << isr_cnt),
+  // else cnt_sum saturates at 16 and it is isr_sh itself.
+  wire [15:0] j_isr   = in_dir ? isr : (isr >> (5'd16 - isr_cnt));
+  wire [3:0]  fit_e   = 4'd15 - isr_cnt[3:0];
+  wire        in_fit  = ~isr_cnt[4] & (nm1 <= fit_e);        // isr_cnt + nbits <= 16
+  wire [15:0] j_in    = (in_dir | ~in_fit) ? isr_sh : (j_isr | (idata << isr_cnt));
+  wire [15:0] j_out   = is_in ? j_in : j_isr;
 
   always @* begin
     stall    = 1'b0;
@@ -234,9 +273,6 @@ module pg_core #(
     nosr_cnt = osr_cnt;
     mw_en    = 1'b0;
     mw_dir   = 1'b0;
-    mw_base  = out_base;
-    mw_cnt   = out_cnt;
-    mw_data  = 16'h0;
     tx_pop   = 1'b0;
     rx_push  = 1'b0;
     rx_data  = 16'h0;
@@ -249,9 +285,10 @@ module pg_core #(
     simm     = {{8{a[7]}}, a[7:0]};
     crc_feed = 1'b0;
 
-    case (op)
+    (* parallel_case *)
+    case (1'b1)   // one-hot opcode (reserved opcodes: none set => NOP)
       // ------------------------------------------------------------ JMP
-      OP_JMP: begin
+      is_jmp: begin
         case (a[10:7])
           4'd0:  cond = 1'b1;
           4'd1:  cond = (x == 16'h0);
@@ -271,7 +308,7 @@ module pg_core #(
       end
 
       // ------------------------------------------------------------ WAIT
-      OP_WAIT: begin
+      is_wait: begin
         case (a[9:8])
           2'd0: wsat = (pins[a[4:0]] == a[10]);
           2'd1: wsat = (rin[a[4:0]] == a[10]);
@@ -286,10 +323,10 @@ module pg_core #(
       end
 
       // ------------------------------------------------------------ IN
-      OP_IN: begin
+      is_in: begin
         crc_feed = crc_src[1] && (nbits == 5'd1);
-        if (autopush && (cnt_sum >= push_th)) begin
-          if (rx_full) stall = 1'b1;
+        if (autopush && ap_hit) begin                               // cnt_sum >= push_th
+          if (rx_full) begin stall = 1'b1; crc_feed = 1'b0; end
           else begin
             rx_push  = 1'b1;
             rx_data  = j_out;
@@ -303,18 +340,18 @@ module pg_core #(
       end
 
       // ------------------------------------------------------------ OUT
-      OP_OUT: begin
+      is_out: begin
         if (autopull && osre && tx_empty) stall = 1'b1;
         tx_pop   = refill;
         nosr     = osr_sh;
         nosr_cnt = osr_csum;
         crc_feed = crc_src[0] && (nbits == 5'd1);
         case (f3)
-          3'd0: begin mw_en = 1'b1; mw_data = odata; end           // PINS
+          3'd0: mw_en = 1'b1;                                       // PINS
           3'd1: nx = odata;
           3'd2: ny = odata;
           3'd3: ;                                                   // NULL
-          3'd4: begin mw_en = 1'b1; mw_dir = 1'b1; mw_data = odata; end
+          3'd4: begin mw_en = 1'b1; mw_dir = 1'b1; end
           3'd5: begin jump = 1'b1; jtarget = odata[AW-1:0]; end
           3'd6: begin nisr = odata; nisr_cnt = nbits; end
           default: ;
@@ -322,7 +359,7 @@ module pg_core #(
       end
 
       // ------------------------------------------------------------ PUSH / PULL
-      OP_PP: begin
+      is_pp: begin
         if (a[10]) begin                                            // PULL
           if (!(a[9] && !osre)) begin
             if (tx_empty) begin
@@ -346,7 +383,7 @@ module pg_core #(
       end
 
       // ------------------------------------------------------------ MOV
-      OP_MOV: begin
+      is_mov: begin
         case (a[3:0])
           4'd0: srcv = rin[15:0];
           4'd1: srcv = x;
@@ -366,11 +403,11 @@ module pg_core #(
           default: movv = {srcv[7:0], srcv[15:8]};
         endcase
         case (f3)
-          3'd0: begin mw_en = 1'b1; mw_data = movv; end
+          3'd0: mw_en = 1'b1;
           3'd1: nx = movv;
           3'd2: ny = movv;
           3'd3: ncrc = movv;
-          3'd4: begin mw_en = 1'b1; mw_dir = 1'b1; mw_data = movv; end
+          3'd4: begin mw_en = 1'b1; mw_dir = 1'b1; end
           3'd5: begin jump = 1'b1; jtarget = movv[AW-1:0]; end
           3'd6: begin nisr = movv; nisr_cnt = 5'd0; end
           default: begin nosr = movv; nosr_cnt = 5'd0; end
@@ -378,19 +415,19 @@ module pg_core #(
       end
 
       // ------------------------------------------------------------ FLAG
-      OP_FLAG: begin
+      is_flag: begin
         if (a[10:9] == 2'd0) flag_set[a[2:0]] = 1'b1;
         else if (a[10:9] == 2'd1) flag_clr[a[2:0]] = 1'b1;
       end
 
       // ------------------------------------------------------------ SET
-      OP_SET: begin
+      is_set: begin
         case (f3)
-          3'd0: begin mw_en = 1'b1; mw_base = set_base; mw_cnt = {1'b0, set_cnt}; mw_data = {8'h0, a[7:0]}; end
+          3'd0: mw_en = 1'b1;                    // SET window: see pin writes
           3'd1: nx = {8'h0, a[7:0]};
           3'd2: ny = {8'h0, a[7:0]};
           3'd3: ncrc = {8'h0, a[7:0]};
-          3'd4: begin mw_en = 1'b1; mw_dir = 1'b1; mw_base = set_base; mw_cnt = {1'b0, set_cnt}; mw_data = {8'h0, a[7:0]}; end
+          3'd4: begin mw_en = 1'b1; mw_dir = 1'b1; end
           3'd5: nx = {a[7:0], x[7:0]};
           3'd6: ny = {a[7:0], y[7:0]};
           default: ;
@@ -398,7 +435,7 @@ module pg_core #(
       end
 
       // ------------------------------------------------------------ ADD
-      OP_ADD: begin
+      is_add: begin
         if (a[10]) ny = y + simm;
         else       nx = x + simm;
       end
@@ -408,7 +445,12 @@ module pg_core #(
 
     if (crc_feed) ncrc = crc_out;
 
-    if (!go || stall) begin
+    // A stalled instruction changes nothing but the side-set pins.  WAIT,
+    // PUSH, PULL and IN already leave every register and strobe untouched
+    // on their stall branches above, so only OUT (whose stall condition is
+    // state-only) needs the hold here.  This keeps the late WAIT condition
+    // off the X/Y/ISR/OSR/CRC/pin/FIFO paths; it still gates PC and delay.
+    if (!go || (is_out && out_stall)) begin
       // nothing but side-set happens
       jump     = 1'b0;
       nx       = x;
@@ -428,10 +470,18 @@ module pg_core #(
 
 
   // ---------------------------------------------------------------- pin writes
-  // main op write
-  wire [15:0] mw_m16  = mask16(mw_cnt > 5'd16 ? 5'd16 : mw_cnt);
-  wire [31:0] mw_mask = rotl32({16'h0, mw_m16}, mw_base);
-  wire [31:0] mw_val  = rotl32({16'h0, mw_data & mw_m16}, mw_base);
+  // main op write (OUT/MOV: OUT_BASE/OUT_COUNT window, SET: SET_BASE/SET_COUNT)
+  // The windows (masks rotated to their base) depend only on configuration
+  // registers, so both are formed before the late, SRAM-derived is_set picks
+  // one; only the data goes through a rotator after the SRAM.
+  wire [15:0] set_m16  = mask16({1'b0, set_cnt});
+  wire [15:0] out_m16  = mask16(out_cnt > 5'd16 ? 5'd16 : out_cnt);
+  wire [31:0] set_mask = rotl32({16'h0, set_m16}, set_base);
+  wire [31:0] out_mask = rotl32({16'h0, out_m16}, out_base);
+  wire [15:0] mw_dout  = is_out ? odata : movv;
+  wire [31:0] mw_mask  = is_set ? set_mask : out_mask;
+  wire [31:0] mw_val   = is_set ? rotl32({24'h0, a[7:0] & set_m16[7:0]}, set_base)
+                                : rotl32({16'h0, mw_dout & out_m16}, out_base);
   // side-set write (applied whenever the instruction is presented, even if stalled)
   wire        sw_en   = go & side_en & (side_cnt != 2'd0);
   wire [15:0] sw_m16  = mask16({3'b0, side_cnt});
@@ -486,14 +536,16 @@ module pg_core #(
     end else begin
       pc   <= pc_next;
       ir_q <= imem_next;
+      // nx..nosr_cnt already equal the current values unless the
+      // instruction completes (see the hold at the end of the execute block)
+      x       <= nx;
+      y       <= ny;
+      isr     <= nisr;
+      osr     <= nosr;
+      crc     <= ncrc;
+      isr_cnt <= nisr_cnt;
+      osr_cnt <= nosr_cnt;
       if (go && !stall) begin
-        x       <= nx;
-        y       <= ny;
-        isr     <= nisr;
-        osr     <= nosr;
-        crc     <= ncrc;
-        isr_cnt <= nisr_cnt;
-        osr_cnt <= nosr_cnt;
         dly     <= idly;
       end else if (tick && !exec_valid && dly != 5'd0) begin
         dly <= dly - 5'd1;
@@ -514,6 +566,10 @@ module pg_core #(
   reg f_init = 1'b1;
   always @(posedge clk) f_init <= 1'b0;
   always @* if (f_init) assume (!rst_n);   // start in reset
+  // contract with pg_cluster: a bank word's bits [31:24] are its predecode
+  wire [7:0] f_pd;
+  pg_predecode f_u_pd (.w(imem_next), .pd(f_pd));
+  always @* if (EXT_IR) assume (imem_pd == f_pd);
   reg f_past = 1'b0;
   always @(posedge clk) f_past <= 1'b1;
   wire f_host = pc_we | restart;
@@ -548,3 +604,27 @@ module pg_core #(
 `endif
 
 endmodule
+
+// Instruction predecode, stored in bits [31:24] of every bank word next to
+// the 24-bit instruction (pg_cluster computes it on the host write path;
+// pg_core computes it for an EXEC word from its register).  It is a pure
+// function of the instruction, so it changes nothing architecturally; it
+// only moves decode logic off the SRAM-output timing path.  It is 0 for a
+// zero word (JMP 0), so a zeroed bank stays consistent.
+/* verilator lint_off DECLFILENAME */
+/* verilator lint_off UNUSEDSIGNAL */
+module pg_predecode (
+    input  wire [23:0] w,
+    output wire [7:0]  pd
+);
+  wire [3:0] op = w[23:20];
+  wire [3:0] sh = 4'd0 - w[3:0];          // 16 - nbits (mod 16); nbits = 1..16, 0 => 16
+  assign pd[2:0] = sh[3:1];               // (sh[0] is w[0])
+  assign pd[3]   = (op == 4'd2);          // IN
+  assign pd[4]   = (op == 4'd3);          // OUT
+  assign pd[5]   = (op == 4'd4);          // PUSH / PULL
+  assign pd[6]   = (op == 4'd5);          // MOV
+  assign pd[7]   = (op == 4'd7);          // SET
+endmodule
+/* verilator lint_on UNUSEDSIGNAL */
+/* verilator lint_on DECLFILENAME */

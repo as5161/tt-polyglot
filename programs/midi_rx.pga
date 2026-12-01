@@ -1,0 +1,26 @@
+; MIDI IN receiver: 31250 baud UART, 8N1, LSB first, on ui1 (the output of
+; the MIDI IN opto-isolator, idle high).  Bit = 8 ticks; .clkdiv 240 gives
+; exactly 1920 cycles (32 us) per bit at 60 MHz.
+; Every byte (status, data, real-time) is auto-pushed right-justified into
+; the RX FIFO in arrival order; running status and real-time bytes
+; interleaved in a message are resolved by the host parser.  A byte whose
+; stop bit is low (framing error / line break) is still pushed and sets
+; flag 1; the receiver then waits for the line to return high.
+.program midi_rx
+.clkdiv 240
+.in      ui1
+.jmp_pin ui1
+.shift   in right autopush 8
+.wrap_target
+start:
+    wait 0 pin 0                 ; falling edge = start bit
+    set x, 7        [10]         ; 11 ticks -> centre of bit 0 (12 after edge)
+bit:
+    in pins, 1                   ; sample
+    jmp x-- bit     [6]
+    jmp !pin bad                 ; stop bit must be high
+.wrap
+bad:
+    flag set 1                   ; framing error
+    wait 1 pin 0                 ; wait for the line to go idle
+    jmp start

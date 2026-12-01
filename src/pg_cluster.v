@@ -258,18 +258,22 @@ module pg_cluster #(
       wire bank_host = imem_hit && imem_bank == c && !en[c];
       wire bank_we   = hw_en && bank_host;
       wire bank_hrd  = hr_peek && bank_host;
+      // Bits [31:24] of each word hold pg_predecode(word[23:0]), computed
+      // here on the host write path, so the core does not decode them after
+      // the SRAM's clock-to-output delay.  Host reads return bits [23:0] only.
       wire [31:0] bank_q;
       wire [7:0]  bank_a = (bank_we | bank_hrd) ? ra : {{(8-AW){1'b0}}, pc_next};
+      wire [7:0]  bank_wpd;
+      pg_predecode u_wpd (.w(hwdata), .pd(bank_wpd));
       pg_bank u_bank (
           .clk(clk), .we(bank_we), .addr(bank_a),
-          .wdata({8'h0, hwdata}), .rdata(bank_q));
+          .wdata({bank_wpd, hwdata}), .rdata(bank_q));
       wire [23:0] imem_next = bank_q[23:0];
       assign c_imem[c] = en[c] ? 24'h0 : bank_q[23:0];
-      wire _unused_bank = &{1'b0, bank_q[31:24]};
       pg_core #(.AW(AW), .EXT_IR(1)) u_core (
           .clk(clk), .rst_n(rst_n),
           .tick(tick), .exec_valid(exec_pend), .exec_instr(exec_ir), .exec_done(exec_done),
-          .imem_next(imem_next), .pc_o(pc), .pc_next(pc_next),
+          .imem_next(imem_next), .imem_pd(bank_q[31:24]), .pc_o(pc), .pc_next(pc_next),
           .pc_we(wsel && hn == 3'd6), .pc_wdata(hwdata[AW-1:0]), .restart(restart),
           .wrap_bot({{(AW-WW){1'b0}}, wrap_bot}), .wrap_top({{(AW-WW){1'b0}}, wrap_top}), .jmp_pin(jmp_pin),
           .side_pindir(side_pindir), .od(od),
