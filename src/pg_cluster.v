@@ -102,6 +102,7 @@ module pg_cluster #(
   wire [15:0] c_x [0:3];
   wire [15:0] c_y [0:3];
   wire [15:0] c_crc [0:3];
+  wire [15:0] c_crc_hi [0:3];
   wire [3:0]  tx_full_v, tx_empty_v, rx_full_v, rx_empty_v;
   wire [23:0] c_word [0:3];        // this core's part of the word at haddr (0 if not its own)
   wire [3:0]  c_msb;               // MSB of this core's read shift register
@@ -125,16 +126,20 @@ module pg_cluster #(
       reg        out_dir, in_dir, autopull, autopush;
       reg [4:0]  pull_th, push_th;
       reg [1:0]  crc_src;
-      reg        crc_reflect;
+      reg        crc_reflect, crc_wide;
+      reg [1:0]  lc_mode;
+      reg        lc_pol, lc_diff;
+      reg [2:0]  lc_stuff;
       reg [4:0]  out_base, out_cnt, set_base, in_base, side_base;
       reg [3:0]  set_cnt;
       reg [1:0]  side_cnt;
-      reg [15:0] poly;
+      reg [15:0] poly, poly_hi;
       reg [15:0] divcnt;
       reg        exec_pend;
       reg [23:0] exec_ir;
 
-      wire w_poly = hw_en && page0 && ra == (8'hA8 + c);
+      wire w_poly    = hw_en && page0 && ra == (8'hA8 + c);
+      wire w_poly_hi = hw_en && page0 && ra == (8'hB8 + c);
 
       always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -143,8 +148,9 @@ module pg_cluster #(
           jmp_pin <= 5'd0;  side_pindir <= 1'b0;  od <= 1'b0;
           out_dir <= 1'b0;  in_dir <= 1'b0;  autopull <= 1'b0;  autopush <= 1'b0;
           pull_th <= 5'd0;  push_th <= 5'd0;  crc_src <= 2'd0;  crc_reflect <= 1'b0;
+          crc_wide <= 1'b0; lc_mode <= 2'd0;  lc_pol <= 1'b0;   lc_diff <= 1'b0;  lc_stuff <= 3'd0;
           out_base <= 5'd0; out_cnt <= 5'd0; set_base <= 5'd0; set_cnt <= 4'd0;
-          in_base <= 5'd0;  side_base <= 5'd0; side_cnt <= 2'd0; poly <= 16'd0;
+          in_base <= 5'd0;  side_base <= 5'd0; side_cnt <= 2'd0; poly <= 16'd0; poly_hi <= 16'd0;
         end else begin
           if (wsel && hn == 3'd0) begin
             clkdiv <= hwdata[15:0];  clkfrac <= hwdata[23:16];
@@ -157,15 +163,18 @@ module pg_cluster #(
           if (wsel && hn == 3'd2) begin
             out_dir <= hwdata[0];  in_dir <= hwdata[1];  autopull <= hwdata[2];  autopush <= hwdata[3];
             pull_th <= hwdata[8:4];  push_th <= hwdata[13:9];  crc_src <= hwdata[15:14];  crc_reflect <= hwdata[16];
-            fifo_join <= hwdata[18:17];
+            fifo_join <= hwdata[18:17]; crc_wide <= hwdata[19]; lc_mode <= hwdata[21:20];
+            lc_pol <= hwdata[22]; lc_diff <= hwdata[23];
           end
           if (wsel && hn == 3'd3) begin
             out_base <= hwdata[4:0];  out_cnt <= hwdata[9:5];  set_base <= hwdata[14:10];  set_cnt <= hwdata[18:15];
           end
           if (wsel && hn == 3'd4) begin
             in_base <= hwdata[4:0];  side_base <= hwdata[9:5];  side_cnt <= hwdata[11:10];
+            lc_stuff <= hwdata[14:12];
           end
-          if (w_poly) poly <= hwdata[15:0];
+          if (w_poly)    poly    <= hwdata[15:0];
+          if (w_poly_hi) poly_hi <= hwdata[15:0];
         end
       end
 
@@ -279,7 +288,9 @@ module pg_cluster #(
           .side_pindir(side_pindir), .od(od),
           .out_dir(out_dir), .in_dir(in_dir), .autopull(autopull), .autopush(autopush),
           .pull_th_f(pull_th), .push_th_f(push_th),
-          .crc_src(crc_src), .crc_reflect(crc_reflect), .crc_poly(poly),
+          .crc_src(crc_src), .crc_reflect(crc_reflect), .crc_wide(crc_wide),
+          .crc_poly(poly), .crc_poly_hi(poly_hi),
+          .lc_mode(lc_mode), .lc_pol(lc_pol), .lc_diff(lc_diff), .lc_stuff(lc_stuff),
           .out_base(out_base), .out_cnt(out_cnt), .set_base(set_base), .set_cnt(set_cnt),
           .in_base(in_base), .side_base(side_base), .side_cnt(side_cnt),
           .pins(eff_pins), .flags(flags), .time_i(timer),
@@ -287,19 +298,21 @@ module pg_cluster #(
           .rx_full(rx_full), .rx_level(rx_level), .rx_push(rx_push), .rx_data(rx_wdata),
           .pv_mask(c_pvm[c]), .pv_val(c_pvv[c]), .pd_mask(c_pdm[c]), .pd_val(c_pdv[c]),
           .flag_set(c_fset[c]), .flag_clr(c_fclr[c]),
-          .x_o(c_x[c]), .y_o(c_y[c]), .crc_o(c_crc[c]));
+          .x_o(c_x[c]), .y_o(c_y[c]), .crc_o(c_crc[c]),
+          .crc_hi_o(c_crc_hi[c]), .lc_err_o(lc_err));
 
+      wire lc_err;
       reg [23:0] rd;
       always @* begin
         case (hn)
           3'd0: rd = {clkfrac, clkdiv};
           3'd1: rd = {1'b0, dpll_mode, od, side_pindir, jmp_pin, {(7-WW){1'b0}}, wrap_top, {(7-WW){1'b0}}, wrap_bot};
-          3'd2: rd = {5'b0, fifo_join, crc_reflect, crc_src, push_th, pull_th, autopush, autopull, in_dir, out_dir};
+          3'd2: rd = {lc_diff, lc_pol, lc_mode, crc_wide, fifo_join, crc_reflect, crc_src, push_th, pull_th, autopush, autopull, in_dir, out_dir};
           3'd3: rd = {5'b0, set_cnt, set_base, out_cnt, out_base};
-          3'd4: rd = {12'b0, side_cnt, side_base, in_base};
+          3'd4: rd = {9'b0, lc_stuff, side_cnt, side_base, in_base};
           3'd5: rd = {~rx_empty, 7'b0, rx_empty ? 16'h0 : rx_rdata};
           3'd6: rd = {{(24-AW){1'b0}}, pc};
-          default: rd = {16'h0, exec_pend, 1'b0, rx_level, tx_level};
+          default: rd = {16'h0, exec_pend, lc_err, rx_level, tx_level};
         endcase
       end
 
@@ -317,6 +330,8 @@ module pg_cluster #(
           else if (rgrp == 6'h2B && rown)   word = {8'h0, c_x[c]};     // 0xAC+c
           else if (rgrp == 6'h2C && rown)   word = {8'h0, c_y[c]};     // 0xB0+c
           else if (rgrp == 6'h2D && rown)   word = {8'h0, c_crc[c]};   // 0xB4+c
+          else if (rgrp == 6'h2E && rown)   word = {8'h0, poly_hi};    // 0xB8+c
+          else if (rgrp == 6'h2F && rown)   word = {8'h0, c_crc_hi[c]};// 0xBC+c
         end
       end
       reg [23:0] rsh;
@@ -337,7 +352,8 @@ module pg_cluster #(
       assign c_imem[u] = 24'h0;
       assign c_x[u]    = 16'h0;
       assign c_y[u]    = 16'h0;
-      assign c_crc[u]  = 16'h0;
+      assign c_crc[u]    = 16'h0;
+      assign c_crc_hi[u] = 16'h0;
       assign tx_full_v[u]  = 1'b0;
       assign tx_empty_v[u] = 1'b1;
       assign rx_full_v[u]  = 1'b0;
