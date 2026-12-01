@@ -471,12 +471,17 @@ module pg_core #(
 
   // ---------------------------------------------------------------- pin writes
   // main op write (OUT/MOV: OUT_BASE/OUT_COUNT window, SET: SET_BASE/SET_COUNT)
-  wire [15:0] mw_d    = is_set ? {8'h0, a[7:0]} : (is_out ? odata : movv);
-  wire [4:0]  mw_cnt  = is_set ? {1'b0, set_cnt} : out_cnt;
-  wire [4:0]  mw_base = is_set ? set_base : out_base;
-  wire [15:0] mw_m16  = mask16(mw_cnt > 5'd16 ? 5'd16 : mw_cnt);
-  wire [31:0] mw_mask = rotl32({16'h0, mw_m16}, mw_base);
-  wire [31:0] mw_val  = rotl32({16'h0, mw_d & mw_m16}, mw_base);
+  // The windows (masks rotated to their base) depend only on configuration
+  // registers, so both are formed before the late, SRAM-derived is_set picks
+  // one; only the data goes through a rotator after the SRAM.
+  wire [15:0] set_m16  = mask16({1'b0, set_cnt});
+  wire [15:0] out_m16  = mask16(out_cnt > 5'd16 ? 5'd16 : out_cnt);
+  wire [31:0] set_mask = rotl32({16'h0, set_m16}, set_base);
+  wire [31:0] out_mask = rotl32({16'h0, out_m16}, out_base);
+  wire [15:0] mw_dout  = is_out ? odata : movv;
+  wire [31:0] mw_mask  = is_set ? set_mask : out_mask;
+  wire [31:0] mw_val   = is_set ? rotl32({24'h0, a[7:0] & set_m16[7:0]}, set_base)
+                                : rotl32({16'h0, mw_dout & out_m16}, out_base);
   // side-set write (applied whenever the instruction is presented, even if stalled)
   wire        sw_en   = go & side_en & (side_cnt != 2'd0);
   wire [15:0] sw_m16  = mask16({3'b0, side_cnt});
