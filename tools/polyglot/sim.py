@@ -497,7 +497,7 @@ class Core:
             elif f3 == 2:
                 st["y"] = v
             elif f3 == 3:
-                st["crc"] = ((v << 16) | v) if c.crc_wide else v
+                st["crc"] = v & 0xFFFFFFFF
             elif f3 == 4:
                 mw = (1, c.out_base, c.out_cnt, v)
             elif f3 == 5:
@@ -852,6 +852,6 @@ class Cluster:
         """Architectural state compared against the RTL every cycle."""
         s = [self.pout, self.poe, self.flags, self.en]
         for i, c in enumerate(self.cores):
-            s += [c.pc, c.x, c.y, c.isr, c.osr, c.crc & M16, c.isr_cnt, c.osr_cnt, c.dly,
+            s += [c.pc, c.x, c.y, c.isr, c.osr, c.crc & 0xFFFFFFFF, c.isr_cnt, c.osr_cnt, c.dly,
                   c.tx.cnt, c.rx.cnt, c.exec_pend, 0 if c.rx.empty else c.rx.head, self.dout[i]]
         return s
