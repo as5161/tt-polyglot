@@ -23,7 +23,7 @@ Six layers, each catching a different class of bug:
 |---|---|---|---|---|
 | 1 | Lock-step co-simulation | RTL == golden model, cycle by cycle, for random programs, configs, host traffic and pins | iverilog + Python | `test/cosim/run_cosim.py` |
 | 2 | Functional coverage | every opcode x variant executed, every stall type hit | Python | `--cov` |
-| 3 | Mutation testing | the checker detects realistic bugs (39 injected, 39 killed) | Python | `test/cosim/mutate.py` |
+| 3 | Mutation testing | the checker detects realistic bugs (42 injected, 42 killed) | Python | `test/cosim/mutate.py` |
 | 4 | Formal (unbounded) | timing contract, counter bounds, FIFO and SPI invariants | SymbiYosys + Z3 | `formal/*.sby` |
 | 5 | Protocol tests | real protocols work end-to-end through the SPI host port + device-model tests | cocotb + Python | `test/test.py`, `test/proto/` |
 | 6 | Gate-level simulation | the IHP-mapped netlist behaves like the RTL | cocotb + IHP cells | `make GATES=yes` |
@@ -74,7 +74,7 @@ cosim: 500/500 seeds passed, 2500000 cycles compared
 ## 3. Mutation testing: checking the checker
 
 A green regression only means something if it can go red. `mutate.py`
-injects 32 realistic single-line bugs into the RTL (off-by-one thresholds,
+injects 42 realistic single-line bugs into the RTL (off-by-one thresholds,
 inverted conditions, priority swaps, missing auto-clear, wrong CRC tap,
 FIFO depth, divider running while disabled, missing fetch bypass, ...) and
 requires the co-simulation to fail on each.
@@ -87,7 +87,7 @@ The first run scored **17/19**. Two mutants survived:
 - *side-set vs. OUT priority swapped*: random pin bases rarely overlapped.
   Fix: a "side" seed mode that forces overlaps.
 
-After both fixes: **21/21 killed**. The set has since grown to **39/39**, covering the fetch pipeline, fractional `clkdiv`, DPLL edge-sync, FIFO joining (including "a FIFO_JOIN change keeps stale contents"), `R_LOOP`, and the v2.2 predecode (a bank word stored without its predecode, a wrong EXEC predecode, a missing OUT stall hold, the autopush threshold and the IN fit check).
+After both fixes: **21/21 killed**. The set has since grown to **39/39**, covering the fetch pipeline, fractional `clkdiv`, DPLL edge-sync, FIFO joining (including "a FIFO_JOIN change keeps stale contents"), `R_LOOP`, and the v2.2 predecode (a bank word stored without its predecode, a wrong EXEC predecode, a missing OUT stall hold, the autopush threshold and the IN fit check). v2.3 adds three for the retimed pin state (pin state never updated, pin-write priority reversed, pindir write using the pin-value window): **42/42**. One candidate (a pin value outside its write window leaking) survived and was shown to be equivalent: `pg_core` already zeroes pin values outside their masks, so the cluster's extra AND was redundant and removed.
 
 ## 4. Formal verification
 
@@ -106,6 +106,10 @@ SymbiYosys with Z3, `prove` mode (k-induction, so the results are
 - **pg_fifo_pair** (joinable 4+4 / 8-deep FIFOs): occupancy and pointer invariants in every join mode, under the contract that the join mode only changes on the cycle after a clear or reset, which `pg_cluster` guarantees by clearing the FIFOs whenever `FIFO_JOIN` changes.
 - **pg_host_spi**: one bus operation per cycle; only FIFO reads can have
   side effects; bit counters bounded.
+- **pg_pinmerge_retime** (v2.3): the retimed pin state (per-core write
+  registers + previous state) equals the old shared pin register on every
+  cycle, for any write sequence and any reset (1-inductive). Two planted
+  bugs (priority reversed, pin state not updated) must fail, and do.
 
 A vacuity check (weakening one assertion to be false) confirms the proofs
 can fail.
@@ -251,20 +255,21 @@ macros:
 | v2.1 (`v21-postgrt`) | post-CTS repair reached about +5.7 ns, but the routed design signed off at +2.76: real wires cost ~3 ns and nothing repaired timing after routing. Of the 51 paths that would fail at 48 MHz, 31 were SRAM clk->q (5.46 ns) -> decode -> pin merge with ~1 ns slews on weak buffers, and 20 started at the host write strobe (the worst carried a 51-buffer chain inserted by setup repair) | `RUN_POST_GRT_RESIZER_TIMING` is off by default in LibreLane | `RUN_POST_GRT_RESIZER_TIMING` + `GRT_RESIZER_SETUP_SLACK_MARGIN 5`: slow setup **+5.63 ns**, fast hold +0.026 ns, 54 min flow. Also tried: setup margin 10 (failed fast-corner hold), `DELAY 1/2` synthesis (Metal3 58 %, slower) |
 | v2.2 predecode (25 ns flow) | all green, but only 19.37 -> 18.73 ns: the worst path (SRAM -> pin merge) ran through `buf_1` fanout trees with ~1 ns slews, which repair left alone because it had slack at 25 ns | the flow optimises to the constraint, not beyond it | set `CLOCK_PERIOD` to the real target and the repair margins small (PL 1, GRT 0.5). Full builds: 18 ns +0.72, 16.67 ns +0.73, 15.38 ns +0.58, 14.29 ns +0.07 (all clean): the period, not the margin, sets the result |
 | v2.2 (`v22-pm70`, gds #111) | at 14.29 ns the post-GRT worst path was still SRAM -> OUT shift/rotate -> pin merge | pin windows were rotated after the SRAM-derived `is_set` mux | windows formed from configuration first (formally equivalent): post-GRT WNS before repair -2.62 -> -2.15 ns; routed **+0.093 ns at 14.29 ns (70.4 MHz)**, fast hold +0.008 -> +0.034 ns |
+| v2.3 (`v22-pr73`, gds #117) | at 13.33 ns (75 MHz) post-GRT repair stopped at -1.26 ns: all worst paths ran core0 SRAM -> OUT logic -> the shared `pout`/`poe` register (4-core merge, SRAMs up to 1.3 mm apart); tighter targets no longer helped | one cluster-level pin register fed combinationally by all four cores | per-core pin-write registers + retimed pin state (proven cycle-exact): 75 MHz probe -1.26 -> -0.48 ns, CTS hold buffers 2,133 -> 15; full builds 13.33 ns -0.14 (13.47 ns), **13.70 ns +0.074 (13.63 ns, 73.4 MHz)** |
 
-### Post-PnR signoff summary (8x4 tiles; flow constraint 25 ns for v2/v2.1, 14.29 ns for v2.2)
+### Post-PnR signoff summary (8x4 tiles; flow constraint 25 ns for v2/v2.1, 14.29 ns for v2.2, 13.70 ns for v2.3)
 
-| metric | v2 (`v4-both`) | v2.1 (`v21-am6`, gds #85/#86) | v2.1 (`v21-postgrt`, gds #95) | **v2.2 (`v22-pm70`, gds #111)** |
-|---|---|---|---|---|
-| DRC / LVS / antenna violations | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | **0 / 0 / 0** |
-| standard cells + macros | 34,183 + 4 SRAM (52.5 %) | 26,421 + 4 SRAM (45.6 %) | 26,626 + 4 SRAM (45.9 %) | **28,154 + 4 SRAM (47.5 %)** |
-| wirelength | 2.42 m | 1.77 m | 1.76 m | **1.88 m** |
-| setup slack, slow 1.08 V / 125 C | +5.06 ns | +2.76 ns (about 45 MHz) | +5.63 ns (worst path 19.37 ns, 51.6 MHz) | **+0.093 ns at 14.29 ns** (worst path 14.20 ns, **70.4 MHz**) |
-| setup slack, typ 1.20 V / 25 C | +12.69 ns | +10.97 ns (about 71 MHz) | +12.93 ns (about 83 MHz) | **+5.46 ns** (8.83 ns, about 113 MHz) |
-| hold slack, slow / typ / fast | +0.55 / not recorded / +0.055 ns | +0.34 / +0.12 / +0.0005 ns | +0.38 / +0.15 / +0.026 ns | **+0.40 / +0.17 / +0.034 ns** (0.25 ns clock uncertainty included) |
-| max-cap / max-slew violations (slow) | 0 / 21 | 0 / 6 | 0 / 6 | **0 / 9** |
-| total power (typ) | 6.37 mW | 6.48 mW | 6.48 mW | **11.3 mW** (at 70 MHz) |
-| flow time | 3 h 03 | 1 h 16 | 54 min | **64 min** |
+| metric | v2 (`v4-both`) | v2.1 (`v21-am6`, gds #85/#86) | v2.1 (`v21-postgrt`, gds #95) | v2.2 (`v22-pm70`, gds #111) | **v2.3 (`v22-pr73`, gds #117)** |
+|---|---|---|---|---|---|
+| DRC / LVS / antenna violations | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | **0 / 0 / 0** |
+| standard cells + macros | 34,183 + 4 SRAM (52.5 %) | 26,421 + 4 SRAM (45.6 %) | 26,626 + 4 SRAM (45.9 %) | 28,154 + 4 SRAM (47.5 %) | **28,969 + 4 SRAM (49.1 %)** |
+| wirelength | 2.42 m | 1.77 m | 1.76 m | 1.88 m | **1.94 m** |
+| setup slack, slow 1.08 V / 125 C | +5.06 ns | +2.76 ns (about 45 MHz) | +5.63 ns (worst path 19.37 ns, 51.6 MHz) | +0.093 ns at 14.29 ns (worst path 14.20 ns, 70.4 MHz) | **+0.074 ns at 13.70 ns** (worst path 13.63 ns, **73.4 MHz**) |
+| setup slack, typ 1.20 V / 25 C | +12.69 ns | +10.97 ns (about 71 MHz) | +12.93 ns (about 83 MHz) | +5.46 ns (8.83 ns, about 113 MHz) | **+5.22 ns** (8.48 ns, about 118 MHz) |
+| hold slack, slow / typ / fast | +0.55 / not recorded / +0.055 ns | +0.34 / +0.12 / +0.0005 ns | +0.38 / +0.15 / +0.026 ns | +0.40 / +0.17 / +0.034 ns | **+0.40 / +0.17 / +0.030 ns** (0.25 ns clock uncertainty included) |
+| max-cap / max-slew violations (slow) | 0 / 21 | 0 / 6 | 0 / 6 | 0 / 9 | **0 / 12** |
+| total power (typ) | 6.37 mW | 6.48 mW | 6.48 mW | 11.3 mW (at 70 MHz) | **13.0 mW** (at 73 MHz) |
+| flow time | 3 h 03 | 1 h 16 | 54 min | 64 min | **85 min** |
 
 The remaining slew violations are long nets into SRAM input pins (the SRAM
 library is characterized to 0.595 ns input transition); timing still closes
@@ -284,7 +289,7 @@ cd test && make GATES=yes PDK_ROOT=...           # 19 protocol tests, gate level
 python3 test/cosim/run_cosim.py --seeds 200 --cov   # lock-step co-simulation
 python3 test/cosim/mutate.py                     # mutation score
 python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_can_rx, test_swd, test_dshot, test_dmx512, test_lin, test_ir_nec, test_midi, test_edge_capture
-cd formal && sby -f pg_core.sby                  # proofs (also pg_fifo, pg_fifo_pair, pg_host_spi)
+cd formal && sby -f pg_core.sby                  # proofs (also pg_fifo, pg_fifo_pair, pg_host_spi, pg_pinmerge_retime)
 ```
 
 ## Use of AI tools

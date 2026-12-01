@@ -30,7 +30,7 @@
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
-  "//": "25 ns: the flow checks the slow corner (1.08 V, 125 C). v21-postgrt gds #95: slow-corner setup slack +5.63 ns at 25 ns, i.e. paths close at 19.37 ns (51.6 MHz); typical +12.93 (83 MHz).",
+  "//": "13.70 ns (73 MHz): the flow checks the slow corner (1.08 V, 125 C). v2.3 gds #117 (pin-state retiming in pg_cluster.v): slow-corner setup +0.074 ns, i.e. the worst path is 13.63 ns (73.4 MHz); typical +5.22 (8.48 ns, 118 MHz); fast hold +0.030. info.yaml declares 60 MHz (the board clock Tiny Tapeout confirmed), 3.0 ns inside this sign-off. v2.2 at 14.29 ns (gds #111) was 14.20 ns; v2.1 at 25 ns (gds #95) was 19.37 ns.",
   "CLOCK_PERIOD": 13.70,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
