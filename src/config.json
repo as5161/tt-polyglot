@@ -3,8 +3,7 @@
     "flow": "Classic",
     "substituting_steps": {
       "+OpenROAD.GeneratePDN": "Project.ExtendPowerStripes",
-      "+OpenROAD.ResizerTimingPostCTS": "Project.DiodesOnSramPins",
-      "OpenROAD.DetailedRouting": "Project.StopAfterGlobalRouting"
+      "+OpenROAD.ResizerTimingPostCTS": "Project.DiodesOnSramPins"
     }
   },
   "//meta": "Project.* steps: librelane_plugin_polyglot.py (SRAM power stripes and SRAM pin diodes)",
@@ -161,6 +160,6 @@
   "//": "MAGIC_DEF_LABELS may cause issues with LVS",
   "MAGIC_DEF_LABELS": 0,
 
-  "//": "Only export pin area in LEF (without any connected nets)",
+  "//": "MAGIC_DEF_LABELS may cause issues with LVS",
   "MAGIC_WRITE_LEF_PINONLY": 1
 }
