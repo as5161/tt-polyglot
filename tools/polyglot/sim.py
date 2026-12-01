@@ -33,12 +33,19 @@ def rev16(v):
     return int(f"{v & M16:016b}"[::-1], 2)
 
 
-def crc_step(c, b, refl, poly):
+def crc_step(c, b, refl, poly, wide=0):
+    if wide:
+        if refl:
+            fb = (c & 1) ^ (b & 1)
+            return ((c >> 1) ^ (poly if fb else 0)) & 0xFFFFFFFF
+        fb = ((c >> 31) & 1) ^ (b & 1)
+        return (((c << 1) & 0xFFFFFFFF) ^ (poly if fb else 0)) & 0xFFFFFFFF
+    c16, p16 = c & M16, poly & M16
     if refl:
-        fb = (c & 1) ^ b
-        return ((c >> 1) ^ (poly if fb else 0)) & M16
-    fb = ((c >> 15) & 1) ^ b
-    return ((c << 1) ^ (poly if fb else 0)) & M16
+        fb = (c16 & 1) ^ (b & 1)
+        return ((c16 >> 1) ^ (p16 if fb else 0)) & M16
+    fb = ((c16 >> 15) & 1) ^ (b & 1)
+    return ((c16 << 1) ^ (p16 if fb else 0)) & M16
 
 
 class Fifo:
@@ -187,6 +194,12 @@ class CoreCfg:
         self.push_th = 0
         self.crc_src = 0
         self.crc_reflect = 0
+        self.crc_wide = 0
+        self.lc_mode = 0
+        self.lc_pol = 0
+        self.lc_diff = 0
+        self.lc_stuff = 0
+        self.poly_hi = 0
         self.out_base = 0
         self.out_cnt = 0
         self.set_base = 0
@@ -206,6 +219,7 @@ class Core:
         self.cfg = CoreCfg(aw)
         self.pc = 0
         self.x = self.y = self.isr = self.osr = self.crc = 0
+        self.lc_prev = self.lc_half = self.lc_err = self.lc_run = 0
         self.isr_cnt = 0
         self.osr_cnt = 16
         self.dly = 0
@@ -245,8 +259,13 @@ class Core:
         x, y, isr, osr, crc = self.x, self.y, self.isr, self.osr, self.crc
 
         st = dict(stall=False, jump=False, jt=0, x=x, y=y, isr=isr, osr=osr, crc=crc,
-                  isr_cnt=self.isr_cnt, osr_cnt=self.osr_cnt, tx_pop=False,
-                  rx_push=False, rx_data=0, fset=0, fclr=0)
+                  isr_cnt=self.isr_cnt, osr_cnt=self.osr_cnt,
+                  lc_prev=self.lc_prev, lc_half=self.lc_half, lc_err=self.lc_err, lc_run=self.lc_run,
+                  tx_pop=False, rx_push=False, rx_data=0, fset=0, fclr=0)
+        lc_en = (c.lc_mode != 0) or (c.lc_stuff != 0) or (c.lc_diff != 0)
+        lc_1b_pins = ((a & 15) == 1) and (f3 == 0)
+        lc_stuff_en = (c.lc_stuff != 0) and not ((c.lc_mode >> 1) & 1)
+        lc_stf_due = lc_stuff_en and (self.lc_run >= c.lc_stuff)
         mw = None  # (dir, base, cnt, data)
         crc_feed = False
         crc_bit = 0
@@ -302,44 +321,130 @@ class Core:
             st["stall"] = not sat
 
         elif op == OP_IN:
-            srcv = [rin & M16, x, y, 0, isr, osr, crc, time & M16][f3]
-            idata = srcv & mask16(nbits)
-            if c.in_dir:
-                isr_sh = ((isr << nbits) | idata) & M16
-            else:
-                isr_sh = ((isr >> nbits) | (idata << (16 - nbits))) & M16
-            cnt_sum = min(16, self.isr_cnt + nbits)
-            if c.crc_src & 2 and nbits == 1:
-                crc_feed, crc_bit = True, idata & 1
-            if c.autopush and cnt_sum >= push_th:
-                if self.rx.full:
-                    st["stall"] = True
+            if lc_en and lc_1b_pins:
+                rw = rin & 1
+                same = int(rw == self.lc_prev)
+                rbit, supp = rw, False
+                np, nh, ne, nr = self.lc_prev, self.lc_half, self.lc_err, self.lc_run
+                if c.lc_mode == 0:
+                    if lc_stf_due:
+                        supp, np, nr, ne = True, rw, 1, ne | same
+                    else:
+                        rbit, np = rw, rw
+                        nr = ((nr + 1) & 7) if (nr != 0 and same) else 1
+                elif c.lc_mode == 1:
+                    if lc_stf_due:
+                        supp, np, nr, ne = True, rw, 0, ne | same
+                    else:
+                        rbit, np = same ^ c.lc_pol, rw
+                        nr = ((nr + 1) & 7) if same else 0
+                elif c.lc_mode == 2:
+                    if not nh:
+                        supp, np, nh = True, rw, 1
+                    else:
+                        rbit, nh, ne = np ^ c.lc_pol, 0, ne | same
                 else:
-                    st["rx_push"] = True
-                    st["rx_data"] = justify(isr_sh, cnt_sum)
-                    st["isr"] = 0
-                    st["isr_cnt"] = 0
+                    if not nh:
+                        supp, ne, np, nh = True, ne | same, rw, 1
+                    else:
+                        rbit, np, nh = (1 - same) ^ c.lc_pol, rw, 0
+                st["lc_prev"], st["lc_half"], st["lc_err"], st["lc_run"] = np, nh, ne, nr
+                if not supp:
+                    isr_sh = (((isr << 1) | rbit) if c.in_dir else ((isr >> 1) | (rbit << 15))) & M16
+                    cnt_sum = min(16, self.isr_cnt + 1)
+                    if c.crc_src & 2:
+                        crc_feed, crc_bit = True, rbit
+                    if c.autopush and cnt_sum >= push_th:
+                        if self.rx.full:
+                            st["stall"] = True
+                            crc_feed = False
+                        else:
+                            st["rx_push"] = True
+                            st["rx_data"] = justify(isr_sh, cnt_sum)
+                            st["isr"] = 0
+                            st["isr_cnt"] = 0
+                    else:
+                        st["isr"] = isr_sh
+                        st["isr_cnt"] = cnt_sum
             else:
-                st["isr"] = isr_sh
-                st["isr_cnt"] = cnt_sum
+                srcv = [rin & M16, x, y, 0, isr, osr, crc & M16, time & M16][f3]
+                idata = srcv & mask16(nbits)
+                if c.in_dir:
+                    isr_sh = ((isr << nbits) | idata) & M16
+                else:
+                    isr_sh = ((isr >> nbits) | (idata << (16 - nbits))) & M16
+                cnt_sum = min(16, self.isr_cnt + nbits)
+                if c.crc_src & 2 and nbits == 1:
+                    crc_feed, crc_bit = True, idata & 1
+                if c.autopush and cnt_sum >= push_th:
+                    if self.rx.full:
+                        st["stall"] = True
+                    else:
+                        st["rx_push"] = True
+                        st["rx_data"] = justify(isr_sh, cnt_sum)
+                        st["isr"] = 0
+                        st["isr_cnt"] = 0
+                else:
+                    st["isr"] = isr_sh
+                    st["isr_cnt"] = cnt_sum
 
         elif op == OP_OUT:
             osr_src, osr_csrc = osr, self.osr_cnt
-            if c.autopull and osre:
-                if self.tx.empty:
+            refill = c.autopull and osre and not self.tx.empty
+            out_stall = c.autopull and osre and self.tx.empty
+            if refill:
+                osr_src, osr_csrc = self.tx.head, 0
+            if lc_en and lc_1b_pins:
+                if out_stall and not lc_stf_due:
                     st["stall"] = True
+                raw = ((osr_src >> 15) & 1) if c.out_dir else (osr_src & 1)
+                ntog = int(raw != c.lc_pol)
+                tw, hold = raw, False
+                np, nh, nr = self.lc_prev, self.lc_half, self.lc_run
+                if c.lc_mode == 0:
+                    if lc_stf_due:
+                        tw, hold, np, nr = 1 - np, True, 1 - np, 1
+                    else:
+                        tw, np = raw, raw
+                        nr = ((nr + 1) & 7) if (nr != 0 and raw == self.lc_prev) else 1
+                elif c.lc_mode == 1:
+                    if lc_stf_due:
+                        tw, hold, np, nr = 1 - np, True, 1 - np, 0
+                    else:
+                        tw = np if ntog else (1 - np)
+                        np, nr = tw, (((nr + 1) & 7) if ntog else 0)
+                elif c.lc_mode == 2:
+                    if not nh:
+                        tw, hold, nh = raw ^ c.lc_pol, True, 1
+                    else:
+                        tw, hold, nh = 1 - (raw ^ c.lc_pol), False, 0
                 else:
-                    st["tx_pop"] = True
-                    osr_src, osr_csrc = self.tx.head, 0
-            if c.out_dir:
-                odata = (osr_src >> (16 - nbits)) & M16
-                st["osr"] = (osr_src << nbits) & M16
+                    if not nh:
+                        tw, hold, np, nh = 1 - np, True, 1 - np, 1
+                    else:
+                        tw = (1 - np) if ntog else np
+                        hold, np, nh = False, tw, 0
+                st["lc_prev"], st["lc_half"], st["lc_run"] = np, nh, nr
+                odata = (((1 - tw) << 1) | tw) if c.lc_diff else tw
+                if not hold:
+                    st["tx_pop"] = refill
+                    st["osr"] = ((osr_src << 1) if c.out_dir else (osr_src >> 1)) & M16
+                    st["osr_cnt"] = min(16, osr_csrc + 1)
+                    if c.crc_src & 1:
+                        crc_feed, crc_bit = True, raw
             else:
-                odata = osr_src & mask16(nbits)
-                st["osr"] = (osr_src >> nbits) & M16
-            st["osr_cnt"] = min(16, osr_csrc + nbits)
-            if c.crc_src & 1 and nbits == 1:
-                crc_feed, crc_bit = True, odata & 1
+                if out_stall:
+                    st["stall"] = True
+                st["tx_pop"] = refill
+                if c.out_dir:
+                    odata = (osr_src >> (16 - nbits)) & M16
+                    st["osr"] = (osr_src << nbits) & M16
+                else:
+                    odata = osr_src & mask16(nbits)
+                    st["osr"] = (osr_src >> nbits) & M16
+                st["osr_cnt"] = min(16, osr_csrc + nbits)
+                if c.crc_src & 1 and nbits == 1:
+                    crc_feed, crc_bit = True, odata & 1
             if f3 == 0:
                 mw = (0, c.out_base, c.out_cnt, odata)
             elif f3 == 1:
@@ -375,7 +480,7 @@ class Core:
 
         elif op == OP_MOV:
             s4 = a & 15
-            srcv = [rin & M16, x, y, 0, crc, time & M16, isr, osr, status][s4] if s4 <= 8 else 0
+            srcv = [rin & M16, x, y, 0, crc & M16, time & M16, isr, osr, status, (crc >> 16) & M16][s4] if s4 <= 9 else 0
             mop = (a >> 6) & 3
             if mop == 0:
                 v = srcv
@@ -392,13 +497,14 @@ class Core:
             elif f3 == 2:
                 st["y"] = v
             elif f3 == 3:
-                st["crc"] = v
+                st["crc"] = ((v << 16) | v) if c.crc_wide else v
             elif f3 == 4:
                 mw = (1, c.out_base, c.out_cnt, v)
             elif f3 == 5:
                 st["jump"], st["jt"] = True, v & aw_mask
             elif f3 == 6:
                 st["isr"], st["isr_cnt"] = v, 0
+                st["lc_prev"], st["lc_half"], st["lc_err"], st["lc_run"] = rin & 1, 0, 0, 0
             else:
                 st["osr"], st["osr_cnt"] = v, 0
 
@@ -413,6 +519,7 @@ class Core:
             imm = a & 0xFF
             if f3 == 0:
                 mw = (0, c.set_base, c.set_cnt, imm)
+                st["lc_prev"], st["lc_half"], st["lc_run"] = imm & 1, 0, 0
             elif f3 == 1:
                 st["x"] = imm
             elif f3 == 2:
@@ -434,7 +541,7 @@ class Core:
                 st["x"] = (x + simm) & M16
 
         if crc_feed:
-            st["crc"] = crc_step(crc, crc_bit, c.crc_reflect, c.poly)
+            st["crc"] = crc_step(crc, crc_bit, c.crc_reflect, (c.poly_hi << 16) | c.poly, c.crc_wide)
 
         active = go and not st["stall"]
         if not active:
@@ -486,6 +593,7 @@ class Core:
         if st["active"]:
             self.x, self.y = st["x"], st["y"]
             self.isr, self.osr, self.crc = st["isr"], st["osr"], st["crc"]
+            self.lc_prev, self.lc_half, self.lc_err, self.lc_run = st["lc_prev"], st["lc_half"], st["lc_err"], st["lc_run"]
             self.isr_cnt, self.osr_cnt = st["isr_cnt"], st["osr_cnt"]
             self.dly = st["idly"]
             if st["jump"]:
@@ -505,6 +613,7 @@ class Core:
             self.isr = self.osr = 0
             self.isr_cnt = 0
             self.osr_cnt = 16
+            self.lc_prev = self.lc_half = self.lc_err = self.lc_run = 0
             self.dly = 0
 
 
@@ -563,16 +672,17 @@ class Cluster:
                         (c.side_pindir << 19) | (c.od << 20) | (c.dpll_mode << 21))
             if n == 2:
                 return (c.out_dir | c.in_dir << 1 | c.autopull << 2 | c.autopush << 3 | c.pull_th << 4 |
-                        c.push_th << 9 | c.crc_src << 14 | c.crc_reflect << 16 | (c.fifo_join << 17))
+                        c.push_th << 9 | c.crc_src << 14 | c.crc_reflect << 16 | (c.fifo_join << 17) |
+                        (c.crc_wide << 19) | (c.lc_mode << 20) | (c.lc_pol << 22) | (c.lc_diff << 23))
             if n == 3:
                 return c.out_base | c.out_cnt << 5 | c.set_base << 10 | c.set_cnt << 15
             if n == 4:
-                return c.in_base | c.side_base << 5 | c.side_cnt << 10
+                return c.in_base | c.side_base << 5 | c.side_cnt << 10 | (c.lc_stuff << 12)
             if n == 5:
                 return 0 if core.rx.empty else (1 << 23) | core.rx.head
             if n == 6:
                 return core.pc
-            return (core.exec_pend << 7) | (core.rx.level << 3) | core.tx.level
+            return (core.exec_pend << 7) | (core.lc_err << 6) | (core.rx.level << 3) | core.tx.level
         if addr == 0xA0:
             return self.en
         if addr == 0xA2:
@@ -602,7 +712,11 @@ class Cluster:
         if 0xB0 <= addr < 0xB4:
             return self.cores[addr & 3].y if (addr & 3) < self.nc else 0
         if 0xB4 <= addr < 0xB8:
-            return self.cores[addr & 3].crc if (addr & 3) < self.nc else 0
+            return (self.cores[addr & 3].crc & M16) if (addr & 3) < self.nc else 0
+        if 0xB8 <= addr < 0xBC:
+            return self.cores[addr & 3].cfg.poly_hi if (addr & 3) < self.nc else 0
+        if 0xBC <= addr < 0xC0:
+            return ((self.cores[addr & 3].crc >> 16) & M16) if (addr & 3) < self.nc else 0
         return 0
 
     # ------------------------------------------------------------------ one clock
@@ -695,6 +809,10 @@ class Cluster:
                 c.crc_reflect = (hwdata >> 16) & 1
                 c.fifo_join = (hwdata >> 17) & 3
                 core.fifos.join_mode = c.fifo_join
+                c.crc_wide = (hwdata >> 19) & 1
+                c.lc_mode = (hwdata >> 20) & 3
+                c.lc_pol = (hwdata >> 22) & 1
+                c.lc_diff = (hwdata >> 23) & 1
             if w(base + 3):
                 c.out_base = hwdata & 31
                 c.out_cnt = (hwdata >> 5) & 31
@@ -704,8 +822,11 @@ class Cluster:
                 c.in_base = hwdata & 31
                 c.side_base = (hwdata >> 5) & 31
                 c.side_cnt = (hwdata >> 10) & 3
+                c.lc_stuff = (hwdata >> 12) & 7
             if w(0xA8 + i):
                 c.poly = hwdata & 0xFFFF
+            if w(0xB8 + i):
+                c.poly_hi = hwdata & 0xFFFF
 
         # instruction banks: the host owns a stopped core's port for a write or
         # a read peek; otherwise every bank fetches bank[pc_next] (= new pc)
@@ -731,6 +852,6 @@ class Cluster:
         """Architectural state compared against the RTL every cycle."""
         s = [self.pout, self.poe, self.flags, self.en]
         for i, c in enumerate(self.cores):
-            s += [c.pc, c.x, c.y, c.isr, c.osr, c.crc, c.isr_cnt, c.osr_cnt, c.dly,
+            s += [c.pc, c.x, c.y, c.isr, c.osr, c.crc & M16, c.isr_cnt, c.osr_cnt, c.dly,
                   c.tx.cnt, c.rx.cnt, c.exec_pend, 0 if c.rx.empty else c.rx.head, self.dout[i]]
         return s
