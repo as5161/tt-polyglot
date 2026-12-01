@@ -350,17 +350,52 @@ module pg_cluster #(
   // ------------------------------------------------------------ global regs
   integer i;
   reg [7:0] fset, fclr;
-  reg [15:0] npout, npoe;
   always @* begin
     fset  = 8'h0;
     fclr  = 8'h0;
-    npout = pout;
-    npoe  = poe;
-    for (i = 0; i < NC; i = i + 1) begin   // higher core index wins
+    for (i = 0; i < NC; i = i + 1) begin
       fset  = fset | c_fset[i];
       fclr  = fclr | c_fclr[i];
-      npout = (npout & ~c_pvm[i][15:0]) | (c_pvv[i][15:0] & c_pvm[i][15:0]);
-      npoe  = (npoe  & ~c_pdm[i][15:0]) | (c_pdv[i][15:0] & c_pdm[i][15:0]);
+    end
+  end
+
+  // Pin state, retimed.  Each core's pin writes (mask, value) are registered
+  // next to the core (wq_*), and pout/poe are formed from those registers and
+  // the previous pin state (pst/dst): pout = merge(pst, writes of the last
+  // cycle), higher core index wins, and pst <= pout.  pout/poe hold exactly the
+  // values the old single register (pout <= merge(pout, writes)) held, every
+  // cycle; the core -> pin path ends at a local register instead of crossing
+  // the die to a shared one.  Proof: formal/pg_pinmerge_retime.sby.
+  reg [15:0] pst, dst;
+  reg [15:0] wq_pvm [0:NC-1];
+  reg [15:0] wq_pvv [0:NC-1];
+  reg [15:0] wq_pdm [0:NC-1];
+  reg [15:0] wq_pdv [0:NC-1];
+  genvar w;
+  generate
+    for (w = 0; w < NC; w = w + 1) begin : g_wq
+      always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+          wq_pvm[w] <= 16'h0;
+          wq_pvv[w] <= 16'h0;
+          wq_pdm[w] <= 16'h0;
+          wq_pdv[w] <= 16'h0;
+        end else begin
+          wq_pvm[w] <= c_pvm[w][15:0];
+          wq_pvv[w] <= c_pvv[w][15:0];   // pv_val is zero outside pv_mask (pg_core)
+          wq_pdm[w] <= c_pdm[w][15:0];
+          wq_pdv[w] <= c_pdv[w][15:0];   // pd_val is zero outside pd_mask
+        end
+      end
+    end
+  endgenerate
+
+  always @* begin
+    pout = pst;
+    poe  = dst;
+    for (i = 0; i < NC; i = i + 1) begin   // higher core index wins
+      pout = (pout & ~wq_pvm[i]) | wq_pvv[i];
+      poe  = (poe  & ~wq_pdm[i]) | wq_pdv[i];
     end
   end
 
@@ -369,8 +404,8 @@ module pg_cluster #(
       en    <= {NC{1'b0}};
       flags <= 8'h0;
       timer <= 16'h0;
-      pout     <= 16'h0;
-      poe      <= 16'h0;
+      pst      <= 16'h0;
+      dst      <= 16'h0;
       loopback <= 8'h0;
     end else begin
       timer <= timer + 16'd1;
@@ -378,8 +413,8 @@ module pg_cluster #(
       if (w_loop)  loopback <= hwdata[7:0];
       if (w_flags) flags <= hwdata[7:0];
       else flags <= (flags & ~fclr) | fset;
-      pout <= npout;
-      poe  <= npoe;
+      pst <= pout;
+      dst <= poe;
     end
   end
 
