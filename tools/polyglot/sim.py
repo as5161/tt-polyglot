@@ -497,7 +497,7 @@ class Core:
             elif f3 == 2:
                 st["y"] = v
             elif f3 == 3:
-                st["crc"] = v & 0xFFFFFFFF
+                st["crc"] = (((v & 0xFFFF) << 16) | (v & 0xFFFF)) if c.crc_wide else (v & 0xFFFF)
             elif f3 == 4:
                 mw = (1, c.out_base, c.out_cnt, v)
             elif f3 == 5:
