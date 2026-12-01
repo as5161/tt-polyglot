@@ -30,7 +30,7 @@
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
-  "//": "25 ns (40 MHz): the flow checks the slow corner (1.08 V, 125 C); the 3-core chip missed it at 20 ns.",
+  "//": "25 ns: the flow checks the slow corner (1.08 V, 125 C). v21-postgrt gds #95: slow-corner setup slack +5.63 ns at 25 ns, i.e. paths close at 19.37 ns (51.6 MHz); typical +12.93 (83 MHz).",
   "CLOCK_PERIOD": 25,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
@@ -47,7 +47,7 @@
 
   "//": "Configuration docs: https://librelane.readthedocs.io/en/latest/reference/configuration.html",
 
-  "//sram": "Instruction banks: one IHP 256x32 SRAM per core. Three along the bottom edge, pins up (FS), spread like josusanmartin/wirelingo's routing-proven 3-bank layout (x = 4.32, 653.28, 1302.72; density 34), and the fourth in the top-right corner, pins down (N); the top-left corner holds the tile's I/O pins (x 30..191 um) and stays free. Routing probe probe-v4c: 6 GRT overflows, Metal3 67 %.",
+  "//sram": "Instruction banks: one IHP 256x32 SRAM per core (4 cores). Three along the bottom edge, pins up (FS), spread like josusanmartin/wirelingo's routing-proven 3-bank layout (x = 4.32, 653.28, 1302.72; density 34), and the fourth in the top-right corner, pins down (N); the top-left corner holds the tile's I/O pins (x 30..191 um) and stays free. Routing probe probe-v4c: 6 GRT overflows, Metal3 67 %.",
   "VERILOG_DEFINES": ["PG_SRAM_MACRO"],
   "MACROS": {
     "RM_IHPSG13_1P_256x32_c2_bm_bist": {
@@ -110,7 +110,7 @@
   "SYNTH_STRATEGY": "AREA 0",
   "//margin": "Post-CTS repair_timing works on paths with < 6 ns slack (default 0.05): probe v21-p-am6 mid-PnR setup +8.0 -> +10.4 ns (157 buffers, 135 upsizes), Metal3 unchanged (49.8 %).",
   "PL_RESIZER_SETUP_SLACK_MARGIN": 6,
-  "//postgrt": "Timing repair on global-routing parasitics (off by default in LibreLane). Post-CTS repair reaches about +5.7 ns slow-corner slack but the routed design signs off at +2.76 (main #85/#86): routing parasitics cost about 3 ns. Margin 5 ns: work on every path that would fail at 50 MHz.",
+  "//postgrt": "Timing repair on global-routing parasitics (off by default in LibreLane). Post-CTS repair reaches about +5.7 ns slow-corner slack but the routed design signs off at +2.76 (main #85/#86): routing parasitics cost about 3 ns. Margin 5 ns: work on every path that would fail at 50 MHz. Probe #94: +1.76 -> +4.99 ns on GRT parasitics; full build #95: slow setup +2.76 -> +5.63, fast hold +0.0005 -> +0.026, DRC/LVS/antenna 0.",
   "RUN_POST_GRT_RESIZER_TIMING": true,
   "GRT_RESIZER_SETUP_SLACK_MARGIN": 5,
 

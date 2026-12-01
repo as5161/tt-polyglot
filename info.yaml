@@ -3,7 +3,7 @@ project:
   title:        "Polyglot protocol emulator"      # Project title
   author:       "Aamir Sohail"                    # Your name (or keep "Polyglot authors")
   discord:      ""                                # Your discord username (optional, assigns Tapeout role)
-  description:  "4-core SRAM-backed cycle-exact programmable protocol engine (UART, SPI, I2C, 1-Wire, WS2812, USB-LS, CAN, 10BASE-T)"
+  description:  "4-core SRAM-backed cycle-exact programmable protocol engine (UART, SPI, I2C, 1-Wire, WS2812, USB-LS, CAN TX/RX, SWD, DShot)"
   language:     "Verilog"
   clock_hz:     50000000
 
@@ -32,7 +32,7 @@ pinout:
   # Outputs
   uo[0]: "OUT0 (pin 8, UART TX)"
   uo[1]: "OUT1 (pin 9, WS2812)"
-  uo[2]: "OUT2 (pin 10, TD+)"
+  uo[2]: "OUT2 (pin 10, TD+ / DShot)"
   uo[3]: "OUT3 (pin 11, TD-)"
   uo[4]: "OUT4 (pin 12, USB D+)"
   uo[5]: "OUT5 (pin 13, USB D-)"
@@ -42,12 +42,12 @@ pinout:
   # Bidirectional pins
   uio[0]: "IO0 (pin 0, SPI SCK)"
   uio[1]: "IO1 (pin 1, SPI CS_N)"
-  uio[2]: "IO2 (pin 2, SPI MOSI)"
-  uio[3]: "IO3 (pin 3, SPI MISO)"
+  uio[2]: "IO2 (pin 2, SPI MOSI / SWCLK)"
+  uio[3]: "IO3 (pin 3, SPI MISO / SWDIO)"
   uio[4]: "IO4 (pin 4, I2C SCL)"
   uio[5]: "IO5 (pin 5, I2C SDA)"
-  uio[6]: "IO6 (pin 6)"
-  uio[7]: "IO7 (pin 7, CAN)"
+  uio[6]: "IO6 (pin 6, CAN RX)"
+  uio[7]: "IO7 (pin 7, CAN TX)"
 
 # Do not change!
 yaml_version: 6
