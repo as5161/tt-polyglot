@@ -23,7 +23,7 @@ Six layers, each catching a different class of bug:
 |---|---|---|---|---|
 | 1 | Lock-step co-simulation | RTL == golden model, cycle by cycle, for random programs, configs, host traffic and pins | iverilog + Python | `test/cosim/run_cosim.py` |
 | 2 | Functional coverage | every opcode x variant executed, every stall type hit | Python | `--cov` |
-| 3 | Mutation testing | the checker detects realistic bugs (32 injected, 32 killed) | Python | `test/cosim/mutate.py` |
+| 3 | Mutation testing | the checker detects realistic bugs (39 injected, 39 killed) | Python | `test/cosim/mutate.py` |
 | 4 | Formal (unbounded) | timing contract, counter bounds, FIFO and SPI invariants | SymbiYosys + Z3 | `formal/*.sby` |
 | 5 | Protocol tests | real protocols work end-to-end through the SPI host port + device-model tests | cocotb + Python | `test/test.py`, `test/proto/` |
 | 6 | Gate-level simulation | the IHP-mapped netlist behaves like the RTL | cocotb + IHP cells | `make GATES=yes` |
@@ -87,7 +87,7 @@ The first run scored **17/19**. Two mutants survived:
 - *side-set vs. OUT priority swapped*: random pin bases rarely overlapped.
   Fix: a "side" seed mode that forces overlaps.
 
-After both fixes: **21/21 killed**. The set has since grown to **32/32**, covering the fetch pipeline, fractional `clkdiv`, DPLL edge-sync, FIFO joining (including "a FIFO_JOIN change keeps stale contents"), and `R_LOOP`.
+After both fixes: **21/21 killed**. The set has since grown to **39/39**, covering the fetch pipeline, fractional `clkdiv`, DPLL edge-sync, FIFO joining (including "a FIFO_JOIN change keeps stale contents"), `R_LOOP`, and the v2.2 predecode (a bank word stored without its predecode, a wrong EXEC predecode, a missing OUT stall hold, the autopush threshold and the IN fit check).
 
 ## 4. Formal verification
 
@@ -109,6 +109,23 @@ SymbiYosys with Z3, `prove` mode (k-induction, so the results are
 
 A vacuity check (weakening one assertion to be false) confirms the proofs
 can fail.
+
+**RTL-vs-RTL equivalence (v2.2).** The timing work rewrote the core's decode
+and datapath. Each rewrite is checked against the core it replaces with
+Yosys' equivalence flow (`equiv_make`, `equiv_simple -seq 2`,
+`equiv_induct -seq 2`, flattened, 256-word banks), for both fetch modes
+(`EXT_IR` 0 and 1), over every output and register next-state function:
+
+| change | `EXT_IR=0` | `EXT_IR=1` | planted bug |
+|---|---|---|---|
+| predecode in the spare SRAM bits, one-hot execute, late-signal restructuring | 354/354 | 330/330 | caught (2 bugs) |
+| pin windows formed from configuration before the late `is_set` mux | 1368/1368 | 1296/1296 | caught (wrong base: 32 unproven) |
+
+For the predecode change the new core is fed `imem_pd = pg_predecode(imem)`,
+which is exactly the contract `pg_cluster` keeps on its host write path (and
+an assumption in the `pg_core` k-induction proof). One rewrite that *was*
+equivalent (forming OUT pin data as a rotated OSR plus a window compare) was
+dropped because it synthesised deeper, not shallower.
 
 **Formal found a real bug.** Induction on the SPI front-end produced a
 counterexample where CS is released and re-asserted within two clocks of a
@@ -231,21 +248,23 @@ macros:
 | v2.1 attempts | 16.67 ns target: 6 h timeouts (detailed routing stuck at 200, then 6 Metal2 shorts), then 536 DRC / 17 LVS / setup -4.44 ns | the critical path is SRAM clk->q (5.37 ns) plus decode/execute in one cycle, too long for 60 MHz at the slow corner; `GRT_ADJUSTMENT` 0.22 cut router capacity 14 % | back to 25 ns and `GRT_ADJUSTMENT` 0.1 |
 | v2.1 on the v2 config | routes (all green) but sits at the edge: Metal3 72 %, **77 global-routing overflows** | the ABC `DELAY 4` script left ~9,000 synthesis buffers | `SYNTH_STRATEGY "AREA 0"` (no ABC buffering): Metal3 50 %, 2 overflows, but ~4 ns slower post-CTS, which failed slow-corner setup |
 | v2.1 (`v21-am6`) | **clean closure**, 1 h 16 min flow, slow-corner setup +2.76 ns | | `AREA 0` + `PL_RESIZER_SETUP_SLACK_MARGIN 6` (post-CTS timing repair on every path within 6 ns of failing) |
-| v2.1 (`v21-postgrt`, main) | post-CTS repair reached about +5.7 ns, but the routed design signed off at +2.76: real wires cost ~3 ns and nothing repaired timing after routing. Of the 51 paths that would fail at 48 MHz, 31 were SRAM clk->q (5.46 ns) -> decode -> pin merge with ~1 ns slews on weak buffers, and 20 started at the host write strobe (the worst carried a 51-buffer chain inserted by setup repair) | `RUN_POST_GRT_RESIZER_TIMING` is off by default in LibreLane | `RUN_POST_GRT_RESIZER_TIMING` + `GRT_RESIZER_SETUP_SLACK_MARGIN 5`: slow setup **+5.63 ns**, fast hold +0.026 ns, 54 min flow. Also tried: setup margin 10 (failed fast-corner hold), `DELAY 1/2` synthesis (Metal3 58 %, slower) |
+| v2.1 (`v21-postgrt`) | post-CTS repair reached about +5.7 ns, but the routed design signed off at +2.76: real wires cost ~3 ns and nothing repaired timing after routing. Of the 51 paths that would fail at 48 MHz, 31 were SRAM clk->q (5.46 ns) -> decode -> pin merge with ~1 ns slews on weak buffers, and 20 started at the host write strobe (the worst carried a 51-buffer chain inserted by setup repair) | `RUN_POST_GRT_RESIZER_TIMING` is off by default in LibreLane | `RUN_POST_GRT_RESIZER_TIMING` + `GRT_RESIZER_SETUP_SLACK_MARGIN 5`: slow setup **+5.63 ns**, fast hold +0.026 ns, 54 min flow. Also tried: setup margin 10 (failed fast-corner hold), `DELAY 1/2` synthesis (Metal3 58 %, slower) |
+| v2.2 predecode (25 ns flow) | all green, but only 19.37 -> 18.73 ns: the worst path (SRAM -> pin merge) ran through `buf_1` fanout trees with ~1 ns slews, which repair left alone because it had slack at 25 ns | the flow optimises to the constraint, not beyond it | set `CLOCK_PERIOD` to the real target and the repair margins small (PL 1, GRT 0.5). Full builds: 18 ns +0.72, 16.67 ns +0.73, 15.38 ns +0.58, 14.29 ns +0.07 (all clean): the period, not the margin, sets the result |
+| v2.2 (`v22-pm70`, gds #111) | at 14.29 ns the post-GRT worst path was still SRAM -> OUT shift/rotate -> pin merge | pin windows were rotated after the SRAM-derived `is_set` mux | windows formed from configuration first (formally equivalent): post-GRT WNS before repair -2.62 -> -2.15 ns; routed **+0.093 ns at 14.29 ns (70.4 MHz)**, fast hold +0.008 -> +0.034 ns |
 
-### Post-PnR signoff summary (8x4 tiles, 25 ns flow constraint)
+### Post-PnR signoff summary (8x4 tiles; flow constraint 25 ns for v2/v2.1, 14.29 ns for v2.2)
 
-| metric | v2 (`v4-both`) | v2.1 (`v21-am6`, gds #85/#86) | **v2.1 (`v21-postgrt`, gds #95, main)** |
-|---|---|---|---|
-| DRC / LVS / antenna violations | 0 / 0 / 0 | 0 / 0 / 0 | **0 / 0 / 0** |
-| standard cells + macros | 34,183 + 4 SRAM (52.5 %) | 26,421 + 4 SRAM (45.6 %) | **26,626 + 4 SRAM (45.9 %)** |
-| wirelength | 2.42 m | 1.77 m | **1.76 m** |
-| setup slack, slow 1.08 V / 125 C | +5.06 ns | +2.76 ns (about 45 MHz) | **+5.63 ns** (worst path 19.37 ns, 51.6 MHz) |
-| setup slack, typ 1.20 V / 25 C | +12.69 ns | +10.97 ns (about 71 MHz) | **+12.93 ns** (about 83 MHz) |
-| hold slack, slow / typ / fast | +0.55 / not recorded / +0.055 ns | +0.34 / +0.12 / +0.0005 ns | **+0.38 / +0.15 / +0.026 ns** (0.25 ns clock uncertainty included) |
-| max-cap / max-slew violations (slow) | 0 / 21 | 0 / 6 | **0 / 6** |
-| total power (typ) | 6.37 mW | 6.48 mW | **6.48 mW** |
-| flow time | 3 h 03 | 1 h 16 | **54 min** |
+| metric | v2 (`v4-both`) | v2.1 (`v21-am6`, gds #85/#86) | v2.1 (`v21-postgrt`, gds #95) | **v2.2 (`v22-pm70`, gds #111)** |
+|---|---|---|---|---|
+| DRC / LVS / antenna violations | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | **0 / 0 / 0** |
+| standard cells + macros | 34,183 + 4 SRAM (52.5 %) | 26,421 + 4 SRAM (45.6 %) | 26,626 + 4 SRAM (45.9 %) | **28,154 + 4 SRAM (47.5 %)** |
+| wirelength | 2.42 m | 1.77 m | 1.76 m | **1.88 m** |
+| setup slack, slow 1.08 V / 125 C | +5.06 ns | +2.76 ns (about 45 MHz) | +5.63 ns (worst path 19.37 ns, 51.6 MHz) | **+0.093 ns at 14.29 ns** (worst path 14.20 ns, **70.4 MHz**) |
+| setup slack, typ 1.20 V / 25 C | +12.69 ns | +10.97 ns (about 71 MHz) | +12.93 ns (about 83 MHz) | **+5.46 ns** (8.83 ns, about 113 MHz) |
+| hold slack, slow / typ / fast | +0.55 / not recorded / +0.055 ns | +0.34 / +0.12 / +0.0005 ns | +0.38 / +0.15 / +0.026 ns | **+0.40 / +0.17 / +0.034 ns** (0.25 ns clock uncertainty included) |
+| max-cap / max-slew violations (slow) | 0 / 21 | 0 / 6 | 0 / 6 | **0 / 9** |
+| total power (typ) | 6.37 mW | 6.48 mW | 6.48 mW | **11.3 mW** (at 70 MHz) |
+| flow time | 3 h 03 | 1 h 16 | 54 min | **64 min** |
 
 The remaining slew violations are long nets into SRAM input pins (the SRAM
 library is characterized to 0.595 ns input transition); timing still closes
