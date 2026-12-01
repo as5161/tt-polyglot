@@ -1,0 +1,25 @@
+[tasks]
+prove
+bug_order
+bug_hold
+
+[options]
+prove: mode prove
+bug_order: mode bmc
+bug_hold: mode bmc
+bug_order: expect fail
+bug_hold: expect fail
+depth 4
+
+[engines]
+smtbmc z3
+
+[script]
+prove: read -formal pg_pinmerge_retime.v
+bug_order: read -formal -DBUG_ORDER pg_pinmerge_retime.v
+bug_hold: read -formal -DBUG_HOLD pg_pinmerge_retime.v
+prep -top pg_pinmerge_retime
+async2sync
+
+[files]
+pg_pinmerge_retime.v
