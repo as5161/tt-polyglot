@@ -49,7 +49,13 @@ module pg_core #(
     input  wire [4:0]  push_th_f,
     input  wire [1:0]  crc_src,       // bit0: OUT bits, bit1: IN bits
     input  wire        crc_reflect,
+    input  wire        crc_wide,      // 0: 16-bit CRC, 1: 32-bit CRC
     input  wire [15:0] crc_poly,
+    input  wire [15:0] crc_poly_hi,
+    input  wire [1:0]  lc_mode,       // 0:NRZ 1:NRZI 2:Manchester 3:BMC
+    input  wire        lc_pol,        // NRZI toggle polarity / biphase polarity
+    input  wire        lc_diff,       // 1: 1-bit LCU OUT drives {!b, b}
+    input  wire [2:0]  lc_stuff,      // 0: off; 1..7: stuff/unstuff run length
     input  wire [4:0]  out_base,
     input  wire [4:0]  out_cnt,
     input  wire [4:0]  set_base,
@@ -81,7 +87,9 @@ module pg_core #(
 
     output wire [15:0] x_o,
     output wire [15:0] y_o,
-    output wire [15:0] crc_o
+    output wire [15:0] crc_o,
+    output wire [15:0] crc_hi_o,
+    output wire        lc_err_o
 );
 
   // ---------------------------------------------------------------- opcodes
@@ -95,13 +103,18 @@ module pg_core #(
   // ---------------------------------------------------------------- state
   reg [AW-1:0] pc;
   reg [23:0]   ir_q;      // fetch register: always equals imem[pc]
-  reg [15:0]   x, y, isr, osr, crc;
+  reg [15:0]   x, y, isr, osr;
+  reg [31:0]   crc;
   reg [4:0]    isr_cnt, osr_cnt, dly;
+  reg          lc_prev, lc_half, lc_err;
+  reg [2:0]    lc_run;
 
-  assign pc_o  = pc;
-  assign x_o   = x;
-  assign y_o   = y;
-  assign crc_o = crc;
+  assign pc_o     = pc;
+  assign x_o      = x;
+  assign y_o      = y;
+  assign crc_o    = crc[15:0];
+  assign crc_hi_o = crc[31:16];
+  assign lc_err_o = lc_err;
 
   // ---------------------------------------------------------------- helpers
   /* verilator lint_off UNUSEDSIGNAL */
@@ -135,16 +148,26 @@ module pg_core #(
     end
   endfunction
 
-  // one CRC step (serial bit b)
-  function [15:0] crc_step(input [15:0] c, input b, input refl, input [15:0] poly);
+  // one CRC step (serial bit b; 16-bit when wide=0, 32-bit when wide=1)
+  function [31:0] crc_step(input [31:0] c, input b, input refl, input wide, input [31:0] poly);
     reg fb;
     begin
-      if (refl) begin
-        fb = c[0] ^ b;
-        crc_step = (c >> 1) ^ (fb ? poly : 16'h0);
+      if (wide) begin
+        if (refl) begin
+          fb = c[0] ^ b;
+          crc_step = (c >> 1) ^ (fb ? poly : 32'h0);
+        end else begin
+          fb = c[31] ^ b;
+          crc_step = (c << 1) ^ (fb ? poly : 32'h0);
+        end
       end else begin
-        fb = c[15] ^ b;
-        crc_step = (c << 1) ^ (fb ? poly : 16'h0);
+        if (refl) begin
+          fb = c[0] ^ b;
+          crc_step = {16'h0, (c[15:0] >> 1) ^ (fb ? poly[15:0] : 16'h0)};
+        end else begin
+          fb = c[15] ^ b;
+          crc_step = {16'h0, (c[15:0] << 1) ^ (fb ? poly[15:0] : 16'h0)};
+        end
       end
     end
   endfunction
@@ -202,8 +225,11 @@ module pg_core #(
   // 7-bit JMP field and the 7-bit wrap fields address the current page, and
   // MOV/OUT PC (and a host PC write) reach any word.  PM = in-page bits.
   localparam [AW-1:0] PM = (AW > 7) ? 127 : {AW{1'b1}};
-  reg [15:0]  nx, ny, nisr, nosr, ncrc;
+  reg [15:0]  nx, ny, nisr, nosr;
+  reg [31:0]  ncrc;
   reg [4:0]   nisr_cnt, nosr_cnt;
+  reg         nlc_prev, nlc_half, nlc_err;
+  reg [2:0]   nlc_run;
 
   reg         mw_en, mw_dir;   // main-op pin write (data and window: see pin writes)
 
@@ -225,7 +251,7 @@ module pg_core #(
       3'd3: in_src = 16'h0;
       3'd4: in_src = isr;
       3'd5: in_src = osr;
-      3'd6: in_src = crc;
+      3'd6: in_src = crc[15:0];
       default: in_src = time_i;
     endcase
   end
@@ -247,9 +273,116 @@ module pg_core #(
   wire [15:0] odata    = out_dir ? (osr_src >> sh16) : (osr_src & mask_n);
   wire [15:0] osr_sh   = out_dir ? ((osr_src << 1) << nm1) : ((osr_src >> 1) >> nm1);
   wire [4:0]  osr_csum = (({1'b0, osr_csrc} + {1'b0, nbits}) > 6'd16) ? 5'd16 : (osr_csrc + nbits);
-  // CRC is fed by 1-bit IN / OUT shifts only (one engine per core)
-  wire        crc_bit = is_in ? in_src[0] : (out_dir ? osr_src[sh16] : osr_src[0]);  // idata[0] : odata[0]
-  wire [15:0] crc_out = crc_step(crc, crc_bit, crc_reflect, crc_poly);
+  // Universal PHY Line-Code & Stuffing Unit (state-only 1-bit parallel path)
+  wire        lc_en       = (lc_mode != 2'd0) || (lc_stuff != 3'd0) || lc_diff;
+  wire        lc_1b_pins  = (a[3:0] == 4'd1) && (f3 == 3'd0);
+  wire        lc_in_act   = lc_en && is_in  && lc_1b_pins;
+  wire        lc_out_act  = lc_en && is_out && lc_1b_pins;
+  wire        lc_stuff_en = (lc_stuff != 3'd0) && !lc_mode[1];
+  wire        lc_stf_due  = lc_stuff_en && (lc_run >= lc_stuff);
+
+  wire        lc_tx_raw   = out_dir ? osr_src[15] : osr_src[0];
+  wire        lc_tx_ntog  = (lc_tx_raw != lc_pol);
+  reg         lc_tx_wire, lc_tx_hold, lc_tx_np, lc_tx_nh;
+  reg  [2:0]  lc_tx_nr;
+  always @* begin
+    lc_tx_wire = lc_tx_raw;
+    lc_tx_hold = 1'b0;
+    lc_tx_np   = lc_prev;
+    lc_tx_nh   = lc_half;
+    lc_tx_nr   = lc_run;
+    case (lc_mode)
+      2'd0: begin // NRZ + optional CAN/HDLC bit-stuffing
+        if (lc_stf_due) begin
+          lc_tx_wire = ~lc_prev; lc_tx_hold = 1'b1; lc_tx_np = ~lc_prev; lc_tx_nr = 3'd1;
+        end else begin
+          lc_tx_wire = lc_tx_raw; lc_tx_np = lc_tx_raw;
+          lc_tx_nr   = (lc_run != 3'd0 && lc_tx_raw == lc_prev) ? (lc_run + 3'd1) : 3'd1;
+        end
+      end
+      2'd1: begin // NRZI + optional USB/HDLC bit-stuffing
+        if (lc_stf_due) begin
+          lc_tx_wire = ~lc_prev; lc_tx_hold = 1'b1; lc_tx_np = ~lc_prev; lc_tx_nr = 3'd0;
+        end else begin
+          lc_tx_wire = lc_tx_ntog ? lc_prev : ~lc_prev;
+          lc_tx_np   = lc_tx_wire;
+          lc_tx_nr   = lc_tx_ntog ? (lc_run + 3'd1) : 3'd0;
+        end
+      end
+      2'd2: begin // Manchester (lc_pol=0: Thomas, lc_pol=1: IEEE 802.3)
+        if (!lc_half) begin
+          lc_tx_wire = lc_tx_raw ^ lc_pol; lc_tx_hold = 1'b1; lc_tx_nh = 1'b1;
+        end else begin
+          lc_tx_wire = ~(lc_tx_raw ^ lc_pol); lc_tx_hold = 1'b0; lc_tx_nh = 1'b0;
+        end
+      end
+      default: begin // BMC (USB-PD / S/PDIF)
+        if (!lc_half) begin
+          lc_tx_wire = ~lc_prev; lc_tx_hold = 1'b1; lc_tx_np = ~lc_prev; lc_tx_nh = 1'b1;
+        end else begin
+          lc_tx_wire = lc_tx_ntog ? ~lc_prev : lc_prev;
+          lc_tx_hold = 1'b0; lc_tx_np = lc_tx_wire; lc_tx_nh = 1'b0;
+        end
+      end
+    endcase
+  end
+  wire [15:0] lc_out_val   = lc_diff ? {14'h0, ~lc_tx_wire, lc_tx_wire} : {15'h0, lc_tx_wire};
+  wire [15:0] lc_osr_sh    = out_dir ? {osr_src[14:0], 1'b0} : {1'b0, osr_src[15:1]};
+  wire [4:0]  lc_osr_csum  = (osr_csrc == 5'd16) ? 5'd16 : (osr_csrc + 5'd1);
+  wire        eff_out_stall = out_stall & ~(lc_out_act & lc_stf_due);
+
+  wire        lc_rx_wire  = rin[0];
+  wire        lc_rx_same  = (lc_rx_wire == lc_prev);
+  reg         lc_rx_bit, lc_rx_supp, lc_rx_np, lc_rx_nh, lc_rx_ne;
+  reg  [2:0]  lc_rx_nr;
+  always @* begin
+    lc_rx_bit  = lc_rx_wire;
+    lc_rx_supp = 1'b0;
+    lc_rx_np   = lc_prev;
+    lc_rx_nh   = lc_half;
+    lc_rx_ne   = lc_err;
+    lc_rx_nr   = lc_run;
+    case (lc_mode)
+      2'd0: begin // NRZ + unstuffing
+        if (lc_stf_due) begin
+          lc_rx_supp = 1'b1; lc_rx_np = lc_rx_wire; lc_rx_nr = 3'd1; lc_rx_ne = lc_err | lc_rx_same;
+        end else begin
+          lc_rx_bit = lc_rx_wire; lc_rx_np = lc_rx_wire;
+          lc_rx_nr  = (lc_run != 3'd0 && lc_rx_same) ? (lc_run + 3'd1) : 3'd1;
+        end
+      end
+      2'd1: begin // NRZI + unstuffing
+        if (lc_stf_due) begin
+          lc_rx_supp = 1'b1; lc_rx_np = lc_rx_wire; lc_rx_nr = 3'd0; lc_rx_ne = lc_err | lc_rx_same;
+        end else begin
+          lc_rx_bit = lc_rx_same ^ lc_pol; lc_rx_np = lc_rx_wire;
+          lc_rx_nr  = lc_rx_same ? (lc_run + 3'd1) : 3'd0;
+        end
+      end
+      2'd2: begin // Manchester
+        if (!lc_half) begin
+          lc_rx_supp = 1'b1; lc_rx_np = lc_rx_wire; lc_rx_nh = 1'b1;
+        end else begin
+          lc_rx_bit = lc_prev ^ lc_pol; lc_rx_nh = 1'b0; lc_rx_ne = lc_err | lc_rx_same;
+        end
+      end
+      default: begin // BMC
+        if (!lc_half) begin
+          lc_rx_supp = 1'b1; lc_rx_ne = lc_err | lc_rx_same; lc_rx_np = lc_rx_wire; lc_rx_nh = 1'b1;
+        end else begin
+          lc_rx_bit = (~lc_rx_same) ^ lc_pol; lc_rx_np = lc_rx_wire; lc_rx_nh = 1'b0;
+        end
+      end
+    endcase
+  end
+  wire [15:0] lc_isr_sh   = in_dir ? {isr[14:0], lc_rx_bit} : {lc_rx_bit, isr[15:1]};
+  wire [4:0]  lc_cnt_sum  = (isr_cnt == 5'd16) ? 5'd16 : (isr_cnt + 5'd1);
+  wire        lc_ap_hit   = ap_ok & (lc_cnt_sum >= push_th);
+
+  // CRC is fed by 1-bit IN / OUT shifts only (taps decoded/raw bit when LCU active)
+  wire        crc_bit = lc_in_act ? lc_rx_bit : (lc_out_act ? lc_tx_raw :
+                        (is_in ? in_src[0] : (out_dir ? osr_src[sh16] : osr_src[0])));
+  wire [31:0] crc_out = crc_step(crc, crc_bit, crc_reflect, crc_wide, {crc_poly_hi, crc_poly});
   // right-justified push data.  PUSH: ISR >> (16 - isr_cnt) (state only).
   // IN with autopush: isr_sh >> (16 - cnt_sum) without a second late shift:
   // if isr_cnt + nbits <= 16 it is (ISR >> (16 - isr_cnt)) | (idata << isr_cnt),
@@ -258,7 +391,8 @@ module pg_core #(
   wire [3:0]  fit_e   = 4'd15 - isr_cnt[3:0];
   wire        in_fit  = ~isr_cnt[4] & (nm1 <= fit_e);        // isr_cnt + nbits <= 16
   wire [15:0] j_in    = (in_dir | ~in_fit) ? isr_sh : (j_isr | (idata << isr_cnt));
-  wire [15:0] j_out   = is_in ? j_in : j_isr;
+  wire [15:0] lc_j_in = (in_dir | isr_cnt[4]) ? lc_isr_sh : (j_isr | ({15'h0, lc_rx_bit} << isr_cnt[3:0]));
+  wire [15:0] j_out   = is_in ? (lc_in_act ? lc_j_in : j_in) : j_isr;
 
   always @* begin
     stall    = 1'b0;
@@ -271,6 +405,10 @@ module pg_core #(
     ncrc     = crc;
     nisr_cnt = isr_cnt;
     nosr_cnt = osr_cnt;
+    nlc_prev = lc_prev;
+    nlc_half = lc_half;
+    nlc_err  = lc_err;
+    nlc_run  = lc_run;
     mw_en    = 1'b0;
     mw_dir   = 1'b0;
     tx_pop   = 1'b0;
@@ -324,28 +462,59 @@ module pg_core #(
 
       // ------------------------------------------------------------ IN
       is_in: begin
-        crc_feed = crc_src[1] && (nbits == 5'd1);
-        if (autopush && ap_hit) begin                               // cnt_sum >= push_th
-          if (rx_full) begin stall = 1'b1; crc_feed = 1'b0; end
-          else begin
-            rx_push  = 1'b1;
-            rx_data  = j_out;
-            nisr     = 16'h0;
-            nisr_cnt = 5'd0;
+        if (lc_in_act) begin
+          nlc_prev = lc_rx_np; nlc_half = lc_rx_nh; nlc_err = lc_rx_ne; nlc_run = lc_rx_nr;
+          if (!lc_rx_supp) begin
+            crc_feed = crc_src[1];
+            if (autopush && lc_ap_hit) begin
+              if (rx_full) begin
+                stall = 1'b1; crc_feed = 1'b0;
+                nlc_prev = lc_prev; nlc_half = lc_half; nlc_err = lc_err; nlc_run = lc_run;
+              end else begin
+                rx_push  = 1'b1;
+                rx_data  = j_out;
+                nisr     = 16'h0;
+                nisr_cnt = 5'd0;
+              end
+            end else begin
+              nisr     = lc_isr_sh;
+              nisr_cnt = lc_cnt_sum;
+            end
           end
         end else begin
-          nisr     = isr_sh;
-          nisr_cnt = cnt_sum;
+          crc_feed = crc_src[1] && (nbits == 5'd1);
+          if (autopush && ap_hit) begin                             // cnt_sum >= push_th
+            if (rx_full) begin stall = 1'b1; crc_feed = 1'b0; end
+            else begin
+              rx_push  = 1'b1;
+              rx_data  = j_out;
+              nisr     = 16'h0;
+              nisr_cnt = 5'd0;
+            end
+          end else begin
+            nisr     = isr_sh;
+            nisr_cnt = cnt_sum;
+          end
         end
       end
 
       // ------------------------------------------------------------ OUT
       is_out: begin
-        if (autopull && osre && tx_empty) stall = 1'b1;
-        tx_pop   = refill;
-        nosr     = osr_sh;
-        nosr_cnt = osr_csum;
-        crc_feed = crc_src[0] && (nbits == 5'd1);
+        if (eff_out_stall) stall = 1'b1;
+        if (lc_out_act) begin
+          nlc_prev = lc_tx_np; nlc_half = lc_tx_nh; nlc_run = lc_tx_nr;
+          if (!lc_tx_hold) begin
+            tx_pop   = refill;
+            nosr     = lc_osr_sh;
+            nosr_cnt = lc_osr_csum;
+            crc_feed = crc_src[0];
+          end
+        end else begin
+          tx_pop   = refill;
+          nosr     = osr_sh;
+          nosr_cnt = osr_csum;
+          crc_feed = crc_src[0] && (nbits == 5'd1);
+        end
         case (f3)
           3'd0: mw_en = 1'b1;                                       // PINS
           3'd1: nx = odata;
@@ -389,11 +558,12 @@ module pg_core #(
           4'd1: srcv = x;
           4'd2: srcv = y;
           4'd3: srcv = 16'h0;
-          4'd4: srcv = crc;
+          4'd4: srcv = crc[15:0];
           4'd5: srcv = time_i;
           4'd6: srcv = isr;
           4'd7: srcv = osr;
           4'd8: srcv = status;
+          4'd9: srcv = crc[31:16];
           default: srcv = 16'h0;
         endcase
         case (a[7:6])
@@ -406,10 +576,13 @@ module pg_core #(
           3'd0: mw_en = 1'b1;
           3'd1: nx = movv;
           3'd2: ny = movv;
-          3'd3: ncrc = movv;
+          3'd3: ncrc = crc_wide ? {movv, movv} : {16'h0, movv};
           3'd4: begin mw_en = 1'b1; mw_dir = 1'b1; end
           3'd5: begin jump = 1'b1; jtarget = movv[AW-1:0]; end
-          3'd6: begin nisr = movv; nisr_cnt = 5'd0; end
+          3'd6: begin
+            nisr = movv; nisr_cnt = 5'd0;
+            nlc_prev = rin[0]; nlc_half = 1'b0; nlc_err = 1'b0; nlc_run = 3'd0;
+          end
           default: begin nosr = movv; nosr_cnt = 5'd0; end
         endcase
       end
@@ -423,10 +596,13 @@ module pg_core #(
       // ------------------------------------------------------------ SET
       is_set: begin
         case (f3)
-          3'd0: mw_en = 1'b1;                    // SET window: see pin writes
+          3'd0: begin                            // SET window: also re-arms TX LCU
+            mw_en = 1'b1;
+            nlc_prev = a[0]; nlc_half = 1'b0; nlc_run = 3'd0;
+          end
           3'd1: nx = {8'h0, a[7:0]};
           3'd2: ny = {8'h0, a[7:0]};
-          3'd3: ncrc = {8'h0, a[7:0]};
+          3'd3: ncrc = {24'h0, a[7:0]};
           3'd4: begin mw_en = 1'b1; mw_dir = 1'b1; end
           3'd5: nx = {a[7:0], x[7:0]};
           3'd6: ny = {a[7:0], y[7:0]};
@@ -450,7 +626,7 @@ module pg_core #(
     // on their stall branches above, so only OUT (whose stall condition is
     // state-only) needs the hold here.  This keeps the late WAIT condition
     // off the X/Y/ISR/OSR/CRC/pin/FIFO paths; it still gates PC and delay.
-    if (!go || (is_out && out_stall)) begin
+    if (!go || (is_out && eff_out_stall)) begin
       // nothing but side-set happens
       jump     = 1'b0;
       nx       = x;
@@ -460,6 +636,10 @@ module pg_core #(
       ncrc     = crc;
       nisr_cnt = isr_cnt;
       nosr_cnt = osr_cnt;
+      nlc_prev = lc_prev;
+      nlc_half = lc_half;
+      nlc_err  = lc_err;
+      nlc_run  = lc_run;
       mw_en    = 1'b0;
       tx_pop   = 1'b0;
       rx_push  = 1'b0;
@@ -478,7 +658,7 @@ module pg_core #(
   wire [15:0] out_m16  = mask16(out_cnt > 5'd16 ? 5'd16 : out_cnt);
   wire [31:0] set_mask = rotl32({16'h0, set_m16}, set_base);
   wire [31:0] out_mask = rotl32({16'h0, out_m16}, out_base);
-  wire [15:0] mw_dout  = is_out ? odata : movv;
+  wire [15:0] mw_dout  = is_out ? (lc_out_act ? lc_out_val : odata) : movv;
   wire [31:0] mw_mask  = is_set ? set_mask : out_mask;
   wire [31:0] mw_val   = is_set ? rotl32({24'h0, a[7:0] & set_m16[7:0]}, set_base)
                                 : rotl32({16'h0, mw_dout & out_m16}, out_base);
@@ -529,10 +709,14 @@ module pg_core #(
       y       <= 16'h0;
       isr     <= 16'h0;
       osr     <= 16'h0;
-      crc     <= 16'h0;
+      crc     <= 32'h0;
       isr_cnt <= 5'd0;
       osr_cnt <= 5'd16;
       dly     <= 5'd0;
+      lc_prev <= 1'b0;
+      lc_half <= 1'b0;
+      lc_err  <= 1'b0;
+      lc_run  <= 3'd0;
     end else begin
       pc   <= pc_next;
       ir_q <= imem_next;
@@ -545,6 +729,10 @@ module pg_core #(
       crc     <= ncrc;
       isr_cnt <= nisr_cnt;
       osr_cnt <= nosr_cnt;
+      lc_prev <= nlc_prev;
+      lc_half <= nlc_half;
+      lc_err  <= nlc_err;
+      lc_run  <= nlc_run;
       if (go && !stall) begin
         dly     <= idly;
       end else if (tick && !exec_valid && dly != 5'd0) begin
@@ -557,6 +745,10 @@ module pg_core #(
         isr_cnt <= 5'd0;
         osr_cnt <= 5'd16;
         dly     <= 5'd0;
+        lc_prev <= 1'b0;
+        lc_half <= 1'b0;
+        lc_err  <= 1'b0;
+        lc_run  <= 3'd0;
       end
     end
   end
