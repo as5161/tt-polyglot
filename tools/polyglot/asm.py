@@ -38,7 +38,7 @@ IN_SRC = {"pins": 0, "x": 1, "y": 2, "null": 3, "isr": 4, "osr": 5, "crc": 6, "t
 OUT_DST = {"pins": 0, "x": 1, "y": 2, "null": 3, "pindirs": 4, "pc": 5, "isr": 6}
 MOV_DST = {"pins": 0, "x": 1, "y": 2, "crc": 3, "pindirs": 4, "pc": 5, "isr": 6, "osr": 7}
 MOV_SRC = {"pins": 0, "x": 1, "y": 2, "null": 3, "crc": 4, "time": 5, "isr": 6, "osr": 7,
-           "status": 8}
+           "status": 8, "crc_hi": 9}
 SET_DST = {"pins": 0, "x": 1, "y": 2, "crc": 3, "pindirs": 4, "xh": 5, "yh": 6}
 
 IMEM_WORDS = 256  # words per core bank: must match AW in src/project.v (2**AW)
@@ -79,8 +79,9 @@ class Program:
         self.cfg = dict(clkdiv=0, clkfrac=0, dpll_mode=0, fifo_join=0,
                         jmp_pin=0, side_pindir=0, od=0, out_dir=0, in_dir=0,
                         autopull=0, autopush=0, pull_th=0, push_th=0, crc_src=0,
-                        crc_reflect=0, out_base=0, out_cnt=0, set_base=0, set_cnt=0,
-                        in_base=0, side_base=0, side_cnt=0, poly=0)
+                        crc_reflect=0, crc_wide=0, lc_mode=0, lc_pol=0, lc_diff=0,
+                        lc_stuff=0, out_base=0, out_cnt=0, set_base=0, set_cnt=0,
+                        in_base=0, side_base=0, side_cnt=0, poly=0, poly_hi=0)
 
     # register images (relative wrap is resolved at load time)
     def regs(self, origin=None):
@@ -95,9 +96,11 @@ class Program:
                 c["od"] << 20 | (c["dpll_mode"] & 3) << 21),
             2: (c["out_dir"] | c["in_dir"] << 1 | c["autopull"] << 2 | c["autopush"] << 3 |
                 c["pull_th"] << 4 | c["push_th"] << 9 | c["crc_src"] << 14 |
-                c["crc_reflect"] << 16 | (c["fifo_join"] & 3) << 17),
+                c["crc_reflect"] << 16 | (c["fifo_join"] & 3) << 17 |
+                (c["crc_wide"] & 1) << 19 | (c["lc_mode"] & 3) << 20 |
+                (c["lc_pol"] & 1) << 22 | (c["lc_diff"] & 1) << 23),
             3: c["out_base"] | c["out_cnt"] << 5 | c["set_base"] << 10 | c["set_cnt"] << 15,
-            4: c["in_base"] | c["side_base"] << 5 | c["side_cnt"] << 10,
+            4: c["in_base"] | c["side_base"] << 5 | c["side_cnt"] << 10 | (c["lc_stuff"] & 7) << 12,
         }
 
     def relocated(self, origin):
@@ -244,7 +247,11 @@ def _directive(prog, line, defines, pc):
                 raise AsmError(f"bad .shift option '{k}'")
             i += 1
     elif d == ".crc":
-        c["poly"] = n(1)
+        p = n(1)
+        c["poly"] = p & 0xFFFF
+        if p > 0xFFFF:
+            c["poly_hi"] = (p >> 16) & 0xFFFF
+            c["crc_wide"] = 1
         for k in [x.lower() for x in t[2:]]:
             if k == "reflect":
                 c["crc_reflect"] = 1
@@ -252,8 +259,39 @@ def _directive(prog, line, defines, pc):
                 c["crc_src"] |= 1
             elif k == "in":
                 c["crc_src"] |= 2
+            elif k in ("wide", "32", "crc32"):
+                c["crc_wide"] = 1
+                c["poly_hi"] = (p >> 16) & 0xFFFF
             else:
                 raise AsmError(f"bad .crc option '{k}'")
+    elif d in (".linecode", ".lcu"):
+        modes = {"nrz": 0, "nrzi": 1, "manchester": 2, "manch": 2, "bmc": 3}
+        k = t[1].lower()
+        if k not in modes:
+            raise AsmError(f"bad {d} mode '{k}' (use nrz|nrzi|manchester|bmc)")
+        c["lc_mode"] = modes[k]
+        rest = [x.lower() for x in t[2:]]
+        i = 0
+        while i < len(rest):
+            opt = rest[i]
+            if opt == "diff":
+                c["lc_diff"] = 1
+            elif opt in ("inv", "pol1", "ieee"):
+                c["lc_pol"] = 1
+            elif opt in ("pol0", "thomas"):
+                c["lc_pol"] = 0
+            elif opt == "pol":
+                i += 1
+                c["lc_pol"] = _num(t[2 + i], defines) & 1
+            elif opt == "stuff":
+                i += 1
+                sv = _num(t[2 + i], defines)
+                if not 0 <= sv <= 7:
+                    raise AsmError("stuff run length must be 0..7")
+                c["lc_stuff"] = sv & 7
+            else:
+                raise AsmError(f"bad {d} option '{opt}'")
+            i += 1
     else:
         raise AsmError(f"unknown directive {d}")
 

@@ -12,6 +12,7 @@ CORE_BASE = 0x80
 R_CLKDIV, R_EXECCTRL, R_SHIFTCTRL, R_PINCTRL, R_PINCTRL2, R_FIFO, R_PC, R_EXEC = range(8)
 R_CTRL, R_STEP, R_FLAGS, R_FIFOSTAT, R_PINS, R_ID, R_TIME, R_LOOP = 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7
 R_POLY, R_DBG_X, R_DBG_Y, R_DBG_CRC = 0xA8, 0xAC, 0xB0, 0xB4
+R_POLY_HI, R_DBG_CRC_HI = 0xB8, 0xBC
 CHIP_ID = 0x504702
 BANK_BASE = 0x400   # IMEM of core c: BANK_BASE + 0x100 * c + word
 
@@ -66,6 +67,7 @@ class Host:
         regs = prog.regs(o)
         self.write(creg(core, R_CLKDIV), regs[0], regs[1], regs[2], regs[3], regs[4])
         self.write(R_POLY + core, prog.cfg["poly"])
+        self.write(R_POLY_HI + core, prog.cfg.get("poly_hi", 0))
         self.write(creg(core, R_PC), o)
         if start:
             self.enable(1 << core, restart=True)

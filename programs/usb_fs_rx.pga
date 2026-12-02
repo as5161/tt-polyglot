@@ -1,0 +1,32 @@
+; USB 1.1 full-speed (12 Mbit/s) packet receiver using the v3.0 LCU.
+; ui0 = D+ (gpio 16), ui1 = D- (gpio 17).  B = 5 ticks/bit at 60 MHz.
+; Pushes decoded packet bytes (PID + payload + CRC, excluding SYNC) to RX FIFO
+; and sets flag 2 on SE0 EOP.
+.program usb_fs_rx
+.clkdiv 1
+.in     ui0                     ; pin0 = D+ (gpio 16), pin1 = D- (gpio 17)
+.jmp_pin ui0                    ; D+ (1 in J, 0 in K or SE0)
+.shift  out right               ; used with `mov osr, pins` + `out x, 2`
+.shift  in right autopush 8
+.fifo_join rx
+.linecode nrzi pol 0 stuff 6
+    set y, 3                    ; mask {D-, D+} = 2'b11
+    set x, 1                    ; Full-Speed idle J = {D-=0, D+=1}
+    wait 1 match                ; wait for idle J before arming
+.wrap_target
+sync_wait_k:
+    wait 0 gpio 16  [5]         ; 0..5: falling edge on D+ (K), wait 6 ticks
+    jmp pin sync_wait_k         ; 6: D+==1 (J) -> still in alternating SYNC
+    mov isr, null   [2]         ; 7..9: clear ISR & re-arm LCU (lc_prev=0, run=0)
+bit:
+    mov osr, pins               ; 0: sample {D-, D+}
+    out x, 2                    ; 1: x = {D-, D+}
+    jmp !x eop                  ; 2: SE0 -> end of packet
+    in pins, 1                  ; 3: LCU NRZI decode + unstuff + autopush
+    jmp bit                     ; 4 -> tick 5 at bit (12 Mbit/s)
+eop:
+    flag set 2                  ; packet complete (SE0 seen)
+    set y, 3                    ; mask {D-, D+}
+    set x, 1                    ; wait for bus to return to idle J
+    wait 1 match
+.wrap

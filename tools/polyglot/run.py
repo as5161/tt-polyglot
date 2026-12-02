@@ -40,6 +40,7 @@ def load(bus, prog, core, origin):
     for n in range(5):
         bus.cyc(1, 0, 0x80 + 8 * core + n, r[n])
     bus.cyc(1, 0, 0xA8 + core, prog.cfg["poly"])
+    bus.cyc(1, 0, 0xB8 + core, prog.cfg.get("poly_hi", 0))
     bus.cyc(1, 0, 0x80 + 8 * core + 6, origin)
 
 

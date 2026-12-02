@@ -22,8 +22,8 @@ SPDX-License-Identifier: Apache-2.0
 import json
 
 R_CTRL, R_STEP, R_FLAGS, R_FIFOSTAT, R_PINS, R_ID = 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5
-R_POLY = 0xA8
-R_DBG_X, R_DBG_Y, R_DBG_CRC = 0xAC, 0xB0, 0xB4
+R_POLY, R_POLY_HI = 0xA8, 0xB8
+R_DBG_X, R_DBG_Y, R_DBG_CRC, R_DBG_CRC_HI = 0xAC, 0xB0, 0xB4, 0xBC
 CHIP_ID = 0x504702
 IMEM_WORDS = 256          # words per core bank (two 128-word pages)
 PAGE_WORDS = 128          # JMP and wrap are in-page: a program must not cross a page
@@ -137,7 +137,7 @@ class Polyglot:
         if i != CHIP_ID:
             raise OSError("Polyglot not responding (ID=0x%06x)" % i)
 
-    def load(self, words, regs, poly, core, origin=None):
+    def load(self, words, regs, poly, core, origin=None, poly_hi=0):
         """words: relocatable program words; regs: list of 5 config words
         computed for origin 0 (wrap fields are re-based here).  The program
         goes into `core`'s own bank; the core must be stopped."""
@@ -153,6 +153,7 @@ class Polyglot:
         regs[1] = (regs[1] & ~0x3FFF) | ((wb + o) & 0x7F) | (((wt + o) & 0x7F) << 7)
         self.write(creg(core, 0), *regs)
         self.write(R_POLY + core, poly)
+        self.write(R_POLY_HI + core, poly_hi)
         self.write(creg(core, 6), o)
         self.next_origin[core] = max(self.next_origin[core], o + len(words))
         return o
@@ -170,10 +171,12 @@ class Polyglot:
                 (c.get("dpll_mode", 0) & 3) << 21,
                 c["out_dir"] | c["in_dir"] << 1 | c["autopull"] << 2 | c["autopush"] << 3 |
                 c["pull_th"] << 4 | c["push_th"] << 9 | c["crc_src"] << 14 | c["crc_reflect"] << 16 |
-                (c.get("fifo_join", 0) & 3) << 17,
+                (c.get("fifo_join", 0) & 3) << 17 | (c.get("crc_wide", 0) & 1) << 19 |
+                (c.get("lc_mode", 0) & 3) << 20 | (c.get("lc_pol", 0) & 1) << 22 |
+                (c.get("lc_diff", 0) & 1) << 23,
                 c["out_base"] | c["out_cnt"] << 5 | c["set_base"] << 10 | c["set_cnt"] << 15,
-                c["in_base"] | c["side_base"] << 5 | c["side_cnt"] << 10]
-        return self.load(p["words"], regs, c["poly"], core, origin)
+                c["in_base"] | c["side_base"] << 5 | c["side_cnt"] << 10 | (c.get("lc_stuff", 0) & 7) << 12]
+        return self.load(p["words"], regs, c["poly"], core, origin, poly_hi=c.get("poly_hi", 0))
 
     def start(self, mask):
         self.write(R_CTRL, (mask & 15) | (mask & 15) << 4 | (mask & 15) << 8)
@@ -207,6 +210,9 @@ class Polyglot:
 
     def crc(self, core):
         return self.read(R_DBG_CRC + core) & 0xFFFF
+
+    def crc32(self, core):
+        return ((self.read(R_DBG_CRC_HI + core) & 0xFFFF) << 16) | (self.read(R_DBG_CRC + core) & 0xFFFF)
 
     def send_can(self, core, arb_id, data=b""):
         """Queue a CAN 2.0A data frame on a core running can_tx.pga."""

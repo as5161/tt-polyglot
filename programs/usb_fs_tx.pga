@@ -1,0 +1,32 @@
+; USB 1.1 full-speed (12 Mbit/s) packet transmitter using the v3.0 LCU.
+; uo4 = D+, uo5 = D-.  B = 5 ticks/bit at 60 MHz (clkdiv = 1).
+; Push bytes LSB-first starting with SYNC (0x80), PID, payload, CRC16.
+; When TX FIFO empties, drives EOP (SE0, SE0, J) and sets flag 1.
+.program usb_fs_tx
+.clkdiv 1
+.out    uo4 2
+.set    uo4 2
+.shift  out right autopull 8
+.fifo_join tx
+.linecode nrzi pol 0 stuff 6 diff
+    set pins, 1                 ; Full-Speed idle J (D+=1, D-=0) & arm TX LCU
+idle:
+    pull                        ; block for first byte (SYNC = 0x80)
+.wrap_target
+bit:
+    out pins, 1                 ; 0: NRZI + 6-bit stuff + diff {D-, D+}
+    jmp !osre more              ; 1: bits remaining in current byte?
+    jmp txne refill             ; 2: more bytes queued in TX FIFO?
+    jmp eop                     ; 3: packet complete
+more:
+    nop                         ; 2
+refill:
+    nop             [1]         ; 3..4 -> wrap to bit at tick 5 (12 Mbit/s)
+.wrap
+eop:
+    nop                         ; 4: finish 5th tick of final bit
+    set pins, 0     [4]         ; 5..9:   SE0 bit 0 (5 ticks)
+    set pins, 0     [4]         ; 10..14: SE0 bit 1 (5 ticks)
+    set pins, 1     [4]         ; 15..19: idle J (5 ticks) & re-arm TX LCU
+    flag set 1                  ; 20: packet sent
+    jmp idle
