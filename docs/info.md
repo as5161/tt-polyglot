@@ -10,7 +10,9 @@ protocols that did not exist when it was made.
 - every instruction takes exactly `1 + delay` ticks (delay 0..31), and each
   core has a 16.8-bit fractional clock divider with optional edge-sync DPLL on `JMP_PIN`
 - per core: X/Y registers, 16-bit in/out shift registers with autopush/autopull,
-  joinable 4+4 / 8-deep TX or RX FIFOs, a 16-bit serial CRC engine with programmable polynomial
+  joinable 4+4 / 8-deep TX or RX FIFOs, a 16/32-bit serial CRC engine with
+  programmable polynomial, and a Universal PHY Line Coding Unit (NRZ, NRZI,
+  Manchester, BMC, programmable bit-stuffing/unstuffing, differential drive)
 - side-set on up to 3 pins in parallel with any instruction, open-drain mode,
   multi-pin pattern `wait`, NRZI-friendly `mov pins, !pins`, a free-running
   timer, 8 inter-core flags, and `LOOP` (`0xA7`) internal `uio[7:0]` core-to-core loopback
@@ -34,7 +36,7 @@ Full documentation: `docs/isa.md`, `docs/registers.md`, `docs/programming.md`,
 
 ## How to test
 
-1. Clock the project at 60 MHz (the design is signed off at 73 MHz at the slow corner, 1.08 V / 125 C: the worst routed path needs 13.63 ns; typical silicon has margin to about 118 MHz). The example programs give `clkdiv` for 60 MHz; scale it for another clock.
+1. Clock the project at 60 MHz (the v3.0 design is signed off at 73.5 MHz at the slow corner, 1.08 V / 125 C: the worst routed path needs 13.60 ns, leaving 3.06 ns margin at 60 MHz; typical silicon has margin to about 119 MHz). The example programs give `clkdiv` for 60 MHz; scale it for another clock.
 2. Pulse reset, then talk SPI mode 0 on `ui[7]`=CS_n, `ui[6]`=SCK (<= clk/8),
    `ui[5]`=MOSI, `uo[7]`=MISO. Reading address `0xA5` returns `0x504702`.
 3. Assemble a program on a PC (`python -m polyglot.asm programs/uart_tx.pga -o uart_tx.json`),

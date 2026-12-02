@@ -30,7 +30,8 @@ These rules are formally proven on the RTL (see [verification.md](verification.m
 | `X`, `Y` | 16 | scratch / counters |
 | `ISR` + count | 16 + 0..16 | input shift register; pushes are **right-justified** |
 | `OSR` + count | 16 + 0..16 | output shift register; count 16 = empty |
-| `CRC` | 16 | serial CRC engine, programmable polynomial |
+| `CRC` | 32 | serial CRC engine: 16-bit (`CRC_WIDE=0`, `crc[15:0]`) or 32-bit (`CRC_WIDE=1`, `crc[31:0]`), programmable polynomial |
+| `LCU` | 6 | line-code unit state: `lc_prev` (1b), `lc_half` (1b), `lc_err` (1b sticky), `lc_run` (3b); reset on reset or `CTRL.RESTART` |
 | TX / RX FIFO | 4 x 16 each | host-facing |
 
 Shared between cores: 8 event **flags** (host-visible), a 16-bit free-running
@@ -141,28 +142,47 @@ Non-blocking push into a full FIFO drops the data.
 
 ### MOV
 
-Destinations: `pins`, `x`, `y`, `crc`, `pindirs`, `pc`, `isr`, `osr`.
-Sources: `pins`, `x`, `y`, `null`, `crc`, `time`, `isr`, `osr`, `status`
-(`{flags[7:0], 2'b0, rx_level[2:0], tx_level[2:0]}`).
-Operations (prefix on the source): `!`/`~` invert, `::` bit-reverse, `><` byte-swap.
+Destinations: `pins` (0), `x` (1), `y` (2), `crc` (3), `pindirs` (4), `pc` (5), `isr` (6), `osr` (7).
+Sources (`a[3:0]`): `pins` (0), `x` (1), `y` (2), `null` (3), `crc` (`crc[15:0]`, 4), `time` (5), `isr` (6), `osr` (7), `status` (8, `{flags[7:0], 2'b0, rx_level[2:0], tx_level[2:0]}`), `crc_hi` (`crc[31:16]`, 9).
+Operations (`a[7:6]`, prefix on the source): `!`/`~` invert, `::` bit-reverse, `><` byte-swap.
 
-`mov pins, !pins` with `IN_BASE = OUT_BASE` toggles a set of pins in one
-instruction. The USB program uses this for NRZI encoding.
+- `mov crc, src`: when `CRC_WIDE = 1`, replicates the 16-bit result into both halves (`{v, v}`, so `mov crc, !null` initializes `0xFFFFFFFF` in one tick); when `CRC_WIDE = 0`, zero-extends (`{16'h0, v}`).
+- `mov isr, src`: clears `isr_cnt` to 0 and **re-arms the RX LCU** (`lc_prev <= rin[0]`, `lc_half <= 0`, `lc_err <= 0`, `lc_run <= 0`).
+- `mov pins, !pins` with `IN_BASE = OUT_BASE` toggles a set of pins in one instruction.
 
 ### SET
 
-Destinations: `pins`, `x`, `y`, `crc` (zero-extended), `pindirs`,
-`xh` / `yh` (load the high byte, keep the low byte). This gives 16-bit
+Destinations: `pins` (0), `x` (1), `y` (2), `crc` (3, zero-extended to 32 bits `{24'h0, imm8}`), `pindirs` (4),
+`xh` (5) / `yh` (6) (load the high byte, keep the low byte). This gives 16-bit
 constants in two instructions.
 
-### CRC engine
+- `set pins, imm8` also **re-arms the TX LCU** (`lc_prev <= imm8[0]`, `lc_half <= 0`, `lc_run <= 0`; `lc_err` is untouched).
 
-Each core has a 16-bit CRC register with a programmable polynomial
-(`POLY` register), MSB-first or reflected (LSB-first) mode, and can be fed
-automatically by every **1-bit** `OUT` and/or `IN` shift (`CRC_SRC`). It
-computes CRC-16/MODBUS, CRC-16/USB, CRC-CCITT, CRC-8 (SMBus PEC, 1-Wire) and
-CRC-5/USB at line rate for free. Read and initialise it with `mov`/`set`,
-or read it from the host.
+### CRC engine (16-bit and 32-bit)
+
+Each core has a 32-bit CRC register (`crc[31:0]`) controlled by `SHIFTCTRL`:
+
+- `CRC_WIDE = 0`: 16-bit mode using `POLY[15:0]`; taps `c[0]` (reflected) or `c[15]` (MSB-first) and zeroes `crc[31:16]` on each step.
+- `CRC_WIDE = 1`: 32-bit mode using `{POLY_HI, POLY}`; taps `c[0]` (reflected) or `c[31]` (MSB-first).
+- Fed automatically by every **1-bit** `OUT` (`CRC_SRC[0]`) and/or `IN` (`CRC_SRC[1]`) shift. When the LCU is active, CRC taps the **raw unencoded TX bit** (only when not emitting a stuff bit or first biphase half) or the **decoded RX bit** (only when not suppressing a stuff bit or first biphase half).
+- Computes CRC-32 (Ethernet 10BASE-T, USB-PD), CRC-16/MODBUS, CRC-16/USB, CRC-CCITT, CRC-8 (SMBus PEC, 1-Wire), and CRC-5/USB at line rate for free.
+- Read `crc[15:0]` via `IN crc` / `MOV` src `4` / host `0xB4+c`, and `crc[31:16]` via `MOV` src `9` / host `0xBC+c`.
+
+### Universal PHY Line Coding Unit (LCU)
+
+Enabled whenever `LC_MODE != 0`, `LC_STUFF != 0`, or `LC_DIFF != 0` (`SHIFTCTRL[23:20]` and `PINCTRL2[14:12]`).
+The LCU intercepts **only** 1-bit pin shifts (`IN pins, 1` and `OUT pins, 1`, i.e. `f3 == 0` and `a[3:0] == 1`). All multi-bit or non-pin `IN`/`OUT` instructions bypass it.
+
+| `LC_MODE` | mode | TX (`OUT pins, 1`) | RX (`IN pins, 1`) |
+|---|---|---|---|
+| `0` | NRZ (+ optional stuff) | If `LC_STUFF != 0` and `lc_run >= LC_STUFF`, drives stuff bit `~lc_prev` (`lc_run <= 1`) without shifting OSR or feeding CRC; else drives raw bit and tracks same-level run (`1..7`). | If `lc_run >= LC_STUFF`, suppresses shift/CRC, sets `lc_err |= (wire == lc_prev)`, resets `lc_run <= 1`; else shifts raw wire bit and tracks run. |
+| `1` | NRZI (+ optional stuff) | `raw == LC_POL` toggles `~lc_prev` (`lc_run <= 0`); `raw != LC_POL` holds `lc_prev` (`lc_run++`). If `LC_STUFF != 0` and `lc_run >= LC_STUFF`, forces toggle `~lc_prev` (`lc_run <= 0`) without shifting OSR or feeding CRC. (`LC_POL=0`, `LC_STUFF=6` = USB NRZI.) | If `lc_run >= LC_STUFF`, suppresses shift/CRC, sets `lc_err |= (wire == lc_prev)`, resets `lc_run <= 0`; else decodes `(wire == lc_prev) ^ LC_POL` and updates `lc_run`. |
+| `2` | Manchester (2 ticks/bit) | Half 0 drives `raw ^ LC_POL` (holds OSR/CRC); half 1 drives `~(raw ^ LC_POL)` (shifts OSR, feeds CRC). `LC_POL=0`: Thomas; `LC_POL=1`: IEEE 802.3. | Half 0 latches `lc_prev <= wire` (no shift); half 1 decodes `lc_prev ^ LC_POL` and sets `lc_err |= (wire == lc_prev)` if mid-bit transition is missing. |
+| `3` | BMC (2 ticks/bit) | Half 0 toggles `~lc_prev` (holds OSR/CRC); half 1 toggles again if `raw != LC_POL`, else holds `lc_prev` (shifts OSR, feeds CRC). (`LC_POL=0`: USB-PD / S/PDIF.) | Half 0 checks boundary toggle (`lc_err |= (wire == lc_prev)`, no shift); half 1 decodes `(wire != lc_prev) ^ LC_POL`. |
+
+- **Differential drive (`LC_DIFF = 1`)**: `OUT pins, 1` drives `{!tw, tw}` on `OUT_BASE` and `OUT_BASE + 1` (masked by `OUT_COUNT`).
+- **Stall behavior**: during a TX stuff bit (`lc_stf_due`), autopull empty-FIFO stalls are suppressed so the stuff bit still emits on schedule; if an RX autopush stalls on a full FIFO, all LCU state is held unchanged.
+- **Error flag**: `lc_err` is sticky and visible to the host at `STAT[6]`; clear it via `MOV isr, ...`, `CTRL.RESTART`, or reset.
 
 ## Assembler syntax (`pgasm`)
 

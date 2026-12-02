@@ -20,8 +20,9 @@ planned for.
            │ 256w RAM │ │ 256w RAM │ │ 256w RAM │ │ 256w RAM │  X, Y, ISR, OSR,
            │ div  CRC │ │ div  CRC │ │ div  CRC │ │ div  CRC │  16.8 fractional
            │ TX⇅RX    │ │ TX⇅RX    │ │ TX⇅RX    │ │ TX⇅RX    │  divider + DPLL,
-           └─────┬────┘ └─────┬────┘ └─────┬────┘ └─────┬────┘  joinable FIFOs, CRC-16,
-                 │            │            │            │       side-set, open-drain
+           └─────┬────┘ └─────┬────┘ └─────┬────┘ └─────┬────┘  joinable FIFOs, CRC-16/32,
+                 │            │            │            │       LCU (NRZ/NRZI/Manch/BMC),
+                 ?            ?            ?            ?       side-set, open-drain
                  └──────── 8 flags ── timer ── pin arbitration
                        ui[4:0]  uo[6:0]  uio[7:0] (bidirectional)
 ```
@@ -65,8 +66,13 @@ in a single core's bank, and the test suite runs all four cores simultaneously
 - **Open-drain mode**: I2C, SMBus and 1-Wire with no extra instructions.
 - **`wait match`**: wait for a multi-pin pattern (`(pins & Y) == X`), for
   example USB SE0, I2C START/STOP, or SPI `{CS_n, SCK}`, in one instruction.
-- **Serial CRC engine per core** with programmable polynomial, fed for free
-  by 1-bit shifts (Modbus, USB, CCITT, SMBus PEC, 1-Wire, CRC-5).
+- **Serial CRC-16/32 engine per core** with programmable 16- or 32-bit
+  polynomial (`POLY` + `POLY_HI`), fed for free by 1-bit shifts (Ethernet
+  CRC-32, USB-PD, Modbus, USB, CCITT, SMBus PEC, 1-Wire, CRC-5).
+- **Universal PHY Line Coding Unit (LCU)** per core: hardware NRZ, NRZI,
+  Manchester (Thomas / IEEE 802.3), and BMC (USB-PD / S/PDIF) on 1-bit
+  pin shifts, with programmable bit-stuffing/unstuffing (1..7) and
+  differential `{!b, b}` output.
 - **Fractional clock divider** (16.8): exact non-integer bit rates (`.clkdiv 12.5` for DShot600, `.clkdiv 4.5`).
 - **Edge-sync DPLL**: the divider re-phases on a `JMP_PIN` edge, so a receiver tracks the sender's clock.
 - **Joinable FIFOs**: 4+4, 8-deep TX or 8-deep RX from the same storage (a mode change empties them, never exposes stale words).
@@ -128,18 +134,25 @@ checked against the golden model every cycle). On the same 75 MHz probe the
 post-routing slack went from -1.26 to -0.48 ns and the hold-fix buffers from
 2,133 to 15; the worst case is now **13.63 ns: 73.4 MHz at 1.08 V / 125 C**.
 
-| metric | post-PnR result (v2.3, gds #117) |
+v3.0 added the per-core **Universal PHY Line Coding Unit (LCU)** (NRZ, NRZI,
+Manchester, BMC, programmable bit-stuffing/unstuffing, and differential drive)
+plus **32-bit CRC** support (`CRC_WIDE`, `POLY_HI`, `CRC_HI`) while keeping
+timing closed at `13.70 ns`: slow-corner worst path **13.60 ns (73.5 MHz at
+1.08 V / 125 C)** with zero DRC, LVS, antenna, setup, hold, or max-cap
+violations.
+
+| metric | post-PnR result (v3.0, run 46745551620) |
 |---|---|
-| DRC / LVS / antenna violations | **0 / 0 / 0** |
-| standard cells + macros | 28,969 cells + 4 SRAM macros (`49.1%` utilization), 1.94 m of wire |
-| setup slack @ 13.70 ns (slow 1.08 V / 125 C) | **+0.07 ns**: the worst path needs 13.63 ns (**73.4 MHz** worst case; typ 1.20 V / 25 C: **+5.22 ns**, 8.48 ns, about 118 MHz) |
-| hold slack (slow / typ / fast) | **+0.40** / **+0.17** / **+0.030 ns** (0 hold violations, 0.25 ns clock uncertainty included) |
-| max-cap / max-slew violations (slow) | **0** / **12** |
-| total power (typ, at 73 MHz) | **13.0 mW** |
+| DRC / LVS / antenna violations | **0 / 0 / 0** (500 antenna cells, 196 diodes) |
+| standard cells + macros | 32,786 cells + 4 SRAM macros (`52.75%` utilization, `43.49%` stdcell, 2,329 sequential) |
+| setup slack @ 13.70 ns (slow 1.08 V / 125 C) | **+0.098 ns**: the worst path needs 13.60 ns (**73.5 MHz** worst case; typ 1.20 V / 25 C: **+5.316 ns**, 8.38 ns, about 119 MHz) |
+| hold slack (slow / typ / fast) | **+0.319** / **+0.145** / **+0.032 ns** (0 hold violations, 0.25 ns clock uncertainty included) |
+| max-cap / max-slew violations (slow) | **0** / **11** (1 typ, 0 fast) |
+| total power (typ, at 73 MHz) | **13.79 mW** |
 
 Clock: `info.yaml` declares **60 MHz**, the board clock Tiny Tapeout has
-confirmed, which leaves 3.0 ns of setup margin at the slow corner (the flow
-signs off at 73 MHz). The example programs quote `clkdiv` values for 60 MHz.
+confirmed, which leaves **3.06 ns** of setup margin at the slow corner (the
+flow signs off at 73.5 MHz). The example programs quote `clkdiv` values for 60 MHz.
 
 See [docs/verification.md](docs/verification.md) for the full routing and
 signal-integrity closure history.
