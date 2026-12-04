@@ -1,0 +1,50 @@
+; MIL-STD-1553B Remote Terminal (RT) transceiver (1 Mbit/s Manchester II).
+; Uses v3.0 LCU (manchester thomas diff) at 60 MHz: .clkdiv 15 -> 0.25 us/tick.
+; 1 half-bit = 2 ticks (0.5 us), 1 bit = 4 ticks (1.0 us), sync half = 6 ticks (1.5 us).
+;
+; RX: ui0 = Bus+ (gpio 16). Detects 1.5 us H / 1.5 us L Command Sync, decodes
+;     16-bit word (MSB first, autopush) + 1-bit odd parity (pushed as 0/1), sets flag 2.
+; TX: uo4 = Bus+, uo5 = Bus-. If host queues a response (2 TX words: 16-bit Status
+;     + parity in bit 15), transmits 1.5 us H / 1.5 us L Status Sync + 17 bits, sets flag 1.
+.program mil1553_rt
+.clkdiv 15
+.in     ui0
+.jmp_pin ui0
+.out    uo4 2
+.set    uo4 2
+.shift  in left autopush 16
+.shift  out left autopull 16
+.linecode manchester thomas diff
+    set pins, 0                 ; bus idle (0V differential)
+.wrap_target
+idle:
+    jmp txne tx_word            ; if host queued a Status/Data word, transmit it
+    jmp pin rx_sync             ; else if Bus+ HIGH, lock onto Command Sync
+    jmp idle
+rx_sync:
+    wait 0 gpio 16  [4]         ; falling edge -> 5 ticks into 1.5 us LOW half
+    mov isr, null               ; tick 5: clear ISR & re-arm RX LCU (lc_half=0)
+    set x, 31                   ; tick 6: 32 half-bits = 16 data bits
+rx_loop:
+    in pins, 1                  ; center of half-bit
+    jmp x-- rx_loop             ; 2 ticks/half-bit (1 Mbit/s)
+    in pins, 1      [1]         ; parity bit half 0
+    in pins, 1                  ; parity bit half 1
+    push noblock                ; push odd parity bit (0x0000 or 0x0001)
+    flag set 2                  ; word received
+    jmp idle
+
+tx_word:
+    pull                        ; load 16-bit Status/Data word into OSR
+    set x, 31                   ; 32 half-bits = 16 bits
+    set pins, 1     [5]         ; 1.5 us HIGH sync (6 ticks) & re-arm TX LCU
+    set pins, 2     [5]         ; 1.5 us LOW  sync (6 ticks)
+tx_loop:
+    out pins, 1                 ; Manchester II half-bit
+    jmp x-- tx_loop             ; 2 ticks/half-bit (1 Mbit/s)
+    pull                        ; load parity word (bit 15 = odd parity)
+    out pins, 1     [1]         ; parity bit half 0
+    out pins, 1     [1]         ; parity bit half 1
+    set pins, 0                 ; return bus to idle
+    flag set 1                  ; word transmitted
+.wrap
