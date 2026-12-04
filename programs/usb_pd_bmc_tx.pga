@@ -1,0 +1,27 @@
+; USB Power Delivery (USB-PD) 300 kbit/s BMC transmitter using v3.0 LCU.
+; uo4 = CC line. At 60 MHz, .clkdiv 50 -> 1.2 MHz tick -> 4 ticks/bit (300.000 kbit/s).
+;
+; TX FIFO input:
+;   Word 0: total_bits - 1 (preamble + SOP + 4B5B payload/CRC32 + EOP)
+;   Words 1..N: LSB-first 16-bit packed bitstream
+; Drives exact BMC waveform, returns CC to idle low, and sets flag 1.
+.program usb_pd_bmc_tx
+.clkdiv 50
+.out    uo4 1
+.set    uo4 1
+.shift  out right autopull 16
+.fifo_join tx
+.linecode bmc
+    set pins, 0                 ; CC idle low & arm TX LCU
+.wrap_target
+idle:
+    pull                        ; load (total_bits - 1)
+    mov x, osr                  ; save bit count in x
+    out null, 16                ; empty OSR so next out autopulls word 1
+bit_loop:
+    out pins, 1     [1]         ; ticks 0..1: half 0 (always toggles at bit boundary)
+    out pins, 1                 ; tick  2:    half 1 (toggles mid-bit iff bit == 1)
+    jmp x-- bit_loop            ; tick  3 -> tick 4 (exact 300.000 kbit/s)
+    set pins, 0                 ; return CC to idle low
+    flag set 1                  ; packet transmitted
+.wrap
