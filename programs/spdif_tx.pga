@@ -1,0 +1,32 @@
+; S/PDIF (IEC 60958) digital audio transmitter using v3.0 LCU (BMC).
+; uo4 = S/PDIF output. At 60 MHz, .clkdiv 5 -> 12 MHz tick -> 2 ticks/cell,
+; 4 ticks/bit = 3.000 Mbit/s (46.875 kHz stereo, within standard PLL lock range).
+;
+; TX FIFO input (2x 16-bit words per 32-bit subframe, LSB-first):
+;   Word 0: bits 4..19  (16 bits: 4-bit aux + 12-bit audio LSBs)
+;   Word 1: bits 20..31 (12 bits: 12-bit audio MSBs + V, U, C, P even parity)
+; Drives 8-cell B-preamble (11101000) + 28 BMC data bits, then sets flag 1.
+.program spdif_tx
+.clkdiv 5
+.out    uo4 1
+.set    uo4 1
+.shift  out right autopull 16
+.fifo_join tx
+.linecode bmc
+    set pins, 0                 ; idle low
+.wrap_target
+idle:
+    pull                        ; block for Word 0 (bits 4..19)
+    set x, 27                   ; 28 BMC data bits (bits 4..31)
+    set pins, 1     [5]         ; B-preamble: 3 cells HIGH (6 ticks)
+    set pins, 0     [1]         ;             1 cell  LOW  (2 ticks)
+    set pins, 1     [1]         ;             1 cell  HIGH (2 ticks)
+    set pins, 0     [5]         ;             3 cells LOW  (6 ticks) & arm LCU
+bit_loop:
+    out pins, 1     [1]         ; ticks 0..1: cell 0 (always toggles)
+    out pins, 1                 ; tick  2:    cell 1 (toggles iff bit == 1)
+    jmp x-- bit_loop            ; tick  3 -> tick 4
+    out null, 16                ; flush remaining 4 padding bits of Word 1
+    set pins, 0                 ; return to idle low
+    flag set 1                  ; subframe transmitted
+.wrap
