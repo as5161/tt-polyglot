@@ -182,6 +182,13 @@ against the cycle-accurate golden model:
 | `test_ir_nec.py` | NEC IR transmitter against an envelope decoder: carrier 38 kHz +-2 % and 25-50 % duty in every burst; 9 ms leader, 4.5 ms space, 562.5 us bursts, 562.5 / 1687.5 us spaces and the stop burst all within +-5 %; standard (complemented address) and extended-address messages queued back to back, the second leader >= 108 ms after the first. Kills 5/5 program mutants on a 20 ms prefix (33 kHz carrier, 2/3 duty, '1' space = '0' space, MSB first, short leader). Slowest proto test (~2 min: 280 ms of 60 MHz clock) |
 | `test_midi.py` | MIDI IN receiver against a 31250 baud sender: a running-status stream (Note On, CC, Program Change, a clock byte inside a message, pitch bend, active sensing) arrives byte-exact in the RX FIFO and parses to the right messages with the sender at 0 / +1 % / -1 %; a low stop bit sets flag 1 and the receiver resynchronises. Kills 4/4 program mutants (wrong baud, sampling at the bit edge, no stop-bit check, MSB first) |
 | `test_edge_capture.py` | edge_capture (a software logic analyser) against random stimulus on 4 watched pins plus noise on an unwatched pin: every watched change recorded in order with the right state, none for the unwatched pin, timestamp lag constant within one 4-cycle sampling period over 2 seeds (83 / 90 edges), edges 3 cycles apart merge into one record with the final state. Kills 3/3 program mutants (no ISR clear, window too wide, state not saved) |
+| `test_usb_fs_enum.py` | USB 1.1 Full-Speed (12 Mbit/s) TX/RX using v3.0 LCU (`nrzi stuff 6 diff`): 12 Mbit/s SETUP/DATA0 loopback with 6-bit stuffing & CRC-16/USB, plus full device enumeration (GET_DESC Dev, SET_ADDR 5, GET_DESC Cfg, SET_CFG 1). Kills 4/4 program mutants |
+| `test_learn_replay.py` | End-to-end learn-and-replay: Core 0 (`edge_capture.pga`) captures unknown PWM and 4-pin parallel strobe waveforms, `tools/polyglot/learn.py` infers `clkdiv` and synthesizes a `.pga` replay program, Core 1 replays it within the 4-cycle sampling tolerance. Kills 2/2 program mutants |
+| `test_mil1553.py` | MIL-STD-1553B Remote Terminal (1 Mbit/s Manchester II, `manchester thomas diff`) against an independent Bus Controller: Command Word RX + Status Word TX with 1.5 us syncs and odd parity. Kills 4/4 program mutants |
+| `test_can_ext_fd.py` | CAN 2.0B Extended (29-bit ID) data frame + bitwise arbitration on `can_tx.pga`, plus CAN FD dual-rate BRS (500 kbit/s -> 2.000 Mbit/s, 12B payload, CRC-17, ACK) on `can_fd_tx.pga`. Kills 3/3 program mutants |
+| `test_eth_10baset.py` | 10BASE-T Ethernet (10.000 Mbit/s, `manchester ieee diff`) ICMP ping frame with hardware CRC-32 FCS (`0xEDB88320 reflect out`) verified against `zlib.crc32`. Kills 4/4 program mutants |
+| `test_usb_pd_bmc.py` | USB-PD 300 kbit/s BMC (`linecode bmc`) GoodCRC and Source_Capabilities (5V/3A PDO) frames with 64-bit preamble, SOP/EOP K-codes, 4B5B, and CRC-32. Kills 4/4 program mutants |
+| `test_spdif.py` | S/PDIF (IEC 60958) 3.000 Mbit/s BMC audio TX with 8-cell B-preamble, 24-bit PCM, V/U/C flags, and even parity. Kills 4/4 program mutants |
 
 ### Bugs found by the protocol tests
 
@@ -289,7 +296,7 @@ cd test && make                                  # 19 protocol tests, RTL
 cd test && make GATES=yes PDK_ROOT=...           # 19 protocol tests, gate level
 python3 test/cosim/run_cosim.py --seeds 200 --cov   # lock-step co-simulation
 python3 test/cosim/mutate.py                     # mutation score
-python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_can_rx, test_swd, test_dshot, test_dmx512, test_lin, test_ir_nec, test_midi, test_edge_capture
+python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_can_rx, test_swd, test_dshot, test_dmx512, test_lin, test_ir_nec, test_midi, test_edge_capture, test_usb_fs_enum, test_learn_replay, test_mil1553, test_can_ext_fd, test_eth_10baset, test_usb_pd_bmc, test_spdif
 cd formal && sby -f pg_core.sby                  # proofs (also pg_fifo, pg_fifo_pair, pg_host_spi, pg_pinmerge_retime)
 ```
 
