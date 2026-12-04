@@ -1,0 +1,50 @@
+; CAN FD transmitter (ISO 11898-1:2015) with dual-rate Bit Rate Switch (BRS).
+; Open-drain on uio7: 0 = dominant, 1 = recessive (with pull-up).
+; At 60 MHz (.clkdiv 5 -> 12 MHz tick):
+;   Arbitration phase: 24 ticks/bit = 500 kbit/s
+;   Data phase (BRS):   6 ticks/bit = 2.000 Mbit/s (4x speedup)
+;
+; TX FIFO format:
+;   word 0: arb_bits  - 1  (nominal 500 kbit/s bits: SOF through BRS)
+;   word 1: fast_bits - 1  (2 Mbit/s bits: ESI, DLC, data, stuff-count, CRC-17)
+;   word 2..N: MSB-first packed wire bitstream (SOF .. end of CRC-17)
+; Flags: flag 1 = ACKed, flag 2 = NACKed.
+.program can_fd_tx
+.clkdiv 5
+.opendrain
+.define TXD uio7
+.define RXD uio7
+.out     TXD 1
+.set     TXD 1
+.jmp_pin RXD
+.shift   out left autopull 16
+.fifo_join tx
+.wrap_target
+idle:
+    set pins, 1                  ; bus recessive (idle)
+    pull block                   ; word 0: arb_bits - 1
+    mov x, osr
+    pull block                   ; word 1: fast_bits - 1
+    mov y, osr
+    out null, 16                 ; empty OSR so next out autopulls word 2
+    wait 1 gpio RXD              ; wait for bus recessive
+arb_loop:
+    out pins, 1     [22]         ; 0..22: 500 kbit/s arbitration bit
+    jmp x-- arb_loop             ; 23 -> 24 ticks/bit
+fast_loop:
+    out pins, 1     [4]          ; 0..4: 2.000 Mbit/s BRS data/CRC bit
+    jmp y-- fast_loop            ; 5 -> 6 ticks/bit
+    out null, 16                 ; flush any padding bits in last FIFO word
+    set pins, 1     [23]         ; CRC delimiter (500 kbit/s, recessive 1)
+    set pins, 1     [15]         ; ACK slot (release bus)
+    jmp pin no_ack               ; sample ACK at 67%
+    flag set 1      [6]          ; ACK received
+    jmp eof
+no_ack:
+    flag set 2      [6]          ; no ACK
+eof:
+    set x, 7                     ; ACK delimiter (1) + EOF (7) = 8 recessive bits
+eof_bit:
+    set pins, 1     [22]
+    jmp x-- eof_bit
+.wrap
