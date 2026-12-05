@@ -38,9 +38,9 @@ jobs:
 
       - name: Build HC-1 & emit Verilog
         run: |
-          mkdir -p build
-          opam exec -- dune exec --root hardcaml ./emit_verilog.exe -- ../build/pg_fifo_hc.v
-          head -n 40 build/pg_fifo_hc.v
+          mkdir -p "$GITHUB_WORKSPACE/build"
+          opam exec -- dune exec --root hardcaml ./emit_verilog.exe -- "$GITHUB_WORKSPACE/build/pg_fifo_hc.v"
+          head -n 40 "$GITHUB_WORKSPACE/build/pg_fifo_hc.v"
 
       - name: Run Yosys sequential equivalence proof
         run: yosys -s formal/hc_equiv.ys
