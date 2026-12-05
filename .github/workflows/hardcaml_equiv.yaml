@@ -1,0 +1,46 @@
+name: Hardcaml HC-1 Equivalence
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'hardcaml/**'
+      - 'src/pg_fifo.v'
+      - 'formal/hc_equiv.ys'
+      - '.github/workflows/hardcaml_equiv.yaml'
+  pull_request:
+    paths:
+      - 'hardcaml/**'
+      - 'src/pg_fifo.v'
+      - 'formal/hc_equiv.ys'
+      - '.github/workflows/hardcaml_equiv.yaml'
+  workflow_dispatch:
+
+jobs:
+  hardcaml-equiv:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Yosys
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y yosys
+
+      - name: Set up OCaml
+        uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: '5.1'
+
+      - name: Install Hardcaml & Dune
+        run: opam install -y dune hardcaml ppx_hardcaml
+
+      - name: Build HC-1 & emit Verilog
+        run: |
+          mkdir -p build
+          opam exec -- dune exec --root hardcaml ./emit_verilog.exe -- ../build/pg_fifo_hc.v
+          head -n 40 build/pg_fifo_hc.v
+
+      - name: Run Yosys sequential equivalence proof
+        run: yosys -s formal/hc_equiv.ys
