@@ -59,9 +59,9 @@ let create (i : _ I.t) : _ O.t =
       (cnt_w +: concat_msb [ zero 2; do_push ] -: concat_msb [ zero 2; do_pop ])
   in
 
-  rp_w  <-- reg spec_ctl rp_next;
-  wp_w  <-- reg spec_ctl wp_next;
-  cnt_w <-- reg spec_ctl cnt_next;
+  rp_w  <== reg spec_ctl rp_next;
+  wp_w  <== reg spec_ctl wp_next;
+  cnt_w <== reg spec_ctl cnt_next;
 
   let rdata = mux rp_w (Array.to_list mem) in
   { O.rdata; empty; full; level = cnt_w }
