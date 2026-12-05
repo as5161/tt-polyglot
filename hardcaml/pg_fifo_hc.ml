@@ -31,7 +31,9 @@ end
 let create (i : _ I.t) : _ O.t =
   (* Async active-low reset for control registers (matches always @(posedge clk or negedge rst_n)) *)
   let spec_ctl =
-    Reg_spec.create ~clock:i.clk ~reset:i.rst_n ~reset_edge:Falling ()
+    Reg_spec.override
+      ~reset_edge:Edge.Falling
+      (Reg_spec.create ~clock:i.clk ~reset:i.rst_n ())
   in
   (* Unreset clock-only spec for storage flops (matches always @(posedge clk)) *)
   let spec_mem = Reg_spec.create ~clock:i.clk () in
@@ -54,7 +56,7 @@ let create (i : _ I.t) : _ O.t =
   let rp_next  = mux2 i.clr (zero 2) (mux2 do_pop  (rp_w +:. 1) rp_w) in
   let cnt_next =
     mux2 i.clr (zero 3)
-      (cnt_w +: uresize do_push 3 -: uresize do_pop 3)
+      (cnt_w +: concat_msb [ zero 2; do_push ] -: concat_msb [ zero 2; do_pop ])
   in
 
   rp_w  <-- reg spec_ctl rp_next;
