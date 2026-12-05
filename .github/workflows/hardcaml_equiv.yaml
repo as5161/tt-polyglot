@@ -6,12 +6,14 @@ on:
     paths:
       - 'hardcaml/**'
       - 'src/pg_fifo.v'
+      - 'src/pg_core.v'
       - 'formal/hc_equiv.ys'
       - '.github/workflows/hardcaml_equiv.yaml'
   pull_request:
     paths:
       - 'hardcaml/**'
       - 'src/pg_fifo.v'
+      - 'src/pg_core.v'
       - 'formal/hc_equiv.ys'
       - '.github/workflows/hardcaml_equiv.yaml'
   workflow_dispatch:

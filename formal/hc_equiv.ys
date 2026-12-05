@@ -1,4 +1,4 @@
-# Sequential equivalence proofs: src/pg_fifo.v (gold) vs Hardcaml HC-1 (gate)
+# Sequential equivalence proofs: src/ RTL (gold) vs Hardcaml HC-1 (gate)
 
 # --- 1. pg_fifo ---
 read_verilog -sv src/pg_fifo.v
@@ -35,6 +35,28 @@ design -stash gate
 
 design -copy-from gold -as gold pg_fifo_pair
 design -copy-from gate -as gate pg_fifo_pair
+
+equiv_make gold gate equiv
+prep -top equiv
+equiv_simple -undef
+equiv_induct -undef
+equiv_status -assert
+
+# --- 3. pg_core (AW=6, EXT_IR=0) ---
+design -reset
+
+read_verilog -sv src/pg_core.v
+prep -top pg_core
+async2sync
+design -stash gold
+
+read_verilog -sv build/pg_core_hc.v
+prep -top pg_core
+async2sync
+design -stash gate
+
+design -copy-from gold -as gold pg_core
+design -copy-from gate -as gate pg_core
 
 equiv_make gold gate equiv
 prep -top equiv
