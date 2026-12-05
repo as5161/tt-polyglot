@@ -49,7 +49,8 @@ let create (i : _ I.t) : _ O.t =
 
   let mem =
     Array.init 4 (fun idx ->
-      reg spec_mem ~enable:(do_push &: (wp_w ==:. idx)) i.wdata)
+      reg spec_mem ~enable:(do_push &: (wp_w ==:. idx)) i.wdata
+      -- Printf.sprintf "mem%d" idx)
   in
 
   let wp_next  = mux2 i.clr (zero 2) (mux2 do_push (wp_w +:. 1) wp_w) in
@@ -59,9 +60,9 @@ let create (i : _ I.t) : _ O.t =
       (cnt_w +: concat_msb [ zero 2; do_push ] -: concat_msb [ zero 2; do_pop ])
   in
 
-  rp_w  <== reg spec_ctl rp_next;
-  wp_w  <== reg spec_ctl wp_next;
-  cnt_w <== reg spec_ctl cnt_next;
+  rp_w  <== (reg spec_ctl rp_next  -- "rp");
+  wp_w  <== (reg spec_ctl wp_next  -- "wp");
+  cnt_w <== (reg spec_ctl cnt_next -- "cnt");
 
   let rdata = mux rp_w (Array.to_list mem) in
   { O.rdata; empty; full; level = cnt_w }
