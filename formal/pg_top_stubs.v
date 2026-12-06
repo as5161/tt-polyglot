@@ -19,13 +19,13 @@ module pg_host_spi (
     input  wire        rd_msb,
     input  wire        rd_d23
 );
-  assign miso     = rd_msb ^ cs_n;
+  assign miso     = rd_msb ^ rd_d23 ^ cs_n;
   assign hw_en    = sck & ~cs_n;
   assign hr_en    = mosi & ~cs_n;
-  assign hr_peek  = rd_d23;
+  assign hr_peek  = sck ^ mosi;
   assign haddr    = {5{cs_n, sck, mosi}};
   assign hwdata   = {8{cs_n, sck, mosi}};
-  assign sh_ld    = rd_d23 ^ sck;
+  assign sh_ld    = sck & mosi;
   assign sh_shift = sck;
   assign sh_clr   = cs_n;
 endmodule

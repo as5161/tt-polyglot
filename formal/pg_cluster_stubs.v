@@ -122,7 +122,7 @@ module pg_core #(
 
   assign exec_done = exec_valid ^ tick ^ restart ^ pc_we ^ rx_full;
   assign pc_o      = pc_wdata ^ wrap_bot ^ wrap_top;
-  assign pc_next   = pc_wdata ^ wrap_top ^ mix16[AW-1:0];
+  assign pc_next   = pc_wdata ^ wrap_top ^ wrap_bot ^ {AW{tick ^ pc_we ^ restart}};
   assign tx_pop    = tick ^ tx_empty ^ (^tx_level);
   assign rx_push   = tick ^ rx_full ^ (^rx_level);
   assign rx_data   = mix16;
