@@ -65,23 +65,23 @@ equiv_simple -undef
 equiv_induct -undef
 equiv_status -assert
 
-# --- 4. pg_core (AW=8, EXT_IR=1) ---
+# --- 4. pg_core (AW=8, EXT_IR=1) under bank predecode contract ---
 design -reset
 
-read_verilog -sv src/pg_core.v
-chparam -set AW 8 -set EXT_IR 1 pg_core
-prep -top pg_core
+read_verilog -sv src/pg_core.v formal/pg_core_aw8_wrap.v
+prep -top pg_core_aw8_wrap
 flatten
 async2sync
 design -stash gold
 
-read_verilog -sv build/pg_core_aw8_extir_hc.v
-prep -top pg_core
+read_verilog -sv build/pg_core_aw8_extir_hc.v formal/pg_core_aw8_wrap.v
+prep -top pg_core_aw8_wrap
+flatten
 async2sync
 design -stash gate
 
-design -copy-from gold -as gold pg_core
-design -copy-from gate -as gate pg_core
+design -copy-from gold -as gold pg_core_aw8_wrap
+design -copy-from gate -as gate pg_core_aw8_wrap
 
 equiv_make gold gate equiv
 prep -top equiv
