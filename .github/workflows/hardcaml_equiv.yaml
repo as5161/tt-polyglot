@@ -7,6 +7,7 @@ on:
       - 'hardcaml/**'
       - 'src/pg_fifo.v'
       - 'src/pg_core.v'
+      - 'src/pg_host_spi.v'
       - 'formal/hc_equiv.ys'
       - '.github/workflows/hardcaml_equiv.yaml'
   pull_request:
@@ -14,6 +15,7 @@ on:
       - 'hardcaml/**'
       - 'src/pg_fifo.v'
       - 'src/pg_core.v'
+      - 'src/pg_host_spi.v'
       - 'formal/hc_equiv.ys'
       - '.github/workflows/hardcaml_equiv.yaml'
   workflow_dispatch:

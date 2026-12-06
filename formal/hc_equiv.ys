@@ -88,3 +88,25 @@ prep -top equiv
 equiv_simple -undef
 equiv_induct -undef
 equiv_status -assert
+
+# --- 5. pg_host_spi ---
+design -reset
+
+read_verilog -sv src/pg_host_spi.v
+prep -top pg_host_spi
+async2sync
+design -stash gold
+
+read_verilog -sv build/pg_host_spi_hc.v
+prep -top pg_host_spi
+async2sync
+design -stash gate
+
+design -copy-from gold -as gold pg_host_spi
+design -copy-from gate -as gate pg_host_spi
+
+equiv_make gold gate equiv
+prep -top equiv
+equiv_simple -undef
+equiv_induct -undef
+equiv_status -assert
