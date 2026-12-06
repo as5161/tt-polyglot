@@ -24,7 +24,12 @@ let () =
     (Filename.concat out_dir "pg_fifo_pair_hc.v")
     (C_pair.create_exn ~name:"pg_fifo_pair" Pg_fifo_pair_hc.create);
 
-  let module C_core = Circuit.With_interface (Pg_core_hc.I) (Pg_core_hc.O) in
+  let module C_core6 = Circuit.With_interface (Pg_core_hc.Aw6.I) (Pg_core_hc.Aw6.O) in
   emit
     (Filename.concat out_dir "pg_core_hc.v")
-    (C_core.create_exn ~name:"pg_core" Pg_core_hc.create)
+    (C_core6.create_exn ~name:"pg_core" Pg_core_hc.Aw6.create);
+
+  let module C_core8 = Circuit.With_interface (Pg_core_hc.Aw8_extir.I) (Pg_core_hc.Aw8_extir.O) in
+  emit
+    (Filename.concat out_dir "pg_core_aw8_extir_hc.v")
+    (C_core8.create_exn ~name:"pg_core" Pg_core_hc.Aw8_extir.create)
