@@ -8,7 +8,8 @@ on:
       - 'src/**'
       - 'formal/hc_equiv.ys'
       - 'formal/pg_core_aw8_wrap.v'
-      - 'formal/pg_stubs.v'
+      - 'formal/pg_cluster_stubs.v'
+      - 'formal/pg_top_stubs.v'
       - '.github/workflows/hardcaml_equiv.yaml'
   pull_request:
     paths:
@@ -16,7 +17,8 @@ on:
       - 'src/**'
       - 'formal/hc_equiv.ys'
       - 'formal/pg_core_aw8_wrap.v'
-      - 'formal/pg_stubs.v'
+      - 'formal/pg_cluster_stubs.v'
+      - 'formal/pg_top_stubs.v'
       - '.github/workflows/hardcaml_equiv.yaml'
   workflow_dispatch:
 

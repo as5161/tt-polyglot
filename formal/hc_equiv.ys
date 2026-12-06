@@ -117,7 +117,7 @@ design -reset
 
 read_verilog -sv src/pg_cluster.v src/pg_core.v
 delete pg_core
-read_verilog -sv formal/pg_stubs.v
+read_verilog -sv formal/pg_cluster_stubs.v
 chparam -set AW 8 -set NC 4 pg_cluster
 prep -top pg_cluster
 flatten
@@ -292,7 +292,7 @@ rename \wq_pdv[3] c3_wq_pdv
 async2sync
 design -stash gold
 
-read_verilog -sv build/pg_cluster_hc.v formal/pg_stubs.v
+read_verilog -sv build/pg_cluster_hc.v formal/pg_cluster_stubs.v
 prep -top pg_cluster
 flatten
 async2sync
@@ -310,13 +310,13 @@ equiv_status -assert
 # --- 7. tt_um_polyglot compositional equivalence ---
 design -reset
 
-read_verilog -sv src/project.v formal/pg_stubs.v
+read_verilog -sv src/project.v formal/pg_top_stubs.v
 prep -top tt_um_polyglot
 flatten
 async2sync
 design -stash gold
 
-read_verilog -sv build/tt_um_polyglot_hc.v formal/pg_stubs.v
+read_verilog -sv build/tt_um_polyglot_hc.v formal/pg_top_stubs.v
 prep -top tt_um_polyglot
 flatten
 async2sync
