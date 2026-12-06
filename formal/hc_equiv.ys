@@ -47,6 +47,7 @@ design -reset
 
 read_verilog -sv src/pg_core.v
 prep -top pg_core
+flatten
 async2sync
 design -stash gold
 
