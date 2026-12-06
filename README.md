@@ -1,4 +1,4 @@
-![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/verify/badge.svg)
+![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/verify/badge.svg) ![](../../actions/workflows/hardcaml_equiv.yaml/badge.svg)
 
 # Polyglot: a chip that learns protocols after it is made
 
@@ -96,6 +96,7 @@ in a single core's bank, and the test suite runs all four cores simultaneously
 | protocol tests through the real SPI port (cocotb, RTL) | **19/19** (includes USB-LS TX->RX loopback, CAN TX, 4-core + 256w page crossing, fractional `clkdiv`, DPLL, FIFO join and FIFO-join-clears, `R_LOOP` UART showcase) |
 | protocol device-model suite (golden model) | **21/21** (1-Wire, SPI target, I2C target, USB-LS RX, USB 1.1 FS 12 Mbit/s enumeration, CAN 2.0A TX/RX, CAN 2.0B Extended & CAN FD BRS, 4-core simultaneous, SWD vs ADIv5 SW-DP, DShot600, DMX512, LIN, NEC IR, MIDI, edge capture, learn-and-replay synthesis, MIL-STD-1553B RT, 10BASE-T 10 Mbit/s TX + CRC-32, USB-PD 300 kbit/s BMC, S/PDIF 3 Mbit/s BMC; all new v3.0 suites include independent decoders and kill 100% of injected program mutants) |
 | same cocotb suite on the IHP gate-level netlist | passing on CI (`gl_test`) |
+| Hardcaml (HC-1) vs Verilog RTL formal equivalence (Yosys `equiv_induct`) | **7/7** sequential equivalence proofs passing on CI (`hardcaml_equiv.yaml`) across core, cluster, FIFO, SPI, and top-level hierarchy |
 | Verilator `-Wall` lint | clean |
 
 ## Physical (closed GDS, LibreLane + IHP SG13CMOS5L, 8x4 tiles)
@@ -175,11 +176,12 @@ On the demo board: `firmware/polyglot_mp.py` (MicroPython, RP2350).
 | path | contents |
 |---|---|
 | `src/` | RTL: `pg_core.v` (core), `pg_cluster.v` (banks, FIFOs, pins, registers), `pg_bank.v` (SRAM bank), `pg_host_spi.v`, `pg_fifo.v` (`pg_fifo` and the joinable `pg_fifo_pair`), `project.v` (top) |
+| `hardcaml/` | Independent Hardcaml (HC-1) RTL implementation proven cycle-for-cycle equivalent to `src/` |
 | `librelane_plugin_polyglot.py`, `flow/`, `src/pdn_cfg.tcl` | SRAM power-stripe and pin-diode flow steps, adapted (Apache-2.0) from kdp1965/ihp-um-janestreet-prism via josusanmartin/wirelingo |
 | `tools/polyglot/` | assembler (`asm.py`), static timing checker (`timing.py`, `--check-timing`), cycle-accurate golden model (`sim.py`), simulator CLI (`run.py`), host driver (`host.py`) |
 | `programs/` | 21 example protocol programs |
 | `test/` | cocotb protocol tests, `proto/` device-model tests, `cosim/` co-simulation and mutation testing |
-| `formal/` | SymbiYosys proofs |
+| `formal/` | SymbiYosys property proofs and Yosys Hardcaml HC-1 sequential equivalence (`hc_equiv.ys`) |
 | `synth/`, `tools/gl/` | area / netlist / timing estimation, gate-level model helper |
 | `firmware/` | RP2350 MicroPython host driver |
 | `docs/` | [ISA](docs/isa.md), [registers & SPI](docs/registers.md), [writing a new protocol](docs/programming.md), [verification write-up](docs/verification.md), [datasheet](docs/info.md) |
