@@ -74,7 +74,7 @@ module pg_core_aw8_wrap (
     pd_sh[3:1]
   };
 
-  pg_core #(.AW(8), .EXT_IR(1)) u_dut (
+  pg_core u_dut (
     .clk(clk), .rst_n(rst_n), .tick(tick),
     .exec_valid(exec_valid), .exec_instr(exec_instr), .exec_done(exec_done),
     .imem_next(imem_next), .imem_pd(imem_pd), .pc_o(pc_o), .pc_next(pc_next),

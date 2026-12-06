@@ -69,6 +69,7 @@ equiv_status -assert
 design -reset
 
 read_verilog -sv src/pg_core.v formal/pg_core_aw8_wrap.v
+chparam -set AW 8 -set EXT_IR 1 pg_core
 prep -top pg_core_aw8_wrap
 flatten
 async2sync
