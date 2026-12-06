@@ -221,14 +221,14 @@ let create (i : _ I.t) : _ O.t =
           ]
         ()
     in
-    let tx_rdata = Instantiation.o u_fifos "tx_rdata" in
-    let tx_empty = Instantiation.o u_fifos "tx_empty" in
-    let tx_full  = Instantiation.o u_fifos "tx_full" in
-    let tx_level = Instantiation.o u_fifos "tx_level" in
-    let rx_rdata = Instantiation.o u_fifos "rx_rdata" in
-    let rx_empty = Instantiation.o u_fifos "rx_empty" in
-    let rx_full  = Instantiation.o u_fifos "rx_full" in
-    let rx_level = Instantiation.o u_fifos "rx_level" in
+    let tx_rdata = Base.Map.find_exn u_fifos "tx_rdata" in
+    let tx_empty = Base.Map.find_exn u_fifos "tx_empty" in
+    let tx_full  = Base.Map.find_exn u_fifos "tx_full" in
+    let tx_level = Base.Map.find_exn u_fifos "tx_level" in
+    let rx_rdata = Base.Map.find_exn u_fifos "rx_rdata" in
+    let rx_empty = Base.Map.find_exn u_fifos "rx_empty" in
+    let rx_full  = Base.Map.find_exn u_fifos "rx_full" in
+    let rx_level = Base.Map.find_exn u_fifos "rx_level" in
 
     (* EXEC injection *)
     let exec_pend_w = wire 1 in
@@ -255,7 +255,7 @@ let create (i : _ I.t) : _ O.t =
         ~outputs:[ "rdata", 32 ]
         ()
     in
-    let bank_q    = Instantiation.o u_bank "rdata" in
+    let bank_q    = Base.Map.find_exn u_bank "rdata" in
     let imem_next = sel bank_q 23 0 in
     let c_imem    = mux2 en_c (zero 24) imem_next in
 
@@ -332,24 +332,24 @@ let create (i : _ I.t) : _ O.t =
           ]
         ()
     in
-    exec_done_w <== Instantiation.o u_core "exec_done";
-    pc_next_w   <== Instantiation.o u_core "pc_next";
-    tx_pop_w    <== Instantiation.o u_core "tx_pop";
-    rx_push_w   <== Instantiation.o u_core "rx_push";
-    rx_wdata_w  <== Instantiation.o u_core "rx_data";
+    exec_done_w <== Base.Map.find_exn u_core "exec_done";
+    pc_next_w   <== Base.Map.find_exn u_core "pc_next";
+    tx_pop_w    <== Base.Map.find_exn u_core "tx_pop";
+    rx_push_w   <== Base.Map.find_exn u_core "rx_push";
+    rx_wdata_w  <== Base.Map.find_exn u_core "rx_data";
 
-    let pc       = Instantiation.o u_core "pc_o" in
-    let c_pvm    = Instantiation.o u_core "pv_mask" in
-    let c_pvv    = Instantiation.o u_core "pv_val" in
-    let c_pdm    = Instantiation.o u_core "pd_mask" in
-    let c_pdv    = Instantiation.o u_core "pd_val" in
-    let c_fset   = Instantiation.o u_core "flag_set" in
-    let c_fclr   = Instantiation.o u_core "flag_clr" in
-    let c_x      = Instantiation.o u_core "x_o" in
-    let c_y      = Instantiation.o u_core "y_o" in
-    let c_crc    = Instantiation.o u_core "crc_o" in
-    let c_crc_hi = Instantiation.o u_core "crc_hi_o" in
-    let lc_err   = Instantiation.o u_core "lc_err_o" in
+    let pc       = Base.Map.find_exn u_core "pc_o" in
+    let c_pvm    = Base.Map.find_exn u_core "pv_mask" in
+    let c_pvv    = Base.Map.find_exn u_core "pv_val" in
+    let c_pdm    = Base.Map.find_exn u_core "pd_mask" in
+    let c_pdv    = Base.Map.find_exn u_core "pd_val" in
+    let c_fset   = Base.Map.find_exn u_core "flag_set" in
+    let c_fclr   = Base.Map.find_exn u_core "flag_clr" in
+    let c_x      = Base.Map.find_exn u_core "x_o" in
+    let c_y      = Base.Map.find_exn u_core "y_o" in
+    let c_crc    = Base.Map.find_exn u_core "crc_o" in
+    let c_crc_hi = Base.Map.find_exn u_core "crc_hi_o" in
+    let lc_err   = Base.Map.find_exn u_core "lc_err_o" in
 
     (* Local read-back *)
     let rd =
