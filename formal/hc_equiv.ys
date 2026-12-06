@@ -120,7 +120,9 @@ delete pg_core
 read_verilog -sv formal/pg_cluster_stubs.v
 chparam -set AW 8 -set NC 4 pg_cluster
 prep -top pg_cluster
+rename -top pg_cluster
 flatten
+cd pg_cluster
 rename \g_core[0].clkdiv c0_clkdiv
 rename \g_core[0].clkfrac c0_clkfrac
 rename \g_core[0].dpll_mode c0_dpll_mode
@@ -289,6 +291,7 @@ rename \wq_pvm[3] c3_wq_pvm
 rename \wq_pvv[3] c3_wq_pvv
 rename \wq_pdm[3] c3_wq_pdm
 rename \wq_pdv[3] c3_wq_pdv
+cd ..
 async2sync
 design -stash gold
 
