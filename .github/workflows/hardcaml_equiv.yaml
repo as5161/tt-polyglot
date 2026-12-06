@@ -5,18 +5,18 @@ on:
     branches: [ main ]
     paths:
       - 'hardcaml/**'
-      - 'src/pg_fifo.v'
-      - 'src/pg_core.v'
-      - 'src/pg_host_spi.v'
+      - 'src/**'
       - 'formal/hc_equiv.ys'
+      - 'formal/pg_core_aw8_wrap.v'
+      - 'formal/pg_stubs.v'
       - '.github/workflows/hardcaml_equiv.yaml'
   pull_request:
     paths:
       - 'hardcaml/**'
-      - 'src/pg_fifo.v'
-      - 'src/pg_core.v'
-      - 'src/pg_host_spi.v'
+      - 'src/**'
       - 'formal/hc_equiv.ys'
+      - 'formal/pg_core_aw8_wrap.v'
+      - 'formal/pg_stubs.v'
       - '.github/workflows/hardcaml_equiv.yaml'
   workflow_dispatch:
 

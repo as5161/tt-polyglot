@@ -111,3 +111,222 @@ prep -top equiv
 equiv_simple -undef
 equiv_induct -undef
 equiv_status -assert
+
+# --- 6. pg_cluster (AW=8, NC=4) compositional equivalence ---
+design -reset
+
+read_verilog -sv src/pg_cluster.v src/pg_core.v
+delete pg_core
+read_verilog -sv formal/pg_stubs.v
+chparam -set AW 8 -set NC 4 pg_cluster
+prep -top pg_cluster
+flatten
+rename \g_core[0].clkdiv c0_clkdiv
+rename \g_core[0].clkfrac c0_clkfrac
+rename \g_core[0].dpll_mode c0_dpll_mode
+rename \g_core[0].fifo_join c0_fifo_join
+rename \g_core[0].frac_acc c0_frac_acc
+rename \g_core[0].frac_step c0_frac_step
+rename \g_core[0].jmp_pin_prev c0_jmp_pin_prev
+rename \g_core[0].wrap_bot c0_wrap_bot
+rename \g_core[0].wrap_top c0_wrap_top
+rename \g_core[0].jmp_pin c0_jmp_pin
+rename \g_core[0].side_pindir c0_side_pindir
+rename \g_core[0].od c0_od
+rename \g_core[0].out_dir c0_out_dir
+rename \g_core[0].in_dir c0_in_dir
+rename \g_core[0].autopull c0_autopull
+rename \g_core[0].autopush c0_autopush
+rename \g_core[0].pull_th c0_pull_th
+rename \g_core[0].push_th c0_push_th
+rename \g_core[0].crc_src c0_crc_src
+rename \g_core[0].crc_reflect c0_crc_reflect
+rename \g_core[0].crc_wide c0_crc_wide
+rename \g_core[0].lc_mode c0_lc_mode
+rename \g_core[0].lc_pol c0_lc_pol
+rename \g_core[0].lc_diff c0_lc_diff
+rename \g_core[0].lc_stuff c0_lc_stuff
+rename \g_core[0].out_base c0_out_base
+rename \g_core[0].out_cnt c0_out_cnt
+rename \g_core[0].set_base c0_set_base
+rename \g_core[0].set_cnt c0_set_cnt
+rename \g_core[0].in_base c0_in_base
+rename \g_core[0].side_base c0_side_base
+rename \g_core[0].side_cnt c0_side_cnt
+rename \g_core[0].poly c0_poly
+rename \g_core[0].poly_hi c0_poly_hi
+rename \g_core[0].divcnt c0_divcnt
+rename \g_core[0].exec_pend c0_exec_pend
+rename \g_core[0].exec_ir c0_exec_ir
+rename \g_core[0].rsh c0_rsh
+rename \wq_pvm[0] c0_wq_pvm
+rename \wq_pvv[0] c0_wq_pvv
+rename \wq_pdm[0] c0_wq_pdm
+rename \wq_pdv[0] c0_wq_pdv
+rename \g_core[1].clkdiv c1_clkdiv
+rename \g_core[1].clkfrac c1_clkfrac
+rename \g_core[1].dpll_mode c1_dpll_mode
+rename \g_core[1].fifo_join c1_fifo_join
+rename \g_core[1].frac_acc c1_frac_acc
+rename \g_core[1].frac_step c1_frac_step
+rename \g_core[1].jmp_pin_prev c1_jmp_pin_prev
+rename \g_core[1].wrap_bot c1_wrap_bot
+rename \g_core[1].wrap_top c1_wrap_top
+rename \g_core[1].jmp_pin c1_jmp_pin
+rename \g_core[1].side_pindir c1_side_pindir
+rename \g_core[1].od c1_od
+rename \g_core[1].out_dir c1_out_dir
+rename \g_core[1].in_dir c1_in_dir
+rename \g_core[1].autopull c1_autopull
+rename \g_core[1].autopush c1_autopush
+rename \g_core[1].pull_th c1_pull_th
+rename \g_core[1].push_th c1_push_th
+rename \g_core[1].crc_src c1_crc_src
+rename \g_core[1].crc_reflect c1_crc_reflect
+rename \g_core[1].crc_wide c1_crc_wide
+rename \g_core[1].lc_mode c1_lc_mode
+rename \g_core[1].lc_pol c1_lc_pol
+rename \g_core[1].lc_diff c1_lc_diff
+rename \g_core[1].lc_stuff c1_lc_stuff
+rename \g_core[1].out_base c1_out_base
+rename \g_core[1].out_cnt c1_out_cnt
+rename \g_core[1].set_base c1_set_base
+rename \g_core[1].set_cnt c1_set_cnt
+rename \g_core[1].in_base c1_in_base
+rename \g_core[1].side_base c1_side_base
+rename \g_core[1].side_cnt c1_side_cnt
+rename \g_core[1].poly c1_poly
+rename \g_core[1].poly_hi c1_poly_hi
+rename \g_core[1].divcnt c1_divcnt
+rename \g_core[1].exec_pend c1_exec_pend
+rename \g_core[1].exec_ir c1_exec_ir
+rename \g_core[1].rsh c1_rsh
+rename \wq_pvm[1] c1_wq_pvm
+rename \wq_pvv[1] c1_wq_pvv
+rename \wq_pdm[1] c1_wq_pdm
+rename \wq_pdv[1] c1_wq_pdv
+rename \g_core[2].clkdiv c2_clkdiv
+rename \g_core[2].clkfrac c2_clkfrac
+rename \g_core[2].dpll_mode c2_dpll_mode
+rename \g_core[2].fifo_join c2_fifo_join
+rename \g_core[2].frac_acc c2_frac_acc
+rename \g_core[2].frac_step c2_frac_step
+rename \g_core[2].jmp_pin_prev c2_jmp_pin_prev
+rename \g_core[2].wrap_bot c2_wrap_bot
+rename \g_core[2].wrap_top c2_wrap_top
+rename \g_core[2].jmp_pin c2_jmp_pin
+rename \g_core[2].side_pindir c2_side_pindir
+rename \g_core[2].od c2_od
+rename \g_core[2].out_dir c2_out_dir
+rename \g_core[2].in_dir c2_in_dir
+rename \g_core[2].autopull c2_autopull
+rename \g_core[2].autopush c2_autopush
+rename \g_core[2].pull_th c2_pull_th
+rename \g_core[2].push_th c2_push_th
+rename \g_core[2].crc_src c2_crc_src
+rename \g_core[2].crc_reflect c2_crc_reflect
+rename \g_core[2].crc_wide c2_crc_wide
+rename \g_core[2].lc_mode c2_lc_mode
+rename \g_core[2].lc_pol c2_lc_pol
+rename \g_core[2].lc_diff c2_lc_diff
+rename \g_core[2].lc_stuff c2_lc_stuff
+rename \g_core[2].out_base c2_out_base
+rename \g_core[2].out_cnt c2_out_cnt
+rename \g_core[2].set_base c2_set_base
+rename \g_core[2].set_cnt c2_set_cnt
+rename \g_core[2].in_base c2_in_base
+rename \g_core[2].side_base c2_side_base
+rename \g_core[2].side_cnt c2_side_cnt
+rename \g_core[2].poly c2_poly
+rename \g_core[2].poly_hi c2_poly_hi
+rename \g_core[2].divcnt c2_divcnt
+rename \g_core[2].exec_pend c2_exec_pend
+rename \g_core[2].exec_ir c2_exec_ir
+rename \g_core[2].rsh c2_rsh
+rename \wq_pvm[2] c2_wq_pvm
+rename \wq_pvv[2] c2_wq_pvv
+rename \wq_pdm[2] c2_wq_pdm
+rename \wq_pdv[2] c2_wq_pdv
+rename \g_core[3].clkdiv c3_clkdiv
+rename \g_core[3].clkfrac c3_clkfrac
+rename \g_core[3].dpll_mode c3_dpll_mode
+rename \g_core[3].fifo_join c3_fifo_join
+rename \g_core[3].frac_acc c3_frac_acc
+rename \g_core[3].frac_step c3_frac_step
+rename \g_core[3].jmp_pin_prev c3_jmp_pin_prev
+rename \g_core[3].wrap_bot c3_wrap_bot
+rename \g_core[3].wrap_top c3_wrap_top
+rename \g_core[3].jmp_pin c3_jmp_pin
+rename \g_core[3].side_pindir c3_side_pindir
+rename \g_core[3].od c3_od
+rename \g_core[3].out_dir c3_out_dir
+rename \g_core[3].in_dir c3_in_dir
+rename \g_core[3].autopull c3_autopull
+rename \g_core[3].autopush c3_autopush
+rename \g_core[3].pull_th c3_pull_th
+rename \g_core[3].push_th c3_push_th
+rename \g_core[3].crc_src c3_crc_src
+rename \g_core[3].crc_reflect c3_crc_reflect
+rename \g_core[3].crc_wide c3_crc_wide
+rename \g_core[3].lc_mode c3_lc_mode
+rename \g_core[3].lc_pol c3_lc_pol
+rename \g_core[3].lc_diff c3_lc_diff
+rename \g_core[3].lc_stuff c3_lc_stuff
+rename \g_core[3].out_base c3_out_base
+rename \g_core[3].out_cnt c3_out_cnt
+rename \g_core[3].set_base c3_set_base
+rename \g_core[3].set_cnt c3_set_cnt
+rename \g_core[3].in_base c3_in_base
+rename \g_core[3].side_base c3_side_base
+rename \g_core[3].side_cnt c3_side_cnt
+rename \g_core[3].poly c3_poly
+rename \g_core[3].poly_hi c3_poly_hi
+rename \g_core[3].divcnt c3_divcnt
+rename \g_core[3].exec_pend c3_exec_pend
+rename \g_core[3].exec_ir c3_exec_ir
+rename \g_core[3].rsh c3_rsh
+rename \wq_pvm[3] c3_wq_pvm
+rename \wq_pvv[3] c3_wq_pvv
+rename \wq_pdm[3] c3_wq_pdm
+rename \wq_pdv[3] c3_wq_pdv
+async2sync
+design -stash gold
+
+read_verilog -sv build/pg_cluster_hc.v formal/pg_stubs.v
+prep -top pg_cluster
+flatten
+async2sync
+design -stash gate
+
+design -copy-from gold -as gold pg_cluster
+design -copy-from gate -as gate pg_cluster
+
+equiv_make gold gate equiv
+prep -top equiv
+equiv_simple -undef
+equiv_induct -undef
+equiv_status -assert
+
+# --- 7. tt_um_polyglot compositional equivalence ---
+design -reset
+
+read_verilog -sv src/project.v formal/pg_stubs.v
+prep -top tt_um_polyglot
+flatten
+async2sync
+design -stash gold
+
+read_verilog -sv build/tt_um_polyglot_hc.v formal/pg_stubs.v
+prep -top tt_um_polyglot
+flatten
+async2sync
+design -stash gate
+
+design -copy-from gold -as gold tt_um_polyglot
+design -copy-from gate -as gate tt_um_polyglot
+
+equiv_make gold gate equiv
+prep -top equiv
+equiv_simple -undef
+equiv_induct -undef
+equiv_status -assert
