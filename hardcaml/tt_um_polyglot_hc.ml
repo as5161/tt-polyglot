@@ -75,15 +75,15 @@ let create (i : _ I.t) : _ O.t =
         ]
       ()
   in
-  let miso     = Instantiation.output u_host "miso" in
-  let hw_en    = Instantiation.output u_host "hw_en" in
-  let hr_en    = Instantiation.output u_host "hr_en" in
-  let hr_peek  = Instantiation.output u_host "hr_peek" in
-  let haddr    = Instantiation.output u_host "haddr" in
-  let hwdata   = Instantiation.output u_host "hwdata" in
-  let sh_ld    = Instantiation.output u_host "sh_ld" in
-  let sh_shift = Instantiation.output u_host "sh_shift" in
-  let sh_clr   = Instantiation.output u_host "sh_clr" in
+  let miso     = Instantiation.o u_host "miso" in
+  let hw_en    = Instantiation.o u_host "hw_en" in
+  let hr_en    = Instantiation.o u_host "hr_en" in
+  let hr_peek  = Instantiation.o u_host "hr_peek" in
+  let haddr    = Instantiation.o u_host "haddr" in
+  let hwdata   = Instantiation.o u_host "hwdata" in
+  let sh_ld    = Instantiation.o u_host "sh_ld" in
+  let sh_shift = Instantiation.o u_host "sh_shift" in
+  let sh_clr   = Instantiation.o u_host "sh_clr" in
 
   let pout_w = wire 16 in
   let pins = concat_msb [ zero 8; ui_s1; miso; sel pout_w 14 8; uio_s1 ] in
@@ -114,11 +114,11 @@ let create (i : _ I.t) : _ O.t =
         ]
       ()
   in
-  let _unused_hrdata = Instantiation.output u_cluster "hrdata" in
-  rd_msb_w <== Instantiation.output u_cluster "rd_msb";
-  rd_d23_w <== Instantiation.output u_cluster "rd_d23";
-  pout_w   <== Instantiation.output u_cluster "pout";
-  let poe = Instantiation.output u_cluster "poe" in
+  let _unused_hrdata = Instantiation.o u_cluster "hrdata" in
+  rd_msb_w <== Instantiation.o u_cluster "rd_msb";
+  rd_d23_w <== Instantiation.o u_cluster "rd_d23";
+  pout_w   <== Instantiation.o u_cluster "pout";
+  let poe = Instantiation.o u_cluster "poe" in
 
   { O.uo_out  = concat_msb [ miso; sel pout_w 14 8 ]
   ; uio_out = sel pout_w 7 0
