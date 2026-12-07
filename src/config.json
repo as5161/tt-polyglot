@@ -14,7 +14,7 @@
   ],
   "CLOCK_PERIOD": 13.33,
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
-  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
+  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.1,
   "//irdrop": "With LibreLane 3.1.0.dev8 (TinyTapeout/tt-gds-action@ttihp27a) the bundled OpenROAD/PSM power-grid checker makes OpenROAD.IRDropReport fail the flow on PSM-0069 (connectivity on VPWR/VGND); the step and its script are unchanged from dev4. The Metal4 PDN reaches the SRAM macros only through Project.ExtendPowerStripes, which PSM does not see as connected (PSM-0039/0043). The step is an analysis report only (no VSRC_LOC_FILES, so its numbers are not a sign-off); LVS and the TT precheck still check power connectivity. Same RTL was green on dev4 (2 Dec); the SRAM supply pins are then proven by LVS.",
   "RUN_IRDROP_REPORT": false,
   "RUN_LINTER": 1,
