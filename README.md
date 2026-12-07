@@ -37,7 +37,7 @@ planned for.
 | I2C master / target | 19 / 79 | open-drain, **repeated START, hardware clock stretching**, ACK/NACK |
 | 1-Wire master | 22 | open-drain, reset/presence pulse, bit slots |
 | WS2812 / NeoPixel | 4 | *never planned*: exact 400/800 ns pulses |
-| 10BASE-T-style Manchester TX | 6 | *never planned*: differential TD+/TD-, 6 clocks/bit (**10 Mbit/s at 60 MHz**, the declared clock, inside the 73 MHz slow-corner sign-off). Transmit only, no link pulses: a line-code demo, not an Ethernet PHY |
+| 10BASE-T-style Manchester TX | 6 | *never planned*: differential TD+/TD-, 6 clocks/bit (**10 Mbit/s at 60 MHz**, the declared clock, inside the 76 MHz slow-corner sign-off). Transmit only, no link pulses: a line-code demo, not an Ethernet PHY |
 | USB 1.1 low-speed TX / RX | 30 / 49 | *never planned*: NRZI, **bit stuffing/unstuffing**, SE0 EOP, on-chip TX-to-RX loopback |
 | CAN 2.0A TX | 122 | *never planned*: open-drain **bitwise arbitration**, 5-bit stuffing, **hardware CRC-15**, ACK/NACK (500 kbit/s at 60 MHz) |
 | CAN 2.0A RX | 121 | *never planned*: every base frame (data DLC 0-15, remote frames); SOF hard sync + **DPLL re-sync on every falling edge**, de-stuffing, **hardware CRC-15 check**, drives the ACK slot, stuff/form/CRC error flags; locks to a sender -0.55 % to +0.47 % off nominal (1 frame in 5 without the DPLL); wired-AND bus or a CAN transceiver (one `.define`) |
@@ -142,6 +142,8 @@ timing closed at `13.70 ns`: slow-corner worst path **13.60 ns (73.5 MHz at
 1.08 V / 125 C)** with zero DRC, LVS, antenna, setup, hold, or max-cap
 violations.
 
+v3.2 (toolchain move to LibreLane 3.1.0.dev8) first cost 0.07 ns at 13.70 ns (-0.069 ns, 4 endpoints). Setting `MAX_TRANSITION_CONSTRAINT` to 0.75 ns forced the resizer to fix the 1.84 ns-slew nets on the SRAM-to-OUT-shifter path, and timing closed at **13.33 ns**: worst path **13.107 ns (76.3 MHz at 1.08 V / 125 C)**, typ **8.196 ns (about 122 MHz)**, setup slack +0.223 ns slow, +5.134 ns typ, hold +0.009 / +0.139 / +0.317 ns (fast / typ / slow), LVS / DRC / antenna 0 / 0 / 0, 11 slow max-slew violations (down from 21). Run 47885295406 on main 16f6ab7.
+
 | metric | post-PnR result (v3.0, run 46745551620) |
 |---|---|
 | DRC / LVS / antenna violations | **0 / 0 / 0** (500 antenna cells, 196 diodes) |
@@ -152,8 +154,8 @@ violations.
 | total power (typ, at 73 MHz) | **13.79 mW** |
 
 Clock: `info.yaml` declares **60 MHz**, the board clock Tiny Tapeout has
-confirmed, which leaves **3.06 ns** of setup margin at the slow corner (the
-flow signs off at 73.5 MHz). The example programs quote `clkdiv` values for 60 MHz.
+confirmed, which leaves **3.56 ns** of setup margin at the slow corner (the
+flow signs off at 76.3 MHz). The example programs quote `clkdiv` values for 60 MHz.
 
 See [docs/verification.md](docs/verification.md) for the full routing and
 signal-integrity closure history.

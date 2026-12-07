@@ -3,7 +3,7 @@ project:
   title:        "Polyglot protocol emulator"      # Project title
   author:       "Aamir Sohail"                    # Your name (or keep "Polyglot authors")
   discord:      ""                                # Your discord username (optional, assigns Tapeout role)
-  description:  "4-core SRAM-backed cycle-exact programmable protocol engine (UART, SPI, I2C, 1-Wire, WS2812, USB-LS, CAN TX/RX, SWD, DShot)"
+  description:  "4-core SRAM-backed cycle-exact protocol engine: 28 programs incl. USB FS, CAN/CAN FD, 10BASE-T TX, I2C, SPI, UART, SWD, MIL-1553"
   language:     "Verilog"
   clock_hz:      75000000
 
