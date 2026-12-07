@@ -5,7 +5,7 @@ project:
   discord:      ""                                # Your discord username (optional, assigns Tapeout role)
   description:  "4-core SRAM-backed cycle-exact programmable protocol engine (UART, SPI, I2C, 1-Wire, WS2812, USB-LS, CAN TX/RX, SWD, DShot)"
   language:     "Verilog"
-  clock_hz:      75000000
+  clock_hz:      60000000
 
   tiles: "8x4"
   top_module:  "tt_um_polyglot"
