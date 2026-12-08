@@ -82,7 +82,7 @@ def check(prog, obs):
     blocking = blocking_pcs(prog)
     clkdiv = max(1, prog.cfg["clkdiv"])
     problems, checked = [], 0
-    for res, (kind, args) in zip(check_directives(prog), prog.timing):
+    for res, (kind, args, _x) in zip(check_directives(prog), prog.timing):
         if kind == "react":
             continue
         a, b = prog.labels[args[0]], prog.labels[args[1] if kind != "period" else args[0]]

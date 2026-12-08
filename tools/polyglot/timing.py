@@ -235,7 +235,7 @@ def _label_pc(prog, name, n):
     return pc
 
 
-def _walk(nodes, n, src, start_t, is_end, restart_at_src=True):
+def _walk(nodes, n, src, start_t, is_end, restart_at_src=True, skip=frozenset()):
     """Enumerate stall-free paths from `src`.  `start_t` is the presentation
     time of the instruction after `src` relative to the reference point.
     Returns (times, blocked, unknown_reason, witnesses)."""
@@ -258,6 +258,8 @@ def _walk(nodes, n, src, start_t, is_end, restart_at_src=True):
             return
         if restart_at_src and v == src:
             return                      # measurement restarts at the latest presentation of src
+        if v in skip:
+            return                      # declared error exit (`!label`): not measured
         if nodes[v]["dynamic"]:
             unknown.append(f"dynamic pc write at 0x{v:02x}")
             return
@@ -296,8 +298,8 @@ def check_directives(prog):
     nodes = _decode_all(prog)
     clkdiv = max(1, prog.cfg["clkdiv"])
     out = []
-    for kind, args in getattr(prog, "timing", []):
-        res = dict(kind=kind, spec=" ".join([kind] + [str(a) for a in args]),
+    for kind, args, excl in getattr(prog, "timing", []):
+        res = dict(kind=kind, spec=" ".join([kind] + [str(a) for a in args] + (["!" + "|".join(excl)] if excl else [])),
                    status="UNKNOWN", ticks=[], detail="", blocked=0)
         try:
             if kind in ("exact", "range", "period", "after"):
@@ -311,19 +313,20 @@ def check_directives(prog):
                 else:
                     a_name, b_name, lo, hi = args
                 a = _label_pc(prog, a_name, n)
-                b = _label_pc(prog, b_name, n)
+                bs = {_label_pc(prog, x, n) for x in b_name.split("|")}
+                skip = frozenset(_label_pc(prog, x, n) for x in excl)
                 if kind != "after" and nodes[a]["blocking"]:
                     res["detail"] = f"'{a_name}' is a blocking instruction; use 'after' to measure from its completion"
                     out.append(res)
                     continue
                 times, blocked, unknown = _walk(nodes, n, a, nodes[a]["ticks"],
-                                                lambda v, b=b: v == b)
+                                                lambda v, bs=bs: v in bs, skip=skip)
                 res["blocked"] = blocked
                 res["ticks"] = sorted(times)
                 bad = [t for t in times if not lo <= t <= hi]
                 if bad:
                     res["status"] = "FAIL"
-                    wpath = " -> ".join(f"0x{x:02x}" for x in times[bad[0]] + [b])
+                    wpath = " -> ".join(f"0x{x:02x}" for x in times[bad[0]])
                     res["detail"] = (f"path takes {bad[0]} ticks, contract {lo}..{hi} (witness {wpath}; "
                                      f"may be infeasible)")
                 elif unknown:
@@ -332,12 +335,15 @@ def check_directives(prog):
                     res["detail"] = "no stall-free path reaches the end point"
                 else:
                     res["status"] = "PASS"
-                    res["detail"] = f"{res['ticks']} ticks = {[t * clkdiv for t in res['ticks']]} clk"
+                    res["detail"] = f"{res['ticks']} ticks"
+                    if not prog.cfg.get("clkfrac", 0):
+                        res["detail"] += f" = {[t * clkdiv for t in res['ticks']]} clk"
                     if blocked:
                         res["detail"] += f"; {blocked} path(s) end in a blocking instruction (not measured)"
             elif kind == "react":
                 a_name, bound = args
                 a = _label_pc(prog, a_name, n)
+                skip = frozenset(_label_pc(prog, x, n) for x in excl)
                 if not nodes[a]["blocking"]:
                     res["detail"] = f"'{a_name}' is not a blocking instruction"
                     out.append(res)
@@ -347,7 +353,7 @@ def check_directives(prog):
 
                 def is_ev(v):
                     return writes_pins(words[v], cfg) and (not nodes[v]["blocking"] or _has_side(words[v], cfg))
-                times, blocked, unknown = _walk(nodes, n, a, nodes[a]["ticks"], is_ev, restart_at_src=False)
+                times, blocked, unknown = _walk(nodes, n, a, nodes[a]["ticks"], is_ev, restart_at_src=False, skip=skip)
                 res["blocked"] = blocked
                 res["ticks"] = sorted(times)
                 if times and max(times) > bound:

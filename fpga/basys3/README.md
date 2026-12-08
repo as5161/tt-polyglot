@@ -23,8 +23,10 @@ reports (not committed). Last build: timing met (WNS +0.387 ns), 38 % LUTs.
 
 The host SPI port is driven by an ESP32 bridge on JA (3.3 V logic). The bridge
 protocol is: 2-byte big-endian length, then that many bytes to clock out on
-SPI; it answers with the same number of bytes clocked in. (The bridge sketch is
-not in this repo yet.)
+SPI; it answers with the same number of bytes clocked in. The sketch is
+`fpga/esp32_bridge/esp32_bridge.ino` (bit-banged mode-0 SPI; CS = GPIO5,
+MOSI = GPIO23, MISO = GPIO19, SCK = GPIO18; 115200 baud; not yet compiled or
+run on hardware).
 
 ## Running programs
 
