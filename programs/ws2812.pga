@@ -5,10 +5,17 @@
 .clkdiv 6
 .side   uo1 1
 .shift  out left autopull 16
+; T0H = 4 ticks, T1H = 8 ticks, 12 ticks per bit cell (out stalls on an empty FIFO)
+.timing after bit bit 12 12      ; bit cell, from the end of `out` to the next cell
+.timing exact hi zero 4          ; 0 bit: high for 4 ticks
+.timing exact hi one 4           ; 1 bit: first half of the high time
+.timing exact one bit 4          ; 1 bit: second half (8 ticks high in total)
 .wrap_target
 bit:
     out x, 1        side 0 [3]
+hi:
     jmp !x zero     side 1 [3]
+one:
     jmp bit         side 1 [3]
 zero:
     nop             side 0 [3]

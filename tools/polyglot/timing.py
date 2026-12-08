@@ -22,7 +22,7 @@ def _decode_node(w, pc, n, wb, wt):
         cond = (a >> 7) & 0xF
         tgt = a & 0x7F
         succs = [tgt] if cond == 0 else [tgt, fall]
-    elif op == 5 and ((a >> 8) & 7) == 5:  # mov pc, ...
+    elif op in (3, 5) and ((a >> 8) & 7) == 5:  # mov pc, ... / out pc, ...
         succs = []
         dynamic = True
     else:
@@ -165,8 +165,16 @@ def analyze(prog, clock_hz=50_000_000):
             targets=sorted("/".join(pc_labels.get(t, [f"pc_{t:02x}"])) for t in targets_hit),
         ))
 
+    checks = check_directives(prog)
+    for c in checks:
+        if c["status"] in ("FAIL", "ERROR"):
+            errors.append(f".timing {c['spec']}: {c['detail']}")
+        elif c["status"] == "UNKNOWN":
+            warnings.append(f".timing {c['spec']}: UNKNOWN ({c['detail']})")
+
     return dict(
         name=prog.name,
+        checks=checks,
         words=n,
         clkdiv=clkdiv,
         clock_hz=clock_hz,
@@ -175,6 +183,197 @@ def analyze(prog, clock_hz=50_000_000):
         errors=errors,
         warnings=warnings,
     )
+
+# ---------------------------------------------------------------------------
+# `.timing` contracts.  A program may state timing it promises, e.g.
+#
+#   .timing period bit 8          every pass round the loop at `bit` takes 8 ticks
+#   .timing exact start bit 8     start -> bit is always 8 ticks
+#   .timing range a b 5 7         a -> b takes 5..7 ticks
+#   .timing after getbyte start 8 8   from the *completion* of a blocking
+#                                 instruction to the presentation of `start`
+#   .timing react w 3             pin write at most 3 ticks after blocking `w` completes
+#
+# Time base: an instruction is *presented* when the previous one's 1+delay
+# ticks are over; its side-set (and, if it does not stall, its main-op pin
+# write) happens on that tick.  `exact/range/period` measure presentation to
+# presentation and only follow stall-free paths: a path that reaches another
+# blocking instruction (wait/pull/push/autopull/autopush) before the end
+# point is dropped ("blocked"), since its length depends on the outside world.
+#
+# Results: PASS is sound for the stall-free paths (every branch outcome is
+# treated as possible).  FAIL comes with a witness path, which may be
+# infeasible when the branch conditions exclude it.  UNKNOWN: a data-dependent
+# loop, a dynamic `mov pc`/`out pc`, the path cap, or no stall-free path.
+# ---------------------------------------------------------------------------
+PATH_CAP = 4096
+
+
+def writes_pins(w, cfg):
+    """True if the instruction can write pin values or directions when presented/executed."""
+    op = (w >> 20) & 0xF
+    f3 = ((w & 0x7FF) >> 8) & 7
+    if (w >> 19) & 1 and cfg.get("side_cnt", 0):
+        return True
+    if op in (3, 5) and f3 in (0, 4) and cfg.get("out_cnt", 0):  # out / mov -> pins, pindirs
+        return True
+    if op == 7 and f3 in (0, 4) and cfg.get("set_cnt", 0):       # set -> pins, pindirs
+        return True
+    return False
+
+
+def _has_side(w, cfg):
+    return bool((w >> 19) & 1 and cfg.get("side_cnt", 0))
+
+
+def _label_pc(prog, name, n):
+    if name not in prog.labels:
+        raise KeyError(f"unknown label '{name}'")
+    pc = prog.labels[name]
+    if pc >= n:
+        raise KeyError(f"label '{name}' points past the last instruction")
+    return pc
+
+
+def _walk(nodes, n, src, start_t, is_end, restart_at_src=True):
+    """Enumerate stall-free paths from `src`.  `start_t` is the presentation
+    time of the instruction after `src` relative to the reference point.
+    Returns (times, blocked, unknown_reason, witnesses)."""
+    times = {}
+    blocked = 0
+    unknown = []
+    paths = [0]
+
+    def visit(v, t, path):
+        nonlocal blocked
+        paths[0] += 1
+        if paths[0] > PATH_CAP:
+            if "path cap" not in unknown:
+                unknown.append("path cap")
+            return
+        if v >= n:
+            return
+        if is_end(v):
+            times.setdefault(t, path)
+            return
+        if restart_at_src and v == src:
+            return                      # measurement restarts at the latest presentation of src
+        if nodes[v]["dynamic"]:
+            unknown.append(f"dynamic pc write at 0x{v:02x}")
+            return
+        if nodes[v]["blocking"]:
+            blocked += 1
+            return
+        if v in path:
+            unknown.append(f"data-dependent loop through 0x{v:02x}")
+            return
+        for s in nodes[v]["succs"]:
+            visit(s, t + nodes[v]["ticks"], path + [v])
+
+    for s in nodes[src]["succs"]:
+        visit(s, start_t, [src])
+    return times, blocked, unknown
+
+
+def _decode_all(prog):
+    n = len(prog.words)
+    wb = prog.wrap_bot if prog.wrap_bot is not None else 0
+    wt = prog.wrap_top if prog.wrap_top is not None else max(0, n - 1)
+    nodes = [_decode_node(w, i, n, wb, wt) for i, w in enumerate(prog.words)]
+    for nd in nodes:    # may stall: wait, blocking push/pull, and OUT/IN with autopull/autopush
+        nd["blocking"] = (nd["is_sync"] or (nd["op"] == 3 and bool(prog.cfg.get("autopull")))
+                          or (nd["op"] == 2 and bool(prog.cfg.get("autopush"))))
+    return nodes
+
+
+def blocking_pcs(prog):
+    return {nd["pc"] for nd in _decode_all(prog) if nd["blocking"]}
+
+
+def check_directives(prog):
+    """Evaluate the program's `.timing` directives. Returns a list of result dicts."""
+    n = len(prog.words)
+    nodes = _decode_all(prog)
+    clkdiv = max(1, prog.cfg["clkdiv"])
+    out = []
+    for kind, args in getattr(prog, "timing", []):
+        res = dict(kind=kind, spec=" ".join([kind] + [str(a) for a in args]),
+                   status="UNKNOWN", ticks=[], detail="", blocked=0)
+        try:
+            if kind in ("exact", "range", "period", "after"):
+                if kind == "period":
+                    a_name, = args[:1]
+                    b_name = a_name
+                    lo, hi = (args[1], args[1])
+                elif kind == "exact":
+                    a_name, b_name, lo = args
+                    hi = lo
+                else:
+                    a_name, b_name, lo, hi = args
+                a = _label_pc(prog, a_name, n)
+                b = _label_pc(prog, b_name, n)
+                if kind != "after" and nodes[a]["blocking"]:
+                    res["detail"] = f"'{a_name}' is a blocking instruction; use 'after' to measure from its completion"
+                    out.append(res)
+                    continue
+                times, blocked, unknown = _walk(nodes, n, a, nodes[a]["ticks"],
+                                                lambda v, b=b: v == b)
+                res["blocked"] = blocked
+                res["ticks"] = sorted(times)
+                bad = [t for t in times if not lo <= t <= hi]
+                if bad:
+                    res["status"] = "FAIL"
+                    wpath = " -> ".join(f"0x{x:02x}" for x in times[bad[0]] + [b])
+                    res["detail"] = (f"path takes {bad[0]} ticks, contract {lo}..{hi} (witness {wpath}; "
+                                     f"may be infeasible)")
+                elif unknown:
+                    res["detail"] = "; ".join(sorted(set(unknown)))
+                elif not times:
+                    res["detail"] = "no stall-free path reaches the end point"
+                else:
+                    res["status"] = "PASS"
+                    res["detail"] = f"{res['ticks']} ticks = {[t * clkdiv for t in res['ticks']]} clk"
+                    if blocked:
+                        res["detail"] += f"; {blocked} path(s) end in a blocking instruction (not measured)"
+            elif kind == "react":
+                a_name, bound = args
+                a = _label_pc(prog, a_name, n)
+                if not nodes[a]["blocking"]:
+                    res["detail"] = f"'{a_name}' is not a blocking instruction"
+                    out.append(res)
+                    continue
+                cfg = prog.cfg
+                words = prog.words
+
+                def is_ev(v):
+                    return writes_pins(words[v], cfg) and (not nodes[v]["blocking"] or _has_side(words[v], cfg))
+                times, blocked, unknown = _walk(nodes, n, a, nodes[a]["ticks"], is_ev, restart_at_src=False)
+                res["blocked"] = blocked
+                res["ticks"] = sorted(times)
+                if times and max(times) > bound:
+                    res["status"] = "FAIL"
+                    res["detail"] = f"latency up to {max(times)} ticks, contract <= {bound}"
+                elif unknown:
+                    res["detail"] = "; ".join(sorted(set(unknown)))
+                elif not times:
+                    res["detail"] = "no stall-free path reaches a pin write"
+                else:
+                    res["status"] = "PASS"
+                    t = max(times)
+                    res["detail"] = f"{res['ticks']} ticks"
+                    w = words[a]
+                    gpio_wait = ((w >> 20) & 0xF) == 1 and ((w >> 8) & 3) == 0
+                    if gpio_wait and not prog.cfg.get("clkfrac", 0):
+                        res["detail"] += (f"; input edge to pout: {t * clkdiv + 1}..{t * clkdiv + clkdiv} clk "
+                                          f"(+1 to the pad)")
+            else:
+                res["detail"] = f"unknown .timing kind '{kind}'"
+        except (KeyError, ValueError) as e:
+            res["status"] = "ERROR"
+            res["detail"] = e.args[0] if e.args else str(e)
+        out.append(res)
+    return out
+
 
 def format_report(rep):
     """Format an analyze() dictionary into a concise terminal report."""
@@ -193,6 +392,8 @@ def format_report(rep):
             )
     else:
         lines.append("  (no deterministic non-blocking loops)")
+    for c in rep.get("checks", []):
+        lines.append(f"  [{c['status']:7s}] .timing {c['spec']}: {c['detail']}")
     for w in rep["warnings"]:
         lines.append(f"  WARN:  {w}")
     for e in rep["errors"]:

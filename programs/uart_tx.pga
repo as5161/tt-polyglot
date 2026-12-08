@@ -5,8 +5,15 @@
 .side   uo0 1            ; side-set drives TX
 .out    uo0 1
 .shift  out right        ; LSB first
+; timing contract, proven by `pgasm --check-timing` and checked against the model
+.timing exact start bit 8        ; start bit: 8 ticks
+.timing period bit 8             ; every data bit: 8 ticks
+.timing exact bit getb 8         ; last data bit before the stop bit: 8 ticks
+.timing after getb start 8 8     ; stop/idle: 8 ticks once the byte is pulled
 .wrap_target
+getb:
     pull            side 1 [7]   ; stop bit / idle high, wait for a byte
+start:
     set x, 7        side 0 [7]   ; start bit
 bit:
     out pins, 1                  ; data bit
