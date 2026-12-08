@@ -163,7 +163,7 @@ configure, start. Independent Python protocol models then check the pins:
 | FIFO_JOIN change clears | rewriting the same mode keeps the FIFO; split -> 8 TX, 8 TX -> split and 8 RX -> split all empty it (no stale words). Fails on the pre-fix RTL |
 | CAN 2.0A TX | a CAN 2.0A frame from `can_tx.pga` through the SPI port, checked on RTL and the gate-level netlist |
 
-In addition, fourteen standalone device-model tests in `test/proto/` run in CI
+In addition, twenty-two standalone device-model tests in `test/proto/` run in CI
 against the cycle-accurate golden model:
 
 | test (`test/proto/`) | checks |
@@ -189,6 +189,7 @@ against the cycle-accurate golden model:
 | `test_eth_10baset.py` | 10BASE-T Ethernet (10.000 Mbit/s, `manchester ieee diff`) ICMP ping frame with hardware CRC-32 FCS (`0xEDB88320 reflect out`) verified against `zlib.crc32`. Kills 4/4 program mutants |
 | `test_usb_pd_bmc.py` | USB-PD 300 kbit/s BMC (`linecode bmc`) GoodCRC and Source_Capabilities (5V/3A PDO) frames with 64-bit preamble, SOP/EOP K-codes, 4B5B, and CRC-32. Kills 4/4 program mutants |
 | `test_spdif.py` | S/PDIF (IEC 60958) 3.000 Mbit/s BMC audio TX with 8-cell B-preamble, 24-bit PCM, V/U/C flags, and even parity. Kills 4/4 program mutants |
+| `test_fpga_i2c_bench.py` | the Basys 3 I2C bench (`i2c_master` on core 0, `fpga/basys3/i2c_target_uio67.pga` on core 1, external wired-AND between uio4/5 and uio6/7) reproduces the words read back from the FPGA: write gives master RX `0x108, 0x1bc` and target RX `0xde`; write + repeated-START read of `0x5A` gives master RX `0x108, 0x1bc, 0x10a, 0xb5` |
 
 ### Bugs found by the protocol tests
 
@@ -271,14 +272,21 @@ macros:
 | metric | v2 (`v4-both`) | v2.1 (`v21-am6`, gds #85/#86) | v2.1 (`v21-postgrt`, gds #95) | v2.2 (`v22-pm70`, gds #111) | v2.3 (`v22-pr73`, gds #117) | **v3.0 (`919c14d`, run 46745551620)** | **v3.2 (`hold-margin`, run 47967566155)** |
 |---|---|---|---|---|---|---|---|
 | DRC / LVS / antenna violations | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | **0 / 0 / 0** | **0 / 0 / 0** |
-| standard cells + macros | 34,183 + 4 SRAM (52.5 %) | 26,421 + 4 SRAM (45.6 %) | 26,626 + 4 SRAM (45.9 %) | 28,154 + 4 SRAM (47.5 %) | 28,969 + 4 SRAM (49.1 %) | **32,786 + 4 SRAM (52.75 %)** | not recorded |
-| wirelength | 2.42 m | 1.77 m | 1.76 m | 1.88 m | 1.94 m | **2.76 m (GRT est.)** | not recorded |
+| standard cells + macros | 34,183 + 4 SRAM (52.5 %) | 26,421 + 4 SRAM (45.6 %) | 26,626 + 4 SRAM (45.9 %) | 28,154 + 4 SRAM (47.5 %) | 28,969 + 4 SRAM (49.1 %) | **32,786 + 4 SRAM (52.75 %)** | **34,729 + 4 SRAM (55.76 %)** |
+| wirelength | 2.42 m | 1.77 m | 1.76 m | 1.88 m | 1.94 m | **2.76 m (GRT est.)** | **2.21 m** |
 | setup slack, slow 1.08 V / 125 C | +5.06 ns | +2.76 ns (about 45 MHz) | +5.63 ns (worst path 19.37 ns, 51.6 MHz) | +0.093 ns at 14.29 ns (worst path 14.20 ns, 70.4 MHz) | +0.074 ns at 13.70 ns (worst path 13.63 ns, 73.4 MHz) | **+0.098 ns at 13.70 ns** (worst path 13.60 ns, **73.5 MHz**) | **+0.075 ns at 13.33 ns** (worst path 13.255 ns, **75.4 MHz**) |
-| setup slack, typ 1.20 V / 25 C | +12.69 ns | +10.97 ns (about 71 MHz) | +12.93 ns (about 83 MHz) | +5.46 ns (8.83 ns, about 113 MHz) | +5.22 ns (8.48 ns, about 118 MHz) | **+5.316 ns** (8.38 ns, about 119 MHz) | not recorded |
-| hold slack, slow / typ / fast | +0.55 / not recorded / +0.055 ns | +0.34 / +0.12 / +0.0005 ns | +0.38 / +0.15 / +0.026 ns | +0.40 / +0.17 / +0.034 ns | +0.40 / +0.17 / +0.030 ns (0.25 ns clock uncertainty included) | **+0.319 / +0.145 / +0.032 ns** (0.25 ns clock uncertainty included) | not recorded / not recorded / **+0.067 ns** (fast) |
-| max-cap / max-slew violations (slow) | 0 / 21 | 0 / 6 | 0 / 6 | 0 / 9 | 0 / 12 | **0 / 11** | not recorded |
-| total power (typ) | 6.37 mW | 6.48 mW | 6.48 mW | 11.3 mW (at 70 MHz) | 13.0 mW (at 73 MHz) | **13.79 mW** (at 73 MHz) | not recorded |
+| setup slack, typ 1.20 V / 25 C | +12.69 ns | +10.97 ns (about 71 MHz) | +12.93 ns (about 83 MHz) | +5.46 ns (8.83 ns, about 113 MHz) | +5.22 ns (8.48 ns, about 118 MHz) | **+5.316 ns** (8.38 ns, about 119 MHz) | **+5.092 ns** (8.24 ns, about 121 MHz) |
+| hold slack, slow / typ / fast | +0.55 / not recorded / +0.055 ns | +0.34 / +0.12 / +0.0005 ns | +0.38 / +0.15 / +0.026 ns | +0.40 / +0.17 / +0.034 ns | +0.40 / +0.17 / +0.030 ns (0.25 ns clock uncertainty included) | **+0.319 / +0.145 / +0.032 ns** (0.25 ns clock uncertainty included) | **+0.398 / +0.194 / +0.067 ns** |
+| max-cap / max-slew violations (slow) | 0 / 21 | 0 / 6 | 0 / 6 | 0 / 9 | 0 / 12 | **0 / 11** | **0 / 16** |
+| total power (typ) | 6.37 mW | 6.48 mW | 6.48 mW | 11.3 mW (at 70 MHz) | 13.0 mW (at 73 MHz) | **13.79 mW** (at 73 MHz) | **19.69 mW** (at 75 MHz) |
 | flow time | 3 h 03 | 1 h 16 | 54 min | 64 min | 85 min | **2 h 22** | 1 h 42 |
+
+v3.2 cell count, wirelength, typical-corner setup, slow/typ hold, slew
+count and power are from `tt_submission/stats/metrics.csv` of the main gds
+run 47995399584 (commit 99b7a94, the same tree as `hold-margin` @5a08b66);
+its slow setup (+0.075 ns) and fast hold (+0.067 ns) match run 47967566155.
+Power is OpenROAD's estimate at the 13.33 ns flow clock (internal 16.66 +
+switching 2.99 + leakage 0.04 mW).
 
 The remaining slew violations are long nets into SRAM input pins (the SRAM
 library is characterized to 0.595 ns input transition); timing still closes
@@ -297,7 +305,7 @@ cd test && make                                  # 19 protocol tests, RTL
 cd test && make GATES=yes PDK_ROOT=...           # 19 protocol tests, gate level
 python3 test/cosim/run_cosim.py --seeds 200 --cov   # lock-step co-simulation
 python3 test/cosim/mutate.py                     # mutation score
-python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_can_rx, test_swd, test_dshot, test_dmx512, test_lin, test_ir_nec, test_midi, test_edge_capture, test_usb_fs_enum, test_learn_replay, test_mil1553, test_can_ext_fd, test_eth_10baset, test_usb_pd_bmc, test_spdif
+python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_can_rx, test_swd, test_dshot, test_dmx512, test_lin, test_ir_nec, test_midi, test_edge_capture, test_usb_fs_enum, test_learn_replay, test_mil1553, test_can_ext_fd, test_eth_10baset, test_usb_pd_bmc, test_spdif, test_fpga_i2c_bench
 cd formal && sby -f pg_core.sby                  # proofs (also pg_fifo, pg_fifo_pair, pg_host_spi, pg_pinmerge_retime)
 ```
 
