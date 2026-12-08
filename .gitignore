@@ -17,3 +17,11 @@ synth/gate_level_netlist.v
 synth/*.log
 __pycache__/
 synth/synth.ys
+
+# Basys 3 / Vivado build products
+fpga/basys3/build/
+.Xil/
+vivado*.jou
+vivado*.log
+vivado*.str
+*.bit

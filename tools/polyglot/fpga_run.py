@@ -1,9 +1,12 @@
 import argparse
+import os
 import sys
 import time
+
 import serial
 
-sys.path.insert(0, "tools")
+# polyglot package lives in <repo>/tools, wherever this script is run from
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from polyglot import asm, host
 
 
@@ -27,7 +30,8 @@ class ESP32Bridge:
 def main():
     ap = argparse.ArgumentParser(description="Run .pga programs on Basys 3 via ESP32")
     ap.add_argument("programs", nargs="+", help=".pga files (loaded onto cores 0..3)")
-    ap.add_argument("--port", default="COM5")
+    ap.add_argument("--port", default=os.environ.get("POLYGLOT_PORT", "COM5"),
+                    help="ESP32 bridge serial port (default: $POLYGLOT_PORT or COM5)")
     ap.add_argument("--loop", type=lambda x: int(x, 0), default=0,
                     help="Internal pin loopback mask written to R_LOOP (e.g. 0xFF)")
     ap.add_argument("--push", action="append", default=[],
@@ -44,6 +48,7 @@ def main():
 
         pg.stop()
         pg.write(host.R_LOOP, args.loop)
+        pg.write(host.R_FLAGS, 0)
 
         mask = 0
         for core, path in enumerate(args.programs):
@@ -67,7 +72,7 @@ def main():
         time.sleep(args.wait)
         pg.stop()
 
-        print(f"FIFOSTAT: {pg.fifostat():#08x}  PINS: {pg.read(host.R_PINS):#08x}")
+        print(f"FIFOSTAT: {pg.fifostat():#08x}  PINS: {pg.read(host.R_PINS):#08x}  FLAGS: {pg.read(host.R_FLAGS):#04x}")
         for core in range(len(args.programs)):
             rx = []
             while True:
