@@ -34,6 +34,15 @@
 ;   flag 5 = CRC error (no ACK)
 ;   flag 6 = stuff error or form error (CRC delimiter dominant)
 .program can_rx
+; Timing contracts (proved by `pgasm --check-timing`; error exits serr/ferr and
+; the end-of-data handoff `de` are not bit-to-bit paths): every kernel entry
+; (the bit-sample branch, tick 0) reaches the next one exactly 12 ticks later on
+; every path (data, stuff bit, run handoff), and the ACK slot is driven for 12.
+.timing exact hl0 hl0|hl1|dl0|dl1 12 !serr|ferr|de
+.timing exact hl1 hl0|hl1|dl0|dl1 12 !serr|ferr|de
+.timing exact dl0 dl0|dl1 12 !serr|ferr|de
+.timing exact dl1 dl0|dl1 12 !serr|ferr|de
+.timing exact ack_d ack_r 12
 ; Pin wiring. Wired-AND logic-level bus (default): TXD = RXD = the bus pin.
 ; With a CAN transceiver (MCP2551, TJA1051, ...): point TXD at the pin wired to
 ; the transceiver's TXD input and RXD at the pin wired to its RXD output, e.g.
@@ -223,7 +232,9 @@ delim:
     jmp idle
 ack:
     nop             [3]          ; d2..5
+ack_d:
     set pins, 0     [11]         ; d6..17: dominant for the whole ACK slot
+ack_r:
     set pins, 1                  ; d18
     flag set 4                   ; frame OK
     set y, 7

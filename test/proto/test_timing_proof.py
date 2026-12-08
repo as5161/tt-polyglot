@@ -129,6 +129,17 @@ w:
     rep = analyze(assemble(cases["unknown label is an ERROR"], "t"))
     ok(bool(rep["errors"]), "ERROR/FAIL verdicts become analyzer errors (pgasm --check-timing exits 1)")
 
+    # 6: end-point alternatives (`a|b`) and error-exit exclusions (`!lbl`), on can_rx
+    rx = src("can_rx")
+    ok(statuses(assemble(rx, "can_rx")) == ["PASS"] * 5, f"can_rx contracts: {statuses(assemble(rx, 'can_rx'))}")
+    mut = rx.replace("hl0_st:\n    set y, 4        [8]", "hl0_st:\n    set y, 4        [9]")
+    ok(mut != rx and "FAIL" in statuses(assemble(mut, "can_rx")), "can_rx stuff-bit pad +1 tick is FAIL")
+    mut = rx.replace("    set pins, 0     [11]", "    set pins, 0     [10]")
+    ok(mut != rx and "FAIL" in statuses(assemble(mut, "can_rx")), "can_rx ACK slot -1 tick is FAIL")
+    t = ".program t\n.timing exact a b|c 2 !e\na:\n jmp !x e\n nop\nb:\n nop\nc:\n nop\ne:\n jmp b [9]\n"
+    ok(statuses(assemble(t, "t")) == ["PASS"], f"alternative end points + excluded exit: {statuses(assemble(t, 't'))}")
+    ok(statuses(assemble(t.replace(" !e", ""), "t")) != ["PASS"], "same without the exclusion is not PASS")
+
     print("timing_proof:", "all passed" if not FAILS else f"{len(FAILS)} FAILED")
     sys.exit(1 if FAILS else 0)
 

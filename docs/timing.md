@@ -13,6 +13,10 @@ the same program to make sure the proof and the model agree
 .timing react w 3               ; pin write at most 3 ticks after blocking `w` completes
 ```
 
+The end label of `exact`, `range` and `after` may be several, `b1|b2|...`: the
+first one reached ends the measurement (`exact hl0 hl0|hl1|dl0|dl1 12`). Trailing
+`!lbl|lbl` names error exits (`!serr|ferr`) whose paths are not measured.
+
 Labels name instructions. Times are in **ticks** (`1 + delay` per instruction);
 the report also gives system clocks (ticks x `clkdiv`).
 

@@ -76,7 +76,7 @@ class Program:
         self.origin = 0
         self.wrap_bot = None
         self.wrap_top = None
-        self.timing = []     # (kind, args) from .timing directives, checked by timing.py
+        self.timing = []     # (kind, args, excluded labels) from .timing directives, checked by timing.py
         self.cfg = dict(clkdiv=0, clkfrac=0, dpll_mode=0, fifo_join=0,
                         jmp_pin=0, side_pindir=0, od=0, out_dir=0, in_dir=0,
                         autopull=0, autopush=0, pull_th=0, push_th=0, crc_src=0,
@@ -181,13 +181,16 @@ def _directive(prog, line, defines, pc):
     elif d == ".origin":
         prog.origin = n(1)
     elif d == ".timing":
+        excl = [x[1:] for x in t[2:] if x.startswith("!")]     # `!lbl|lbl`: error exits, not measured
+        t = t[:2] + [x for x in t[2:] if not x.startswith("!")]
         kind = t[1].lower() if len(t) > 1 else ""
         shape = {"exact": "SSn", "range": "SSnn", "period": "Sn",
                  "after": "SSnn", "react": "Sn"}.get(kind)
         if shape is None or len(t) != 2 + len(shape):
-            raise AsmError(".timing exact A B n | range A B lo hi | period A n | after A B lo hi | react A max")
+            raise AsmError(".timing exact A B n | range A B lo hi | period A n | after A B lo hi | react A max "
+                           "(B may be b1|b2|..; append !lbl|lbl to skip error exits)")
         vals = [t[2 + i] if k == "S" else _num(t[2 + i], defines) for i, k in enumerate(shape)]
-        prog.timing.append((kind, vals))
+        prog.timing.append((kind, vals, [y for x in excl for y in x.split('|') if y]))
     elif d == ".wrap_target":
         prog.wrap_bot = pc
     elif d == ".wrap":

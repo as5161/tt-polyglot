@@ -163,7 +163,7 @@ configure, start. Independent Python protocol models then check the pins:
 | FIFO_JOIN change clears | rewriting the same mode keeps the FIFO; split -> 8 TX, 8 TX -> split and 8 RX -> split all empty it (no stale words). Fails on the pre-fix RTL |
 | CAN 2.0A TX | a CAN 2.0A frame from `can_tx.pga` through the SPI port, checked on RTL and the gate-level netlist |
 
-In addition, twenty-two standalone device-model tests in `test/proto/` run in CI
+In addition, twenty-three standalone device-model tests in `test/proto/` run in CI
 against the cycle-accurate golden model:
 
 | test (`test/proto/`) | checks |
@@ -190,6 +190,7 @@ against the cycle-accurate golden model:
 | `test_usb_pd_bmc.py` | USB-PD 300 kbit/s BMC (`linecode bmc`) GoodCRC and Source_Capabilities (5V/3A PDO) frames with 64-bit preamble, SOP/EOP K-codes, 4B5B, and CRC-32. Kills 4/4 program mutants |
 | `test_spdif.py` | S/PDIF (IEC 60958) 3.000 Mbit/s BMC audio TX with 8-cell B-preamble, 24-bit PCM, V/U/C flags, and even parity. Kills 4/4 program mutants |
 | `test_fpga_i2c_bench.py` | the Basys 3 I2C bench (`i2c_master` on core 0, `fpga/basys3/i2c_target_uio67.pga` on core 1, external wired-AND between uio4/5 and uio6/7) reproduces the words read back from the FPGA: write gives master RX `0x108, 0x1bc` and target RX `0xde`; write + repeated-START read of `0x5A` gives master RX `0x108, 0x1bc, 0x10a, 0xb5` |
+| `test_timing_proof.py` | `.timing` contracts (`pgasm --check-timing`): static proofs on `uart_tx`, `ws2812`, `spi_master` and `can_rx` (every CAN bit-kernel entry reaches the next in exactly 12 ticks on every path; ACK slot driven 12 ticks), cross-checked against the cycle-accurate model; 8 delay mutants, a `clkdiv` mutant and 2 `can_rx` mutants are FAIL; `react` latency formula swept over `clkdiv`; UNKNOWN/ERROR honesty cases. See `docs/timing.md` |
 
 ### Bugs found by the protocol tests
 
@@ -305,7 +306,7 @@ cd test && make                                  # 19 protocol tests, RTL
 cd test && make GATES=yes PDK_ROOT=...           # 19 protocol tests, gate level
 python3 test/cosim/run_cosim.py --seeds 200 --cov   # lock-step co-simulation
 python3 test/cosim/mutate.py                     # mutation score
-python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_can_rx, test_swd, test_dshot, test_dmx512, test_lin, test_ir_nec, test_midi, test_edge_capture, test_usb_fs_enum, test_learn_replay, test_mil1553, test_can_ext_fd, test_eth_10baset, test_usb_pd_bmc, test_spdif, test_fpga_i2c_bench
+python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_can_rx, test_swd, test_dshot, test_dmx512, test_lin, test_ir_nec, test_midi, test_edge_capture, test_usb_fs_enum, test_learn_replay, test_mil1553, test_can_ext_fd, test_eth_10baset, test_usb_pd_bmc, test_spdif, test_fpga_i2c_bench, test_timing_proof
 cd formal && sby -f pg_core.sby                  # proofs (also pg_fifo, pg_fifo_pair, pg_host_spi, pg_pinmerge_retime)
 ```
 
