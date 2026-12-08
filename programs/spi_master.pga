@@ -11,6 +11,9 @@
 .in     uio3
 .shift  out left         ; MSB first
 .shift  in left
+.timing period bit 4              ; SCK period: 4 ticks per bit
+.timing exact bit sck_hi 2       ; SCK low for 2 ticks (MOSI changes in the low half)
+.timing exact sck_hi bit 2       ; SCK high for 2 ticks
     set pindirs, 7  side 2       ; SCK, CS_n, MOSI outputs
 .wrap_target
     pull            side 2       ; idle: CS_n high, SCK low
@@ -19,6 +22,7 @@ next:
     set x, 7        side 0
 bit:
     out pins, 1     side 0 [1]   ; MOSI changes while SCK low
+sck_hi:
     in pins, 1      side 1       ; rising edge: sample MISO
     jmp x-- bit     side 1
     push            side 0
