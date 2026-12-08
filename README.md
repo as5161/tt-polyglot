@@ -27,7 +27,7 @@ planned for.
                        ui[4:0]  uo[6:0]  uio[7:0] (bidirectional)
 ```
 
-## What it speaks today (21 programs in `programs/`, all tested)
+## What it speaks today (28 programs in `programs/`, all tested)
 
 | protocol | words | notes |
 |---|---|---|
@@ -37,7 +37,7 @@ planned for.
 | I2C master / target | 19 / 79 | open-drain, **repeated START, hardware clock stretching**, ACK/NACK |
 | 1-Wire master | 22 | open-drain, reset/presence pulse, bit slots |
 | WS2812 / NeoPixel | 4 | *never planned*: exact 400/800 ns pulses |
-| 10BASE-T-style Manchester TX | 6 | *never planned*: differential TD+/TD-, 6 clocks/bit (**10 Mbit/s at 60 MHz**, the declared clock, inside the 73 MHz slow-corner sign-off). Transmit only, no link pulses: a line-code demo, not an Ethernet PHY |
+| 10BASE-T-style Manchester TX | 6 | *never planned*: differential TD+/TD-, 6 clocks/bit (**10 Mbit/s at 60 MHz**, the declared clock, inside the 75 MHz slow-corner sign-off). Transmit only, no link pulses: a line-code demo, not an Ethernet PHY |
 | USB 1.1 low-speed TX / RX | 30 / 49 | *never planned*: NRZI, **bit stuffing/unstuffing**, SE0 EOP, on-chip TX-to-RX loopback |
 | CAN 2.0A TX | 122 | *never planned*: open-drain **bitwise arbitration**, 5-bit stuffing, **hardware CRC-15**, ACK/NACK (500 kbit/s at 60 MHz) |
 | CAN 2.0A RX | 121 | *never planned*: every base frame (data DLC 0-15, remote frames); SOF hard sync + **DPLL re-sync on every falling edge**, de-stuffing, **hardware CRC-15 check**, drives the ACK slot, stuff/form/CRC error flags; locks to a sender -0.55 % to +0.47 % off nominal (1 frame in 5 without the DPLL); wired-AND bus or a CAN transceiver (one `.define`) |
@@ -48,6 +48,7 @@ planned for.
 | NEC IR TX | 32 | software 38.02 kHz carrier (1/3 duty), 9 ms leader, pulse-distance bits, stop burst, 108 ms repeat spacing; standard or extended address (no repeat codes) |
 | MIDI IN (RX) | 8 | 31250 baud UART receive with framing-error flag; running status is resolved by the host |
 | edge capture (logic analyser) | 10 | *learn mode*: records (pin state, 16-bit TIME) into the RX FIFO on every change of the watched pins; 4-clock sampling, so a core can record an unknown protocol |
+| v3.0 line-coding programs | - | USB 1.1 full-speed TX/RX (12 Mbit/s, 6-bit stuffing), CAN FD BRS TX and CAN 2.0B extended IDs (`can_fd_tx`, `can_tx`), MIL-STD-1553B remote terminal, 10BASE-T 10 Mbit/s TX with hardware CRC-32, USB-PD BMC TX, S/PDIF 3 Mbit/s BMC TX: each checked against an independent decoder and program mutants (see `docs/verification.md`) |
 
 Four cores run concurrently on independent 256-word SRAM banks (1,024 words
 total). Both `i2c_target` (79 words) and `usb_ls_rx` (49 words) fit comfortably
@@ -142,6 +143,8 @@ timing closed at `13.70 ns`: slow-corner worst path **13.60 ns (73.5 MHz at
 1.08 V / 125 C)** with zero DRC, LVS, antenna, setup, hold, or max-cap
 violations.
 
+v3.2 (toolchain move to LibreLane 3.1.0.dev8) first cost 0.07 ns at 13.70 ns (-0.069 ns, 4 endpoints). Setting `MAX_TRANSITION_CONSTRAINT` to 0.75 ns forced the resizer to fix the 1.84 ns-slew nets on the SRAM-to-OUT-shifter path, and timing closed at 13.33 ns, but with only +0.009 ns of fast-corner hold. Raising `GRT_RESIZER_HOLD_SLACK_MARGIN` to 0.1 gave the final sign-off: worst path **13.255 ns (75.4 MHz at 1.08 V / 125 C)**, setup slack +0.075 ns (slow corner), hold slack +0.067 ns (fast corner), LVS / DRC / antenna 0 / 0 / 0, `gl_test` and `precheck` green. Run 47967566155 on branch `hold-margin` @5a08b66; main differs from that commit only by being its squash (identical tree).
+
 | metric | post-PnR result (v3.0, run 46745551620) |
 |---|---|
 | DRC / LVS / antenna violations | **0 / 0 / 0** (500 antenna cells, 196 diodes) |
@@ -152,8 +155,8 @@ violations.
 | total power (typ, at 73 MHz) | **13.79 mW** |
 
 Clock: `info.yaml` declares **60 MHz**, the board clock Tiny Tapeout has
-confirmed, which leaves **3.06 ns** of setup margin at the slow corner (the
-flow signs off at 73.5 MHz). The example programs quote `clkdiv` values for 60 MHz.
+confirmed, which leaves **3.41 ns** of setup margin at the slow corner (the
+flow signs off at 75.4 MHz). The example programs quote `clkdiv` values for 60 MHz.
 
 See [docs/verification.md](docs/verification.md) for the full routing and
 signal-integrity closure history.
@@ -179,7 +182,7 @@ On the demo board: `firmware/polyglot_mp.py` (MicroPython, RP2350).
 | `hardcaml/` | Independent Hardcaml (HC-1) RTL implementation proven cycle-for-cycle equivalent to `src/` |
 | `librelane_plugin_polyglot.py`, `flow/`, `src/pdn_cfg.tcl` | SRAM power-stripe and pin-diode flow steps, adapted (Apache-2.0) from kdp1965/ihp-um-janestreet-prism via josusanmartin/wirelingo |
 | `tools/polyglot/` | assembler (`asm.py`), static timing checker (`timing.py`, `--check-timing`), cycle-accurate golden model (`sim.py`), simulator CLI (`run.py`), host driver (`host.py`) |
-| `programs/` | 21 example protocol programs |
+| `programs/` | 28 example protocol programs |
 | `test/` | cocotb protocol tests, `proto/` device-model tests, `cosim/` co-simulation and mutation testing |
 | `formal/` | SymbiYosys property proofs and Yosys Hardcaml HC-1 sequential equivalence (`hc_equiv.ys`) |
 | `synth/`, `tools/gl/` | area / netlist / timing estimation, gate-level model helper |

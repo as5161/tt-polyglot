@@ -264,20 +264,21 @@ macros:
 | v2.2 (`v22-pm70`, gds #111) | at 14.29 ns the post-GRT worst path was still SRAM -> OUT shift/rotate -> pin merge | pin windows were rotated after the SRAM-derived `is_set` mux | windows formed from configuration first (formally equivalent): post-GRT WNS before repair -2.62 -> -2.15 ns; routed **+0.093 ns at 14.29 ns (70.4 MHz)**, fast hold +0.008 -> +0.034 ns |
 | v2.3 (`v22-pr73`, gds #117) | at 13.33 ns (75 MHz) post-GRT repair stopped at -1.26 ns: all worst paths ran core0 SRAM -> OUT logic -> the shared `pout`/`poe` register (4-core merge, SRAMs up to 1.3 mm apart); tighter targets no longer helped | one cluster-level pin register fed combinationally by all four cores | per-core pin-write registers + retimed pin state (proven cycle-exact): 75 MHz probe -1.26 -> -0.48 ns, CTS hold buffers 2,133 -> 15; full builds 13.33 ns -0.14 (13.47 ns), **13.70 ns +0.074 (13.63 ns, 73.4 MHz)** |
 | v3.0 (`v3-lcu-crc32`, run 46745551620) | added Universal PHY LCU (NRZ/NRZI/Manchester/BMC, bit-stuffing, differential drive) and 32-bit CRC per core (+3,817 stdcells) | 1-bit LCU path kept parallel to the main shift path (`lc_in_act`/`lc_out_act`) so non-LCU paths stay shallow | GRT probe closed post-GRT setup +0.187 ns / hold +0.070 ns (6 overflows); full build closed **13.70 ns +0.098 ns (13.60 ns, 73.5 MHz)**, 0 DRC/LVS/antenna, `gl_test` and `precheck` green |
+| v3.2 (`pm75-full`, run 47821551711 / main run 47885295406; final `hold-margin`, run 47967566155) | toolchain LibreLane 3.1.0.dev8 cost 0.07 ns at 13.70 ns (-0.069 ns, 4 endpoints); the 13.33 ns fix left only +0.009 ns of fast-corner hold | weak drivers with 1.84 ns slew on the `sh16[3]` shifter-select fanout; `MAX_TRANSITION_CONSTRAINT` 0.75 (0.6 was worse, `MAX_FANOUT_CONSTRAINT` 16 did not help); hold risk from `GRT_RESIZER_HOLD_SLACK_MARGIN` 0.05 | `MAX_TRANSITION_CONSTRAINT` 0.75 closed **13.33 ns +0.223 ns (13.107 ns, 76.3 MHz)** with fast hold +0.009 ns; `GRT_RESIZER_HOLD_SLACK_MARGIN` 0.1 then gave the **final sign-off: 13.33 ns, setup +0.075 ns (worst path 13.255 ns, 75.4 MHz), fast hold +0.067 ns**, 0 DRC/LVS/antenna, `gl_test` and `precheck` green |
 
-### Post-PnR signoff summary (8x4 tiles; flow constraint 25 ns for v2/v2.1, 14.29 ns for v2.2, 13.70 ns for v2.3/v3.0)
+### Post-PnR signoff summary (8x4 tiles; flow constraint 25 ns for v2/v2.1, 14.29 ns for v2.2, 13.70 ns for v2.3/v3.0, 13.33 ns for v3.2)
 
-| metric | v2 (`v4-both`) | v2.1 (`v21-am6`, gds #85/#86) | v2.1 (`v21-postgrt`, gds #95) | v2.2 (`v22-pm70`, gds #111) | v2.3 (`v22-pr73`, gds #117) | **v3.0 (`919c14d`, run 46745551620)** |
-|---|---|---|---|---|---|---|
-| DRC / LVS / antenna violations | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | **0 / 0 / 0** |
-| standard cells + macros | 34,183 + 4 SRAM (52.5 %) | 26,421 + 4 SRAM (45.6 %) | 26,626 + 4 SRAM (45.9 %) | 28,154 + 4 SRAM (47.5 %) | 28,969 + 4 SRAM (49.1 %) | **32,786 + 4 SRAM (52.75 %)** |
-| wirelength | 2.42 m | 1.77 m | 1.76 m | 1.88 m | 1.94 m | **2.76 m (GRT est.)** |
-| setup slack, slow 1.08 V / 125 C | +5.06 ns | +2.76 ns (about 45 MHz) | +5.63 ns (worst path 19.37 ns, 51.6 MHz) | +0.093 ns at 14.29 ns (worst path 14.20 ns, 70.4 MHz) | +0.074 ns at 13.70 ns (worst path 13.63 ns, 73.4 MHz) | **+0.098 ns at 13.70 ns** (worst path 13.60 ns, **73.5 MHz**) |
-| setup slack, typ 1.20 V / 25 C | +12.69 ns | +10.97 ns (about 71 MHz) | +12.93 ns (about 83 MHz) | +5.46 ns (8.83 ns, about 113 MHz) | +5.22 ns (8.48 ns, about 118 MHz) | **+5.316 ns** (8.38 ns, about 119 MHz) |
-| hold slack, slow / typ / fast | +0.55 / not recorded / +0.055 ns | +0.34 / +0.12 / +0.0005 ns | +0.38 / +0.15 / +0.026 ns | +0.40 / +0.17 / +0.034 ns | +0.40 / +0.17 / +0.030 ns (0.25 ns clock uncertainty included) | **+0.319 / +0.145 / +0.032 ns** (0.25 ns clock uncertainty included) |
-| max-cap / max-slew violations (slow) | 0 / 21 | 0 / 6 | 0 / 6 | 0 / 9 | 0 / 12 | **0 / 11** |
-| total power (typ) | 6.37 mW | 6.48 mW | 6.48 mW | 11.3 mW (at 70 MHz) | 13.0 mW (at 73 MHz) | **13.79 mW** (at 73 MHz) |
-| flow time | 3 h 03 | 1 h 16 | 54 min | 64 min | 85 min | **2 h 22** |
+| metric | v2 (`v4-both`) | v2.1 (`v21-am6`, gds #85/#86) | v2.1 (`v21-postgrt`, gds #95) | v2.2 (`v22-pm70`, gds #111) | v2.3 (`v22-pr73`, gds #117) | **v3.0 (`919c14d`, run 46745551620)** | **v3.2 (`hold-margin`, run 47967566155)** |
+|---|---|---|---|---|---|---|---|
+| DRC / LVS / antenna violations | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | **0 / 0 / 0** | **0 / 0 / 0** |
+| standard cells + macros | 34,183 + 4 SRAM (52.5 %) | 26,421 + 4 SRAM (45.6 %) | 26,626 + 4 SRAM (45.9 %) | 28,154 + 4 SRAM (47.5 %) | 28,969 + 4 SRAM (49.1 %) | **32,786 + 4 SRAM (52.75 %)** | not recorded |
+| wirelength | 2.42 m | 1.77 m | 1.76 m | 1.88 m | 1.94 m | **2.76 m (GRT est.)** | not recorded |
+| setup slack, slow 1.08 V / 125 C | +5.06 ns | +2.76 ns (about 45 MHz) | +5.63 ns (worst path 19.37 ns, 51.6 MHz) | +0.093 ns at 14.29 ns (worst path 14.20 ns, 70.4 MHz) | +0.074 ns at 13.70 ns (worst path 13.63 ns, 73.4 MHz) | **+0.098 ns at 13.70 ns** (worst path 13.60 ns, **73.5 MHz**) | **+0.075 ns at 13.33 ns** (worst path 13.255 ns, **75.4 MHz**) |
+| setup slack, typ 1.20 V / 25 C | +12.69 ns | +10.97 ns (about 71 MHz) | +12.93 ns (about 83 MHz) | +5.46 ns (8.83 ns, about 113 MHz) | +5.22 ns (8.48 ns, about 118 MHz) | **+5.316 ns** (8.38 ns, about 119 MHz) | not recorded |
+| hold slack, slow / typ / fast | +0.55 / not recorded / +0.055 ns | +0.34 / +0.12 / +0.0005 ns | +0.38 / +0.15 / +0.026 ns | +0.40 / +0.17 / +0.034 ns | +0.40 / +0.17 / +0.030 ns (0.25 ns clock uncertainty included) | **+0.319 / +0.145 / +0.032 ns** (0.25 ns clock uncertainty included) | not recorded / not recorded / **+0.067 ns** (fast) |
+| max-cap / max-slew violations (slow) | 0 / 21 | 0 / 6 | 0 / 6 | 0 / 9 | 0 / 12 | **0 / 11** | not recorded |
+| total power (typ) | 6.37 mW | 6.48 mW | 6.48 mW | 11.3 mW (at 70 MHz) | 13.0 mW (at 73 MHz) | **13.79 mW** (at 73 MHz) | not recorded |
+| flow time | 3 h 03 | 1 h 16 | 54 min | 64 min | 85 min | **2 h 22** | 1 h 42 |
 
 The remaining slew violations are long nets into SRAM input pins (the SRAM
 library is characterized to 0.595 ns input transition); timing still closes
