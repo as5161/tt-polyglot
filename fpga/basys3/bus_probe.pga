@@ -1,0 +1,49 @@
+; Bus pull-up probe for the Basys 3 I2C jumper bench (uio4 = SCL, uio5 = SDA).
+; Push any word to fire one shot: drives both lines low, releases them, then
+; takes 32 samples of {SDA,SCL}, 1 sample = 64 clk = 1.07 us at 60 MHz.
+; Each RX word = 8 samples of 2 bits (bit1 = SDA, bit0 = SCL), first sample on top.
+;   ffff = both lines pulled up        5555 = SCL pulled up, SDA not
+;   aaaa = SDA pulled up, SCL not      0000 = neither line pulled up
+.program bus_probe
+.clkdiv 64
+.opendrain
+.set     uio4 2
+.in      uio4
+.shift   in left autopush 16
+.wrap_target
+    pull block
+    set pins, 0 [31]
+    set pins, 3
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+    in pins, 2
+.wrap
