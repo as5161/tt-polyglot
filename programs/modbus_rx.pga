@@ -9,6 +9,8 @@
 .shift   in right autopush 8
 .crc     0xA001 reflect in       ; CRC-16/MODBUS, poly 0x8005 reflected
     mov crc, !null               ; init 0xFFFF
+    wait 1 pin 0                 ; wait for an idle (high) line first: a line
+                                 ; that starts low is not a start bit
 .wrap_target
 start:
     wait 0 pin 0
