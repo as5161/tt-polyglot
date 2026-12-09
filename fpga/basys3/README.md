@@ -25,8 +25,9 @@ The host SPI port is driven by an ESP32 bridge on JA (3.3 V logic). The bridge
 protocol is: 2-byte big-endian length, then that many bytes to clock out on
 SPI; it answers with the same number of bytes clocked in. The sketch is
 `fpga/esp32_bridge/esp32_bridge.ino` (bit-banged mode-0 SPI; CS = GPIO5,
-MOSI = GPIO23, MISO = GPIO19, SCK = GPIO18; 115200 baud; not yet compiled or
-run on hardware).
+MOSI = GPIO23, MISO = GPIO19, SCK = GPIO18; 115200 baud; verified on the board
+9 Dec 2026). With the FPGA attached, every byte through the bridge is a host
+SPI command: don't send test patterns through it.
 
 ## Running programs
 
@@ -94,3 +95,18 @@ python tools/polyglot/fpga_run.py fpga/basys3/bus_probe.pga --wait 0.1
 
 An I2C result with `Core 0 RX ['0x109', '0x1bd']` means the master got a NACK
 (nothing answered); with `R_LOOP` set it is the master hearing itself, not a pass.
+
+## UART on the bench
+
+One jumper, **JC1 (`uo0`, TX) -> JA7 (`ui0`, RX)**:
+
+```sh
+python tools/polyglot/fpga_run.py programs/uart_tx.pga programs/uart_rx.pga \
+    --push "0:0x48,0x69" --wait 0.1
+# Core 1 RX: ['0x48', '0x69']  'Hi'     FLAGS: 0x00
+```
+
+At most 4 bytes per run (TX FIFO depth). `uart_rx` waits for an idle (high)
+line before it looks for a start bit, because `uo0` comes out of reset low;
+without that wait the first byte of the first run arrives shifted (`0x90`) with
+flag 0 set. `test/proto/test_fpga_uart_bench.py` reproduces both on the model.
