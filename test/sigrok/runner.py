@@ -119,6 +119,8 @@ def mutants(src, k, seed=1):
 def load_cases():
     import runner          # the module the cases register into (not __main__)
     import cases  # noqa: F401
+    import cases_b  # noqa: F401
+    import cases_c  # noqa: F401
     return runner.CASES
 
 

@@ -18,6 +18,7 @@ people from the protocol specs, so they are an outside check on the programs.
 
 SPDX-License-Identifier: Apache-2.0
 """
+import hashlib
 import os
 import re
 import subprocess
@@ -27,7 +28,7 @@ from .asm import assemble
 from .sim import Cluster
 
 FAST = os.environ.get("PG_BENCH_SLOW", "") == ""   # idle fast-forward (exact)
-LOG = [] if os.environ.get("PG_BENCH_LOG") else None   # (t, trace, rx) per run, for cross-checks
+LOG = [] if os.environ.get("PG_BENCH_LOG") else None   # (t, sha1 of the trace so far, rx) per run, for cross-checks
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 F_CLK = 60_000_000
@@ -161,7 +162,13 @@ class Bench:
             if not popped:
                 self._host(0, 0)
         if LOG is not None:
-            LOG.append((self.t, bytes(self.trace), [list(r) for r in self.rx]))
+            # hash the trace incrementally: a copy per run is O(runs x length)
+            h, k = getattr(self, "_logh", None), getattr(self, "_logn", 0)
+            if h is None or len(self.trace) < k:
+                h, k = hashlib.sha1(), 0
+            h.update(memoryview(self.trace)[k:])
+            self._logh, self._logn = h, len(self.trace)
+            LOG.append((self.t, h.digest(), [list(r) for r in self.rx]))
         return self
 
     def _idle(self, ext, end):
