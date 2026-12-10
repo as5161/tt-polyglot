@@ -3,7 +3,6 @@
 Runs each case once single-stepped (PG_BENCH_SLOW=1) and once fast-forwarded,
 and compares every run's full pin trace and every word popped from every RX
 FIFO.  Usage: python3 test/sigrok/xcheck_fast.py [case-name-substrings]"""
-import hashlib
 import json
 import os
 import subprocess
