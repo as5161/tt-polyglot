@@ -1,0 +1,25 @@
+; DALI (IEC 62386) forward-frame transmitter on uo0, 1200 bit/s Manchester
+; (a 1 = low then high at mid-bit) from the line-coding unit; bus idles high.
+; Start bit 1, 16 bits (address, command) MSB first, then >= 2.4 ms idle
+; (2 stop bits plus the IEC 62386-101 settling time between frames).
+; Push address << 8 | command.  Drives the DALI bus transistor's input.
+.program dali_tx
+.clkdiv 12500                    ; tick = 208.3 us, half bit = 2 ticks
+.out    uo0 1
+.set    uo0 1
+.shift  out left
+.linecode manchester ieee        ; a 1 = first half low, second half high
+.timing period bit 4
+    set pins, 1     [15]         ; power-up: bus idle before the first frame
+.wrap_target
+    set pins, 1                  ; idle high, re-arm the coder
+    pull
+    set pins, 0     [1]          ; start bit (a 1): low half ...
+    set pins, 1                  ; ... high half
+    set x, 15
+bit:
+    out pins, 1     [1]          ; first half
+    out pins, 1                  ; second half
+    jmp x-- bit
+    set pins, 1     [11]         ; stop bits + settling: >= 2.4 ms idle
+.wrap

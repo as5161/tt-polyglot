@@ -1,0 +1,38 @@
+; APA102 / SK9822 ("DotStar") LED strip driver: CLK on uio0, DATA on uio1,
+; CLK = 15 MHz.  The program frames the strip itself: a 32-bit start frame
+; of zeros, the LED frames, and an end frame of 32 ones (enough clocks for
+; up to 64 LEDs to pass the data on; SK9822 latches on it too).
+; Push N - 1 (LEDs), then two words per LED: (0xE0 | brightness) << 8 | blue,
+; green << 8 | red.
+.program apa102
+.clkdiv 2                        ; tick = 33 ns, CLK = 2 ticks = 15 MHz
+.side    uio0 1                  ; CLK
+.set     uio0 2
+.out     uio1 1
+.shift   out left autopull 16
+.timing period sf 2
+.timing period ld 2
+    set pindirs, 3  side 0
+.wrap_target
+    pull            side 0       ; N - 1
+    mov y, osr      side 0
+    mov osr, null   side 0
+    set pins, 0     side 0       ; DATA low
+    set x, 31       side 0
+sf:
+    nop             side 0       ; start frame: 32 zeros
+    jmp x-- sf      side 1
+    out null, 16    side 0       ; OSR empty: the LED words autopull
+led:
+    set x, 31       side 0
+ld:
+    out pins, 1     side 0       ; DATA changes while CLK is low
+    jmp x-- ld      side 1       ; the LED samples on the rising edge
+    jmp y-- led     side 0
+    set pins, 2     side 0       ; end frame: DATA high, 32 clocks
+    set x, 31       side 0
+ef:
+    nop             side 0
+    jmp x-- ef      side 1
+    nop             side 0
+.wrap

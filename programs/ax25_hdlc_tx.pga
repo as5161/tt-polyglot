@@ -1,0 +1,105 @@
+; AX.25 / HDLC frame transmitter (the bit stream for a 1200-baud Bell 202
+; modem or a 9600-baud G3RUH modem), uo0 = TXD.  Everything AX.25 needs on
+; the wire is done in hardware: NRZI (0 = toggle) and zero-insertion after
+; five 1s by the line-coding unit, the CRC-16/X.25 FCS by the CRC unit,
+; and flags (01111110, never stuffed) by hand.  Every bit is exactly
+; 8 ticks, including byte boundaries, the FCS and flags.
+;
+; Push per frame: a header word (N - 1) << 1 (N = number of bytes, address
+; field to info field), then the N bytes, one per word.  The program sends
+; one opening flag, the bytes LSB first, the FCS (inverted, LSB first) and
+; the closing flag.  A header (K - 1) << 1 | 1 sends K flags only (TXDELAY
+; preamble).  Keep the FIFO fed during a frame (4 words deep).
+.program ax25_hdlc_tx
+.clkdiv 6250                     ; tick = 1/9600 s: 1200 bit/s
+.out     uo0 1
+.set     uo0 1
+.jmp_pin uo0                     ; reads back the line level (NRZI phase)
+.shift   out right autopull 8
+.crc     0x8408 reflect out      ; CRC-16/X.25
+.linecode nrzi pol 0 stuff 5
+.timing period data 8
+    set pins, 0                  ; idle, arm the line coder
+.wrap_target
+next:
+    pull                         ; 59: header
+    out x, 1                     ; 60: 1 = flags only (first: autopull is at 8 bits)
+    out y, 15                    ; 61: byte count - 1, or flag count - 1
+    mov crc, !null               ; 62: FCS preset
+    jmp pin fB                   ; 63: line high?
+fA:                              ; a flag starting from a low line
+    set pins, 1     [7]          ; 0-7: bit 0 (toggle)
+    nop             [31]         ; 8-39: bits 1-6 (no toggles)
+    nop             [12]         ; 40-52
+    jmp !x fAd                   ; 53: frame: data follows
+    jmp y-- fAf                  ; 54: more flags
+    nop                          ; 55
+    set pins, 0     [1]          ; 56-57: bit 7 (toggle)
+    jmp next                     ; 58
+fAd:
+    nop             [1]          ; 54-55
+    set pins, 0     [6]          ; 56-62: bit 7
+    jmp data                     ; 63
+fAf:
+    nop                          ; 55
+    set pins, 0     [6]          ; 56-62
+    jmp fA                       ; 63
+fB:                              ; the same, starting from a high line
+    set pins, 0     [7]
+    nop             [31]
+    nop             [12]
+    jmp !x fBd
+    jmp y-- fBf
+    nop
+    set pins, 1     [1]
+    jmp next
+fBd:
+    nop             [1]
+    set pins, 1     [6]
+    jmp data
+fBf:
+    nop
+    set pins, 1     [6]
+    jmp fB
+data:
+    out pins, 1     [4]          ; 0-4: NRZI + zero insertion; autopull per byte
+    jmp !osre cont               ; 5
+    jmp y-- more                 ; 6: more bytes?
+    mov osr, !crc                ; 7: FCS = ~CRC, low byte first
+flo:
+    out pins, 1     [4]
+    jmp !osre flo_c
+    set y, 0xFE                  ; 6: stuff-check pattern for the closing flag
+    mov osr, osr                 ; 7: high byte of the FCS
+fhi:
+    out pins, 1     [4]
+    jmp !osre fhi_c
+    mov osr, y                   ; 6: OSR = 0x00FE
+    nop                          ; 7
+    out pins, 1     [4]          ; 0-4: a pending stuffed 0, else flag bit 0
+    mov x, osr                   ; 5: unchanged if that was the stuffed bit
+    jmp x!=y clg                 ; 6
+    nop                          ; 7
+    out pins, 1     [4]          ; 0-4: flag bit 0
+    nop             [1]          ; 5-6
+clg:
+    jmp pin cH                   ; 7
+cL:
+    nop             [31]         ; 0-31: bits 1-6
+    nop             [15]         ; 32-47
+    set pins, 1     [1]          ; 48-49: bit 7 (toggle, re-arms the coder)
+    jmp next                     ; 50 (next frame's flag at 56)
+cH:
+    nop             [31]
+    nop             [15]
+    set pins, 0     [1]
+    jmp next
+more:
+    jmp data                     ; 7
+cont:
+    jmp data        [1]          ; 6-7
+flo_c:
+    jmp flo         [1]
+fhi_c:
+    jmp fhi         [1]
+.wrap

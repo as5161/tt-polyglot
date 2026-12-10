@@ -1,0 +1,42 @@
+; HDMI-CEC (CEC 1.4) initiator on uio0, open-drain with the bus pull-up.
+; Tick = 100 us.  Start bit: 3.7 ms low, 0.8 ms high.  Data bits: 2.4 ms;
+; a 1 is 0.6 ms low, a 0 is 1.5 ms low.  Each block is 8 data bits MSB
+; first, EOM, and the ACK bit, which the initiator sends as a 1 and samples
+; at 1.0 ms: a follower acknowledges a directed block by holding it low.
+; Push one word per block: bit 9 = start bit first (header block),
+; bits 8:1 = the byte, bit 0 = EOM.  RX gets the ACK sample per block
+; (0 = acknowledged for directed messages, 1 = not / broadcast accepted).
+.program cec_tx
+.clkdiv 6000
+.opendrain
+.side    uio0 1
+.in      uio0
+.shift   out left
+.shift   in left autopush 1
+.timing exact bit bit 24
+.wrap_target
+    pull            side 1       ; idle: released
+    out null, 6     side 1
+    out x, 1        side 1       ; start-bit flag
+    jmp !x data     side 1
+    nop             side 0 [31]
+    nop             side 0 [4]   ; start bit: 37 ticks low ...
+    nop             side 1 [5]   ; ... 8 high (with the two below)
+data:
+    set y, 8        side 1       ; 9 bits: data + EOM
+    out x, 1        side 1
+bit:                             ; tick 0: falling edge
+    jmp !x zero     side 0 [5]   ; ticks 0-5 low
+    nop             side 1 [14]  ; '1': high from tick 6
+    jmp next        side 1
+zero:
+    nop             side 0 [8]   ; '0': low to tick 14
+    nop             side 1 [6]   ; high from tick 15
+next:
+    out x, 1        side 1       ; tick 22: next bit
+    jmp y-- bit     side 1       ; tick 23
+    nop             side 0 [5]   ; ACK bit, sent as a 1
+    nop             side 1 [3]
+    in pins, 1      side 1       ; sample at 1.0 ms
+    nop             side 1 [6]   ; + 6 ticks of the next block's set-up = 2.4 ms
+.wrap

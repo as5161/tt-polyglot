@@ -1,0 +1,35 @@
+; DCF77 time-code generator (the digital output of a DCF77 receiver module,
+; active high) on uo0, e.g. to set clocks without the 77.5 kHz signal.
+; Each second starts with a 100 ms pulse (bit 0) or 200 ms pulse (bit 1);
+; second 59 has no pulse (minute marker).  The pulse needs no branch: the
+; line goes high, after 100 ms takes the bit value itself (`out pins, 1`),
+; and goes low at 200 ms.  Push the 59 bits of a minute (seconds 0-58, LSB
+; = second 0) as four words: 16 + 16 + 16 + 11 bits.  Tick = 1 ms.
+.program dcf77_tx
+.clkdiv 60000
+.out     uo0 1
+.set     uo0 1
+.shift   out right autopull 16
+.wrap_target
+    pull                         ; seconds 0-15
+    set x, 58
+sec:
+    set pins, 1                  ; t = 0
+    set y, 97
+p1:
+    jmp y-- p1                   ; 2-99
+    out pins, 1                  ; 100: the bit
+    set y, 97
+p2:
+    jmp y-- p2                   ; 102-199
+    set pins, 0                  ; 200
+    set y, 0x1B
+    set yh, 0x03                 ; 795
+p3:
+    jmp y-- p3                   ; 203-998
+    jmp x-- sec                  ; 999
+    set y, 0xE3                  ; second 59: no pulse
+    set yh, 0x03                 ; 995
+p4:
+    jmp y-- p4
+.wrap

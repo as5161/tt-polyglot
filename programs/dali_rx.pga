@@ -1,0 +1,20 @@
+; DALI (IEC 62386) receiver on ui0 (bus interface output, idle high),
+; 1200 bit/s Manchester decoded by the line-coding unit: each bit is sampled
+; in the middle of both halves; a missing mid-bit transition sets the coder's
+; sticky error bit (STAT[6]).  Pushes each 16-bit forward frame.
+.program dali_rx
+.clkdiv 12500                    ; tick = 208.3 us, half bit = 2 ticks
+.in      ui0
+.shift   in left autopush 16
+.linecode manchester ieee
+    wait 1 pin 0                 ; idle
+.wrap_target
+    wait 0 pin 0                 ; start bit: first half low
+    mov isr, null   [2]          ; re-arm the decoder
+    set x, 15                    ; to the middle of bit 0's first half
+bit:
+    in pins, 1      [1]          ; first half (latched by the decoder)
+    in pins, 1                   ; second half: decoded bit
+    jmp x-- bit
+    wait 1 pin 0                 ; stop bits
+.wrap
