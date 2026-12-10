@@ -1,0 +1,33 @@
+; IEEE 802.3 Manchester decoder (1 = low->high at mid-bit), 1 Mbit/s, on
+; ui0, the counterpart of manchester_tx at a lower rate.  Each mid-bit edge
+; re-times the decoder: 3/4 bit after it the line level L tells the next
+; bit (it is NOT L: a boundary transition happened only if the next bit
+; repeats), then the program polls for that bit's mid edge.  A frame starts
+; with a 1 (rising mid edge from the idle line); 16-bit words are pushed
+; MSB first; 4 us without the expected edge ends the frame.
+.program manchester_rx
+.clkdiv 3                        ; tick = 50 ns, bit = 20 ticks
+.in      ui0
+.jmp_pin ui0
+.shift   in left autopush 16
+    mov osr, !null               ; a source of 1 bits
+.wrap_target
+sync:
+    mov isr, null
+    wait 0 pin 0
+    wait 1 pin 0                 ; mid edge of the start bit (1, not pushed)
+mid:
+    nop             [12]         ; 3/4 bit after the mid edge
+    set x, 31
+    jmp pin nxt0                 ; L = 1: the next bit is 0
+    in osr, 1                    ; L = 0: the next bit is 1
+w1:
+    jmp pin mid                  ; its mid edge (rising)
+    jmp x-- w1
+    jmp sync                     ; timeout: end of frame
+nxt0:
+    in null, 1
+w0:
+    jmp !pin mid                 ; falling mid edge
+    jmp x-- w0
+.wrap

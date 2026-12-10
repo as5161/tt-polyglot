@@ -1,0 +1,62 @@
+; IEEE 1149.1 JTAG master: TCK uio0, TMS uio1, TDI uio2, TDO uio3.
+; TCK = 1 MHz.  The program walks the TAP state machine itself; the host
+; sends commands (all scans start and end in Run-Test/Idle):
+;   0x0000             test-logic reset (5 x TMS=1), then Run-Test/Idle
+;   0x4000 | (n - 1)   shift n bits into IR; ceil(n/16) TDI words follow
+;   0x8000 | (n - 1)   shift n bits through DR; ceil(n/16) TDI words follow
+; TDI goes out LSB first; TDO is captured LSB first and pushed in 16-bit
+; words, then a last word with the remaining n mod 16 bits (0 if none).
+; TMS/TDI change on the falling edge, TDO is sampled on the rising edge.
+.program jtag_master
+.clkdiv 15                       ; tick = 0.25 us
+.side    uio0 2                  ; bit0 = TCK, bit1 = TMS
+.set     uio0 3
+.out     uio2 1
+.in      uio3
+.shift   out right autopull 16
+.shift   in right autopush 16
+.timing period body 4
+    set pindirs, 7  side 0
+.wrap_target
+    pull            side 0       ; Run-Test/Idle (TMS 0)
+    out x, 14       side 0       ; n - 1
+    out y, 2        side 0
+    jmp !y reset    side 0
+    jmp y-- dec     side 0
+dec:
+    jmp !y ir       side 0
+    jmp dr          side 0
+ir:
+    nop             side 2 [1]   ; TMS 1 -> Select-DR-Scan
+    nop             side 3 [1]
+dr:
+    nop             side 2 [1]   ; TMS 1 -> Select-DR / Select-IR
+    nop             side 3 [1]
+    nop             side 0 [1]   ; TMS 0 -> Capture
+    nop             side 1 [1]
+    nop             side 0 [1]   ; TMS 0 -> Shift
+    nop             side 1 [1]
+    jmp x-- body    side 0       ; n - 1 bits with TMS 0 ...
+    jmp lastb       side 0
+body:
+    out pins, 1     side 0 [1]
+    in pins, 1      side 1
+    jmp x-- body    side 1
+lastb:
+    out pins, 1     side 2 [1]   ; ... the last one with TMS 1 -> Exit1
+    in pins, 1      side 3 [1]
+    nop             side 2 [1]   ; TMS 1 -> Update
+    nop             side 3 [1]
+    push            side 0 [1]   ; the remaining TDO bits; TMS 0 -> Idle
+    nop             side 1 [1]
+    jmp done        side 0
+reset:
+    set x, 4        side 2
+rs:
+    nop             side 2 [1]
+    jmp x-- rs      side 3 [1]
+    nop             side 0 [1]   ; TMS 0 -> Run-Test/Idle
+    nop             side 1 [1]
+done:
+    nop             side 0
+.wrap

@@ -1,0 +1,54 @@
+; Microwire master for 93C46 serial EEPROMs (64 x 16, ORG = 1):
+; SK on uio0, CS on uio1 (active high), DI (to the EEPROM) on uio2,
+; DO (from the EEPROM) on uio3.  SK = 1 MHz (4 ticks per bit, .clkdiv 15).
+; Push one command word:
+;   bits 15:7  start bit, 2 opcode bits, 6 address bits (MSB first)
+;   bit 6      READ: clocks in the dummy 0 and 16 data bits, pushes the word
+;   bit 5      WRITE/WRAL: a second word with the data follows
+;   bit 4      wait for the self-timed programming cycle (WRITE, ERASE,
+;              ERAL, WRAL): drops CS, raises it again and waits for DO = 1
+; EWEN/EWDS use none of the flags.  (93C56/66: 8 address bits, set x, 10.)
+.program microwire_master
+.clkdiv 15
+.side    uio0 2                  ; bit0 = SK, bit1 = CS
+.set     uio0 3
+.out     uio2 1
+.in      uio3
+.shift   out left
+.shift   in left
+.timing period cmd 4
+    set pindirs, 7  side 0
+.wrap_target
+    pull            side 0       ; idle: CS low
+    set x, 8        side 2       ; CS high; 9 command bits
+cmd:
+    out pins, 1     side 2 [1]   ; DI changes while SK is low
+    jmp x-- cmd     side 3 [1]   ; the EEPROM samples on the rising edge
+    out y, 1        side 2       ; READ?
+    jmp !y nord     side 2
+    set x, 15       side 2       ; the dummy 0 is on DO now
+rd:
+    nop             side 3 [1]   ; rising edge: the EEPROM shifts out D15..D0
+    in pins, 1      side 2       ; sample while SK is low
+    jmp x-- rd      side 2
+    push            side 2
+    jmp fin         side 2
+nord:
+    out y, 1        side 2       ; data follows?
+    jmp !y nodata   side 2
+    pull            side 2
+    set x, 15       side 2
+wr:
+    out pins, 1     side 2 [1]
+    jmp x-- wr      side 3 [1]
+    jmp busy        side 2
+nodata:
+    out y, 1        side 2       ; self-timed cycle to wait for?
+    jmp !y fin      side 2
+busy:
+    nop             side 0 [3]   ; CS low (>= 250 ns) starts programming
+    nop             side 2 [3]   ; CS high: status valid after tSV (1 us)
+    wait 1 pin 0    side 2       ; DO goes high when the cycle is done
+fin:
+    nop             side 0
+.wrap

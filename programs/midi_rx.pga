@@ -11,6 +11,8 @@
 .in      ui1
 .jmp_pin ui1
 .shift   in right autopush 8
+    wait 1 pin 0                 ; wait for an idle (high) line first: a line
+                                 ; that starts low is not a start bit
 .wrap_target
 start:
     wait 0 pin 0                 ; falling edge = start bit

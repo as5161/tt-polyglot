@@ -1,0 +1,68 @@
+; MIL-STD-1553B Bus Controller (1 Mbit/s Manchester II, differential), the
+; counterpart of mil1553_rt.  TX: uo2 = Bus+, uo3 = Bus- (to the
+; transceiver); RX: ui1 = Bus+ receiver output.  The odd parity bit of
+; every word is computed by the CRC unit (poly 0x8000 MSB first: crc[15] is
+; the XOR of the bits sent), so the host never computes parity.
+; Push pairs: 0, command word (command sync: 1.5 us high, 1.5 us low);
+;             1, data word (data sync: low, then high);
+;             2, 0: listen for the RT's status word for up to 14 us; RX gets
+;                the 16 bits and the received parity bit (0xFFFF, 2 if none).
+.program mil1553_bc
+.clkdiv 15                       ; tick = 0.25 us, half bit = 2 ticks
+.in      ui1
+.jmp_pin ui1
+.out     uo2 2
+.set     uo2 2
+.shift   in left autopush 16
+.shift   out left
+.crc     0x8000 out
+.linecode manchester thomas diff
+    set pins, 0                  ; bus idle
+.wrap_target
+    pull                         ; word type
+    mov y, osr
+    pull                         ; the word (ignored for type 2)
+    set crc, 0
+    set x, 30
+    jmp !y cmd
+    jmp y-- t1
+t1:
+    jmp !y data
+    set x, 27                    ; receive: 14 us for the status sync
+rx_w:
+    jmp pin rx_sync
+    jmp x-- rx_w
+    mov y, !null                 ; no response
+    in y, 16
+    set y, 2
+    in y, 16
+    jmp done
+rx_sync:
+    wait 0 gpio 17  [4]          ; into the 1.5 us low half of the sync
+    mov isr, null                ; re-arm the RX decoder
+    set x, 31
+rx_loop:
+    in pins, 1                   ; 32 half bits = 16 bits (autopush)
+    jmp x-- rx_loop
+    in pins, 1      [1]          ; parity, half 0
+    in pins, 1                   ; parity, half 1
+    push                         ; the received parity bit
+    jmp done
+cmd:
+    set pins, 1     [5]          ; command sync: 1.5 us high (re-arms the coder)
+    set pins, 2     [4]          ; 1.5 us low
+    jmp word
+data:
+    set pins, 2     [5]          ; data sync: 1.5 us low
+    set pins, 1     [5]          ; 1.5 us high
+word:
+    out pins, 1                  ; 31 half bits ...
+    jmp x-- word
+    out pins, 1                  ; ... the 32nd
+    mov osr, !crc                ; odd parity in bit 15
+    out pins, 1     [1]          ; parity, half 0
+    out pins, 1     [1]          ; parity, half 1
+    set pins, 0                  ; bus idle
+done:
+    nop
+.wrap
