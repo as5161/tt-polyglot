@@ -1,0 +1,55 @@
+; IEEE 802.3 Clause 22 MDIO management master: MDC on uio0, MDIO on uio1
+; (the PHY side has the usual pull-up on MDIO).  MDC = 2.5 MHz (4 ticks per
+; bit at .clkdiv 6), every frame starts with the 32-bit preamble of ones.
+; Push the 14 header bits ST(01) OP PHYAD REGAD in bits 13:0, bit 15 = 1 for
+; a read (OP = 10): MDIO is released for the turnaround, 16 bits are sampled
+; on the rising MDC edges and the register value is pushed.  For a write
+; (OP = 01) push the 16-bit value as a second word; the program drives the
+; turnaround 10 and the data.
+.program mdio_master
+.clkdiv 6
+.side    uio0 1                  ; MDC
+.set     uio0 2                  ; pindirs: MDC, MDIO
+.out     uio1 1                  ; MDIO
+.in      uio1
+.shift   out left
+.shift   in left autopush 16
+.timing period pre 4
+.timing period hdr 4
+    set pindirs, 3  side 0
+.wrap_target
+    pull            side 0
+    out y, 1        side 0       ; Y = read
+    out null, 1     side 0
+    set x, 31       side 0
+    set pins, 2     side 0       ; MDIO = 1 for the preamble
+pre:
+    nop             side 0 [1]
+    jmp x-- pre     side 1 [1]
+    set x, 13       side 0
+hdr:
+    out pins, 1     side 0 [1]   ; MDIO changes while MDC is low
+    jmp x-- hdr     side 1 [1]   ; the PHY samples on the rising edge
+    jmp !y write    side 0
+    set pindirs, 1  side 0 [1]   ; read: release MDIO; TA bit 1 is Z
+    nop             side 1 [1]
+    set x, 15       side 0 [1]   ; TA bit 2: the PHY drives 0
+    nop             side 1 [1]   ; after this edge the PHY drives D15
+rd:
+    nop             side 0 [1]
+    in pins, 1      side 1       ; sample on the rising edge
+    jmp x-- rd      side 1
+    set pindirs, 3  side 0       ; drive MDIO again
+    jmp done        side 0
+write:
+    pull            side 0       ; the register value
+    set pins, 2     side 0 [1]   ; turnaround 1, 0
+    nop             side 1 [1]
+    set pins, 0     side 0 [1]
+    set x, 15       side 1 [1]
+wr:
+    out pins, 1     side 0 [1]
+    jmp x-- wr      side 1 [1]
+done:
+    set pins, 2     side 0       ; MDIO idles high
+.wrap

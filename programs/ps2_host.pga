@@ -1,0 +1,77 @@
+; PS/2 host (keyboard / mouse controller): CLK on uio0, DATA on uio1, both
+; open-drain with pull-ups; the device generates the clock both ways.
+; Receive: on each falling CLK edge DATA is sampled (start, 8 data LSB
+; first, odd parity, stop); the parity is checked with the CRC unit
+; (XOR of the data bits) and the byte pushed (a parity error sets flag 1).
+; Send (push a byte, e.g. 0xED / 0xF4 / 0xFF): inhibit (CLK low 100 us),
+; request-to-send (DATA low), release CLK; the device clocks the 8 bits,
+; the odd parity bit (from the CRC unit) and the stop bit in, then
+; acknowledges by pulling DATA low; RX gets 0x100 | ACK bit (0 = ACK).
+.program ps2_host
+.clkdiv 600                      ; tick = 10 us
+.opendrain
+.set     uio0 2                  ; bit0 = CLK, bit1 = DATA
+.out     uio1 1                  ; DATA
+.in      uio1                    ; DATA
+.jmp_pin uio1
+.shift   in right
+.shift   out right
+.crc     0x0001 reflect in out
+.wrap_target
+idle:
+    jmp txne send
+    jmp pin idle                 ; DATA high: no start bit
+    wait 0 gpio 0                ; falling CLK with DATA low: the start bit
+    mov isr, null
+    set crc, 0
+    set x, 7
+rbit:
+    wait 1 gpio 0
+    wait 0 gpio 0
+    in pins, 1                   ; data bit
+    jmp x-- rbit
+    mov y, crc                   ; XOR of the data bits
+    wait 1 gpio 0
+    wait 0 gpio 0
+    jmp pin rp1                  ; parity bit
+    jmp !y perr                  ; parity 0: the XOR must be 1 (odd total)
+    jmp stop
+rp1:
+    jmp y-- perr                 ; parity 1: the XOR must be 0
+stop:
+    in null, 8                   ; byte = bits 15:8 -> push right-justified
+    push
+    wait 1 gpio 0
+    wait 0 gpio 0                ; stop bit
+    wait 1 gpio 0
+    jmp idle
+perr:
+    flag set 1
+    jmp stop
+send:
+    pull
+    set crc, 0
+    set pins, 2     [10]         ; CLK low (inhibit) 110 us, DATA released
+    set pins, 0                  ; DATA low: request to send
+    set pins, 1                  ; release CLK (DATA stays low)
+    set x, 7
+sbit:
+    wait 0 gpio 0                ; device pulls CLK low
+    out pins, 1                  ; next bit while CLK is low
+    wait 1 gpio 0                ; the device reads on the rising edge
+    jmp x-- sbit
+    wait 0 gpio 0
+    mov pins, !crc               ; odd parity
+    wait 1 gpio 0
+    wait 0 gpio 0
+    set pins, 3                  ; stop bit: release DATA
+    wait 1 gpio 0
+    wait 0 gpio 0                ; ACK clock: the device pulls DATA low
+    mov isr, null
+    in pins, 1
+    set y, 0x80
+    in y, 8                      ; 9 bits: 0x100 | ACK
+    push
+    wait 1 gpio 0
+    wait 1 pin 0                 ; DATA released: done
+.wrap

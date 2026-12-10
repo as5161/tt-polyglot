@@ -1,0 +1,22 @@
+; MAX7219 / MAX7221 LED display driver interface: CLK uio0, LOAD (CS) uio1,
+; DIN uio2.  16-bit frames (4 don't-care bits, register address, data), MSB
+; first, latched by the rising edge of LOAD.  CLK = 2.5 MHz (max 10 MHz).
+; Push one 16-bit word per register write, for example 0x0C01 (run),
+; 0x0B07 (scan 8 digits), 0x0900 (no decode), 0x0A08 (intensity), then
+; 0x01xx..0x08xx (digits).
+.program max7219
+.clkdiv 6
+.side    uio0 2                  ; bit0 = CLK, bit1 = LOAD
+.set     uio0 3
+.out     uio2 1
+.shift   out left
+.timing period bit 4
+    set pindirs, 7  side 2
+.wrap_target
+    pull            side 2       ; LOAD high: the last word is latched
+    set x, 15       side 0       ; LOAD low
+bit:
+    out pins, 1     side 0 [1]   ; DIN changes while CLK is low
+    jmp x-- bit     side 1 [1]   ; shifted in on the rising edge
+    nop             side 0 [1]   ; CLK low before LOAD rises
+.wrap

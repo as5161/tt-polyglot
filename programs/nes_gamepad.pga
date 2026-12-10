@@ -1,0 +1,21 @@
+; NES / SNES controller reader (CD4021 shift register): LATCH on uio0, CLK on
+; uio1 (outputs), DATA on uio2 (input, active low).  Latch 12 us, then read 8
+; buttons (A, B, Select, Start, Up, Down, Left, Right), sampling DATA before
+; each rising CLK, 6 us clock period.  Push any word to poll; one byte
+; (1 = pressed after inversion by the host, raw active-low bits) is pushed.
+.program nes_gamepad
+.clkdiv 180                      ; tick = 3 us
+.timing after bit bit 2 2         ; 6 us CLK cycle
+.side   uio0 2                   ; side bit0 = LATCH, bit1 = CLK
+.set    uio0 2
+.in     uio2
+.shift  in left autopush 8
+    set pindirs, 3  side 2
+.wrap_target
+    pull            side 2       ; wait for a poll request
+    nop             side 3 [3]   ; LATCH high 12 us (CLK idles high)
+    set x, 7        side 2       ; LATCH low: button A on DATA
+bit:
+    in pins, 1      side 0       ; sample, CLK low 3 us
+    jmp x-- bit     side 2       ; CLK rising: next button, 3 us
+.wrap

@@ -53,6 +53,18 @@ input-edge-to-`pout` latency in clocks: with `T` ticks and divider `d`,
 checked against the model for every input phase (`test_timing_proof.py`).
 It is not claimed for `wait ... pin/flag/match` or for fractional dividers.
 
+## Contracts in the program library
+
+61 of the 100 programs in `programs/` carry 100 contracts between them. Each
+one states the protocol's own timing at 60 MHz (a UART bit of 520 clocks, a
+1.5-bit start-to-sample delay, a CAN FD data bit of 30 clocks, a 100 us
+quadrature step, an SD-card clock at 400 kHz...) as ticks x `.clkdiv`, with the
+reason in a comment. CI (`verify.yaml`, job `asm`) assembles every program
+with `--check-timing` and fails on any FAIL. Programs whose bit loops pass
+through a blocking instruction (autopull, `wait`) have no stall-free path to
+measure and are checked against decoders and device models instead
+(`test/sigrok`).
+
 ## What this does not prove
 
 Real-time behaviour of the outside world, stall durations, the contents of X/Y

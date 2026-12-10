@@ -1,0 +1,19 @@
+; UART transmitter, 9 data bits (9N1), LSB first.  TX on uo0, 115200 baud.
+; Multidrop / RS-485 "address bit" mode: push 0x1AA to send an address
+; character (bit 8 set), 0x0DD for data.
+.program uart_tx_9bit
+.clkdiv 65
+.side   uo0 1
+.out    uo0 1
+.shift  out right
+.timing exact start bit 8
+.timing period bit 8
+.wrap_target
+getb:
+    pull            side 1 [7]   ; stop bit / idle
+start:
+    set x, 8        side 0 [7]   ; start bit
+bit:
+    out pins, 1                  ; 9 data bits
+    jmp x-- bit            [6]
+.wrap

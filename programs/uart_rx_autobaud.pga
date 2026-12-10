@@ -1,0 +1,65 @@
+; UART receiver with automatic baud-rate detection, 8N1, LSB first, RX on ui0.
+; Send 0x55 ('U') first.  The program times the sync byte's start bit with a
+; 2-tick counting loop (the bit time is learned, not configured), keeps it in
+; Y and half of it in OSR, pushes the measured value (bit time / 2 clocks) so
+; the host learns the baud rate too, skips the rest of the sync byte, and then
+; samples every byte in the middle of each bit with software delay loops.
+; Range at 60 MHz: about 1 kbaud (16-bit counter) to above 1 Mbaud.
+.program uart_rx_autobaud
+.clkdiv 1
+.in      ui0
+.jmp_pin ui0
+.shift   in right autopush 8
+.shift   out right
+    wait 1 pin 0                 ; idle line
+    wait 0 pin 0                 ; start bit of the 0x55 sync byte
+    mov x, !null                 ; x = 0xFFFF
+meas:
+    jmp pin measd                ; start bit over?
+    jmp x-- meas                 ; 2 ticks per iteration
+measd:
+    mov y, !x                    ; y = k iterations = bit time / 2 clocks
+    in y, 16                     ; autopush: tell the host the measured bit time
+    mov osr, y
+    out null, 1                  ; osr = k / 2: half a bit
+    jmp y-- a1                   ; y = k - 2: the delay loop runs y+1 times at
+a1: jmp y-- a2                   ; 2 ticks, plus 2 ticks of overhead = 2k per bit
+a2: wait 0 pin 0                 ; skip the rest of 0x55: bit 1
+    wait 1 pin 0                 ; bit 2
+    wait 0 pin 0                 ; bit 3
+    wait 1 pin 0                 ; bit 4
+    wait 0 pin 0                 ; bit 5
+    wait 1 pin 0                 ; bit 6
+    wait 0 pin 0                 ; bit 7
+    wait 1 pin 0                 ; stop bit
+.wrap_target
+rx:
+    wait 0 pin 0                 ; start bit
+    mov x, osr
+h:  jmp x-- h       [1]          ; half a bit: middle of the start bit
+    mov x, y
+d0: jmp x-- d0    [1]
+    in pins, 1                   ; data bit 0
+    mov x, y
+d1: jmp x-- d1    [1]
+    in pins, 1                   ; data bit 1
+    mov x, y
+d2: jmp x-- d2    [1]
+    in pins, 1                   ; data bit 2
+    mov x, y
+d3: jmp x-- d3    [1]
+    in pins, 1                   ; data bit 3
+    mov x, y
+d4: jmp x-- d4    [1]
+    in pins, 1                   ; data bit 4
+    mov x, y
+d5: jmp x-- d5    [1]
+    in pins, 1                   ; data bit 5
+    mov x, y
+d6: jmp x-- d6    [1]
+    in pins, 1                   ; data bit 6
+    mov x, y
+d7: jmp x-- d7    [1]
+    in pins, 1                   ; data bit 7
+    wait 1 pin 0                 ; stop bit (a low line waits here)
+.wrap

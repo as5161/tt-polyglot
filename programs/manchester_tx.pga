@@ -3,6 +3,7 @@
 ; '1' = low->high at mid-bit, '0' = high->low.  LSB first, 16-bit words.
 .program manchester_tx
 .clkdiv 1
+.timing after top top 6 6         ; 100 ns bit: 10 Mbit/s
 .side   uo2 2            ; bit0 = TD+, bit1 = TD-
 .shift  out right autopull 16
 .wrap_target

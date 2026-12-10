@@ -11,6 +11,9 @@
 ; Flags: flag 1 = ACKed, flag 2 = NACKed.
 .program can_fd_tx
 .clkdiv 5
+.timing after arb_loop arb_loop 24 24 ; 2 us nominal bit: 500 kbit/s
+.timing after fast_loop fast_loop 6 6 ; 0.5 us data bit: 2 Mbit/s
+.timing period eof_bit 24         ; EOF/IFS bits at 500 kbit/s
 .opendrain
 .define TXD uio7
 .define RXD uio7

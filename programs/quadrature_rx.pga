@@ -1,0 +1,44 @@
+; Quadrature decoder, 4x resolution: A on ui0, B on ui1.  Every sample the
+; previous and current A/B states form a 4-bit index into a jump table at
+; address 0 (`out pc, 4`), which counts up, down, or ignores the sample
+; (no change, or an invalid double step).  X is the signed 16-bit position.
+; Push any word to read the position (RX gets it).  Samples every 6-8
+; cycles (>= 7.5 MHz) at .clkdiv 1.
+.program quadrature_rx
+.clkdiv 1
+.in      ui0
+.shift   in left
+.shift   out right
+    jmp loop        ; 0  00 -> 00 (start-up: falls into the table harmlessly)
+    jmp inc         ; 1  00 -> 01   (state = B << 1 | A; A leads = forward)
+    jmp dec         ; 2  00 -> 10
+    jmp loop        ; 3  00 -> 11  invalid
+    jmp dec         ; 4  01 -> 00
+    jmp loop        ; 5
+    jmp loop        ; 6  01 -> 10  invalid
+    jmp inc         ; 7  01 -> 11
+    jmp inc         ; 8  10 -> 00
+    jmp loop        ; 9  10 -> 01  invalid
+    jmp loop        ; 10
+    jmp dec         ; 11 10 -> 11
+    jmp loop        ; 12 11 -> 00  invalid
+    jmp dec         ; 13 11 -> 01
+    jmp inc         ; 14 11 -> 10
+    jmp loop        ; 15
+inc:
+    add x, 1
+    jmp loop
+dec:
+    add x, -1
+loop:
+    jmp txne report
+    in pins, 2                   ; ISR = ... old B A, new B A
+    mov osr, isr
+    out pc, 4
+report:
+    pull
+    mov y, isr                   ; keep the history
+    in x, 16
+    push
+    mov isr, y
+    jmp loop

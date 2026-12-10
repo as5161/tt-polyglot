@@ -1,0 +1,43 @@
+; PT2262 / SC2262-style 433 MHz remote encoder (OOK data for an ASK
+; transmitter) on uo0.  12 tri-state code bits, each two pulses: a short
+; one (4a high, 12a low) is half 0, a long one (12a high, 4a low) half 1,
+; so "0" = 00, "1" = 11, "F" (floating) = 01; then the sync: 4a high,
+; 124a low.  a = 100 us here (typical with Rosc = 3.3 M).
+; Push the 24 halves MSB first as three words, 8 halves in each high byte;
+; push the frame 4 or more times (decoder chips want repeats).
+.program pt2262_tx
+.clkdiv 6000                     ; tick = a = 100 us
+.set     uo0 1
+.shift   out left autopull 8
+.timing period h0 16
+.timing period h1 16
+    set pins, 0
+    set y, 23
+    jmp m0
+h0:
+    set pins, 1     [3]          ; 0-3
+    set pins, 0     [8]          ; 4-12
+    jmp y-- m0                   ; 13
+    jmp sync                     ; 14
+m0:
+    out x, 1                     ; 14: the next half (autopull per 8)
+    jmp !x h0                    ; 15
+.wrap_target
+h1:
+    set pins, 1     [11]         ; 0-11
+    set pins, 0                  ; 12
+    jmp y-- m1                   ; 13
+    jmp sync                     ; 14
+m1:
+    out x, 1                     ; 14
+    jmp !x h0                    ; 15
+.wrap
+sync:
+    nop                          ; 15
+    set pins, 1     [3]          ; sync: 4a high
+    set pins, 0     [31]         ; 124a low ...
+    nop             [31]
+    nop             [31]
+    set y, 23
+    nop             [23]
+    jmp m0                       ; ... with the next frame's first decision

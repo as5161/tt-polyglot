@@ -1,0 +1,26 @@
+; Morse code keyer on uo0 (1 = key down).  Elements are 2-bit codes, eight per
+; 16-bit word, MSB first: 1 = dit, 2 = dah, 0 = end of character, 3 = end of
+; word.  Each code is dispatched with a computed jump (`out pc, 2` into a
+; 4-entry jump table at address 0).  Unit = 1 ms (dit 1, dah 3, gaps 1/3/7).
+.program morse_tx
+.clkdiv 15000                    ; tick = 250 us, unit = 4 ticks
+.side   uo0 1
+.shift  out left autopull 16
+    jmp chr         side 0       ; 0: end of character
+    jmp dit         side 0       ; 1
+    jmp dah         side 0       ; 2
+    jmp wrd         side 0       ; 3: end of word
+.wrap_target
+next:
+    out pc, 2       side 0       ; dispatch the next element
+dit:
+    nop             side 1 [3]   ; 1 unit on
+    jmp next        side 0 [1]   ; 1 unit off, with the dispatch
+dah:
+    nop             side 1 [11]  ; 3 units on
+    jmp next        side 0 [1]
+chr:
+    jmp next        side 0 [5]   ; character gap: 3 units in all
+wrd:
+    nop             side 0 [21]  ; word gap: 7 units in all
+.wrap

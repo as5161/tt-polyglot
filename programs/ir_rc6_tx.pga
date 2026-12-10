@@ -1,0 +1,34 @@
+; Philips RC-6 mode 0 infrared remote transmitter (baseband envelope, 1 = IR
+; on) on uo2.  Leader 6T on + 2T off (T = 444 us), start bit 1, 3 mode bits,
+; the double-width trailer (toggle) bit, 8 address and 8 command bits.
+; Bi-phase from the line-coding unit (a 1 = on-then-off); the trailer bit
+; uses the same coder with doubled half periods.
+; Push two words: (1, m2, m1, m0, toggle) << 11, then address << 8 | command.
+.program ir_rc6_tx
+.clkdiv 13333                    ; tick = 222.2 us = T/2
+.timing period hdr 4              ; 888.9 us RC-6 header bit (2T)
+.timing period data 4             ; 888.9 us RC-6 data bit (2T)
+.out    uo2 1
+.set    uo2 1
+.shift  out left
+.linecode manchester thomas      ; a 1 = first half high
+.wrap_target
+    set pins, 0
+    pull
+    set pins, 1     [11]         ; leader: 6T IR on
+    set pins, 0     [2]          ; 2T off (re-arms the coder) ...
+    set x, 3                     ; ... 4 ticks with this one
+hdr:
+    out pins, 1     [1]          ; start bit and 3 mode bits, 1T per half
+    out pins, 1
+    jmp x-- hdr
+    out pins, 1     [3]          ; trailer bit: 2T per half
+    out pins, 1     [1]
+    pull                         ; (the second half is 4 ticks with these two)
+    set x, 15
+data:
+    out pins, 1     [1]          ; 8 address + 8 command bits
+    out pins, 1
+    jmp x-- data
+    set pins, 0     [31]         ; signal free time
+.wrap

@@ -1,0 +1,24 @@
+; Futaba S.BUS transmitter (RC receivers / flight controllers): 100 kbit/s,
+; 8E2 on an inverted line, on uo0.  A frame is 25 bytes (0x0F header, 22
+; bytes = 16 channels x 11 bits, flags byte, 0x00 footer); the host packs the
+; channels.  Even parity from the CRC engine (poly 0x0001 reflected = XOR of
+; the data bits; inverting all 8 bits keeps the parity).  Inverted line: idle
+; low, start bit high, data and parity inverted, stop bits low.
+.program sbus_tx
+.clkdiv 75                       ; 8 ticks/bit: 60 MHz / 75 / 8 = 100 kbit/s
+.side   uo0 1
+.out    uo0 1
+.shift  out right
+.crc    0x0001 reflect out
+.timing period bit 8
+.wrap_target
+getb:
+    pull            side 0 [15]  ; two stop bits (low) / idle
+    set crc, 0      side 1
+    mov osr, ~osr   side 1       ; inverted line
+    set x, 7        side 1 [5]   ; start bit (high), 8 ticks in all
+bit:
+    out pins, 1
+    jmp x-- bit            [6]
+    mov pins, !crc         [7]   ; even parity, inverted
+.wrap

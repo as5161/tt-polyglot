@@ -75,8 +75,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
-      - name: Assemble all example programs
+      - name: Assemble all example programs and prove their .timing contracts
         run: |
           cd tools
-          for f in ../programs/*.pga; do python3 -m polyglot.asm "$f" > /dev/null; done
+          for f in ../programs/*.pga; do python3 -m polyglot.asm "$f" --check-timing > /dev/null || { python3 -m polyglot.asm "$f" --check-timing; exit 1; }; done
           python3 -m polyglot.run ../programs/uart_tx.pga --push 0x41 --cycles 2000

@@ -5,6 +5,7 @@
 ; cycles per bit at 60 MHz.  An empty FIFO keeps the line low (frame gap).
 .program dshot600
 .clkdiv 12.5
+.timing after bit bit 8 8         ; 1.667 us bit: 600 kbit/s
 .side   uo2 1
 .shift  out left autopull 16
 .wrap_target

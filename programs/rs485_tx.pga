@@ -1,0 +1,25 @@
+; RS-485 half-duplex UART transmitter, 8N1, 115200 baud, with driver enable.
+; uo0 = TX (to the transceiver's DI), uo1 = DE.  DE goes high one bit time
+; before the first start bit and drops right after the last stop bit, so the
+; bus is released for the reply; bytes in the FIFO go out back to back.
+.program rs485_tx
+.clkdiv 65
+.timing period bit 8              ; 8.67 us bit: 115200 baud
+.side   uo0 2                    ; side bit0 = TX, bit1 = DE
+.out    uo0 1
+.shift  out right
+.wrap_target
+idle:
+    pull            side 1       ; TX mark, DE off: wait for a frame
+    nop             side 3 [7]   ; DE on, one bit of mark before the start bit
+first:
+    set x, 7        side 2 [7]   ; start bit
+bit:
+    out pins, 1
+    jmp x-- bit     [6]
+    jmp txne more   side 3 [7]   ; stop bit, DE on
+.wrap                            ; FIFO empty: release the bus at once
+more:
+    pull            side 2       ; back to back: next start bit, tick 1
+    set x, 7        side 2 [5]   ; ticks 2..7
+    jmp bit         side 2       ; tick 8

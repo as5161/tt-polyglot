@@ -217,6 +217,105 @@ against the cycle-accurate golden model:
   did not write the fractional divider, DPLL mode or FIFO join bits from the
   assembler output. Fixed.
 
+## 5b. The 100-program suite: outside decoders, device models, mutants
+
+All 100 programs ([list](programs.md)) run on the cycle-accurate golden model
+under [`test/sigrok/runner.py`](../test/sigrok/runner.py), driven by a small
+bench ([`tools/polyglot/bench.py`](../tools/polyglot/bench.py)) that feeds
+the FIFOs, wires pins together (wired-AND nets for open-drain buses) and
+records any 8 pins per cycle. Every case is checked by something that does
+not share code with the program or the model:
+
+- **sigrok-cli protocol decoders** (40 decoders used: uart, spi, i2c, can,
+  lin, dmx512, ir_nec, ir_rc5, ir_rc6, cec, dali, jtag, mdio, microwire +
+  eeprom93xx, sdcard_spi, sdcard_sd, am230x, max7219, tlc5620, qi, morse,
+  dcf77, rc_encode, tdm_audio, seven_segment, graycode, onewire_link,
+  usb_power_delivery, ...). The capture is handed to `sigrok-cli` as a raw
+  logic file, exactly as a logic analyser would.
+- **Independent decoders written from the specification** where sigrok has
+  none or is too lenient: NRZI/HDLC with CRC-16/X.25 (AX.25), ARINC 429
+  bipolar RZ, SAE J1850 VPW with CRC-8, IEEE Manchester, IrDA SIR, Sony SIRC,
+  and a strict UART framing checker (every edge on the bit grid, stop bits
+  high for their whole length).
+- **Reactive device models** that answer the program on its pins with
+  realistic clock-to-out delays and check its timing: 93C46 EEPROM (status
+  polling, tSV), Clause 22 PHY, SD card in SPI and native mode (checks every
+  command CRC7, returns R1/R2/R3/R7 with their CRC7), JTAG TAP (16-state
+  machine, IDCODE/BYPASS), HDMI-CEC follower, AM2302 sensor, HD44780 (PW_EH,
+  tDSW and busy-time checker), TM1637 with ACKs, HX711, QSPI flash (0x6B),
+  APA102 strip, PS/2 device clocking a host-to-device byte, 74HC595 chain, an
+  8080 bus checker and a PDM microphone.
+
+### The bench's idle fast-forward is exact
+
+Programs with slow clocks (DCF77: one tick per ms) would take hours cycle by
+cycle in Python, so the bench skips cycles on which no core ticks: on those
+cycles the model only advances the dividers, the timer and the DPLL edge
+detector. [`xcheck_fast.py`](../test/sigrok/xcheck_fast.py) runs every case
+both ways and compares the full pin trace and every FIFO word: **bit-exact on
+all 91 cases short enough to single-step**. Not compared: the 7 cases checked
+by their own model scripts (no bench runs) and the 2 longest (AX.25 at
+1200 baud, 65 M cycles; DCF77, 10.8 G cycles).
+
+### Mutation testing of the suite
+
+The runner mutates each program (one instruction at a time, deterministic
+seed) with seven operators and requires the case to fail:
+
+| operator | mutation |
+|---|---|
+| count | an immediate loaded into X/Y +-1 (bit, byte and slot counts) |
+| wait | `wait` polarity inverted |
+| jmp | jump condition swapped (X/Y, pin/!pin, !osre/txne) |
+| shift | IN/OUT width -1, or pins <-> null |
+| mov | a MOV source's inversion added or removed |
+| side | one side-set bit flipped |
+| delay | one more tick on an instruction |
+
+Result with up to 12 mutants per program (1,098 mutants: the smallest programs have fewer candidates, and the 7 programs whose
+checks live in their own model scripts are excluded here):
+
+| operator | killed |
+|---|---|
+| jmp | 174 / 194 (90 %) |
+| shift | 113 / 136 (83 %) |
+| side | 103 / 135 (76 %) |
+| mov | 59 / 82 (72 %) |
+| count | 83 / 133 (62 %) |
+| wait | 40 / 66 (61 %) |
+| **all semantic operators** | **572 / 746 (77 %)** |
+| delay | 109 / 352 (31 %) |
+| **total** | **681 / 1,098 (62 %)** |
+
+The first run of this harness killed 57 %; reading the survivors led to the
+strict checks above (UART framing grid, SPI clock polarity / CS framing /
+clock counts, CAN frames with long runs that force stuffing, exact Morse and
+PT2262 timing, 8080 CS framing, SD-card power-up MOSI level), which raised it
+to 62 %. Most remaining survivors are equivalent under the protocol's own
+tolerances, for example one more tick on an idle instruction, a UART
+receiver's sample point moved by 1/8 bit, a 33-bit MDIO preamble (32 is the
+minimum), a sixth TMS-high clock in a JTAG reset, or an extra TCK pulse in
+Run-Test/Idle. They are listed by `runner.py --mutants N`
+("survived: program line N operator") so each can be judged.
+
+### Bugs the outside decoders found
+
+- `midi_rx` pushed a glitch byte when the line started low (now waits for
+  idle first); `usb_pd_bmc_tx` ended without the trailing edge a USB-PD
+  receiver needs to time the last half bit (sigrok would not report EOP).
+- `tm1637` gave an extra clock pulse between bytes, which corrupts the chip's
+  bit count (the device model saw shifted digits).
+- `microwire_master` sampled DO in the same cycle CS rose (the 93C46 needs
+  tSV = 1 us) and gave a 17th clock in READ (sigrok: "not enough word bits").
+- `sbus_rx` sampled the parity in the stop bit; `uart_rx_9bit` lost the stop
+  bit to a loop delay; `ir_sirc_rx` and `ir_nec_rx` missed the next mark after
+  a 0 bit; `qi_tx` ran its preamble past the 16-bit OSR; `apa102` start and
+  end frames overran the OSR into the LED data; `ax25_hdlc_tx` let autopull
+  refill the OSR in the middle of the header; `seven_seg_mux` lit all digits
+  for one tick at power-up; `servo_pwm` pulses were 0.5 us long.
+- Test-side: two of my device models were wrong and the decoders showed it
+  (a PHY with zero clock-to-out; a PS/2 device that clocked the start bit).
+
 ## 6. Gate-level simulation
 
 `synth/synth.ys` maps the design onto the IHP `sg13cmos5l` standard-cell
@@ -308,6 +407,8 @@ cd test && make                                  # 19 protocol tests, RTL
 cd test && make GATES=yes PDK_ROOT=...           # 19 protocol tests, gate level
 python3 test/cosim/run_cosim.py --seeds 200 --cov   # lock-step co-simulation
 python3 test/cosim/mutate.py                     # mutation score
+python3 test/sigrok/runner.py --mutants 12       # 100 programs vs sigrok + device models, with mutants
+python3 test/sigrok/xcheck_fast.py               # fast-forward bit-exact vs single-step
 python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_can_rx, test_swd, test_dshot, test_dmx512, test_lin, test_ir_nec, test_midi, test_edge_capture, test_usb_fs_enum, test_learn_replay, test_mil1553, test_can_ext_fd, test_eth_10baset, test_usb_pd_bmc, test_spdif, test_fpga_i2c_bench, test_fpga_uart_bench, test_fpga_spi_bench, test_timing_proof
 cd formal && sby -f pg_core.sby                  # proofs (also pg_fifo, pg_fifo_pair, pg_host_spi, pg_pinmerge_retime)
 ```

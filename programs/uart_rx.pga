@@ -2,6 +2,8 @@
 ; Received bytes are auto-pushed right-justified.  A framing error sets flag 0.
 .program uart_rx
 .clkdiv 65
+.timing after bit bit 8 8         ; 8.67 us bit: 115200 baud (-0.16 %)
+.timing after start bit 12 12     ; start edge to mid bit 0: 1.5 bits
 .in      ui0
 .jmp_pin ui0
 .shift   in right autopush 8

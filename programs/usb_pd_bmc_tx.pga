@@ -9,6 +9,7 @@
 .clkdiv 50
 .out    uo4 1
 .set    uo4 1
+.in     uo4                     ; reads back the driven CC level (for the trailing edge)
 .shift  out right autopull 16
 .fifo_join tx
 .linecode bmc
@@ -22,6 +23,9 @@ bit_loop:
     out pins, 1     [1]         ; ticks 0..1: half 0 (always toggles at bit boundary)
     out pins, 1                 ; tick  2:    half 1 (toggles mid-bit iff bit == 1)
     jmp x-- bit_loop            ; tick  3 -> tick 4 (exact 300.000 kbit/s)
-    set pins, 0                 ; return CC to idle low
+    mov pins, !pins [3]         ; trailing edge on the last bit's boundary: a
+                                ; receiver needs it to time the final half-bit.
+                                ; Ends high -> low now; ends low -> high for 1 UI
+    set pins, 0                 ; then CC idle low (hold-low)
     flag set 1                  ; packet transmitted
 .wrap

@@ -1,0 +1,85 @@
+; SAE J1850 VPW (GM Class 2 / 10.4 kbit/s) frame transmitter, uo0 = bus
+; active (high).  Variable pulse width: every symbol toggles the bus, a
+; passive symbol is 64 us for 0 / 128 us for 1, an active symbol 128 us
+; for 0 / 64 us for 1.  SOF = 200 us active, EOD/EOF = passive.
+; The CRC-8 (SAE J1850: poly 0x1D, init 0xFF, inverted) is computed by
+; the CRC unit while the bytes go out and appended by the program.
+; Push (N - 1) << 8 (N = header + data bytes), then the N bytes, each in
+; the high byte of a word.  Tick = 8 us: 64 us = 8 ticks exactly.
+.program j1850_vpw_tx
+.clkdiv 480
+.set     uo0 1
+.shift   out left autopull 8
+.crc     0x1D00 out              ; CRC-8 in crc[15:8], MSB first
+.wrap_target
+    pull
+    out y, 8                     ; bytes - 1 (autopull now at 8 bits)
+    set x, 0
+    set xh, 0xFF
+    mov crc, x                   ; CRC preset 0xFF
+    set pins, 1     [24]         ; SOF: 200 us active
+P:
+    set pins, 0                  ; 0: passive symbol
+    out x, 1                     ; 1
+    jmp !x p0                    ; 2
+    nop             [11]         ; 3-14: a 1 is long
+    jmp A                        ; 15
+p0:
+    nop             [4]          ; 3-7: a 0 is short
+A:
+    set pins, 1                  ; 0: active symbol
+    out x, 1                     ; 1
+    jmp !x a0                    ; 2
+    jmp !osre a1m                ; 3: a 1 is short
+    jmp y-- a1n                  ; 4: byte done: more bytes?
+    mov osr, !crc                ; 5: no: the CRC byte follows
+    nop                          ; 6
+    jmp Pc                       ; 7
+a1m:
+    nop             [2]          ; 4-6
+    jmp P                        ; 7
+a1n:
+    nop             [1]          ; 5-6
+    jmp P                        ; 7
+a0:
+    jmp !osre a0m                ; 3: a 0 is long
+    jmp y-- a0n                  ; 4
+    mov osr, !crc                ; 5
+    nop             [8]          ; 6-14
+    jmp Pc                       ; 15
+a0m:
+    nop             [10]         ; 4-14
+    jmp P                        ; 15
+a0n:
+    nop             [9]          ; 5-14
+    jmp P                        ; 15
+Pc:                              ; the same for the CRC byte, then EOD
+    set pins, 0
+    out x, 1
+    jmp !x pc0
+    nop             [11]
+    jmp Ac
+pc0:
+    nop             [4]
+Ac:
+    set pins, 1
+    out x, 1
+    jmp !x ac0
+    jmp !osre ac1m               ; 3
+    nop             [2]          ; 4-6
+    jmp eod                      ; 7
+ac1m:
+    nop             [2]
+    jmp Pc
+ac0:
+    jmp !osre ac0m               ; 3
+    nop             [10]         ; 4-14
+    jmp eod                      ; 15
+ac0m:
+    nop             [10]
+    jmp Pc
+eod:
+    set pins, 0     [31]         ; EOD + EOF (280 us) + IFS (300 us)
+    nop             [31]
+    nop             [8]
+.wrap

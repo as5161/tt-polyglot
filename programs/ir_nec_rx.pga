@@ -1,0 +1,31 @@
+; NEC infrared receiver: decodes the demodulated output of an IR receiver
+; module (TSOP38238 and similar: active low, idle high) on ui0.  Checks the
+; 9 ms leader (at least 8 ms low), then classifies each of the 32 bits by
+; sampling the line 0.7 ms after its 562 us burst ends: still high (space
+; 1.69 ms) = 1, low again (next burst after 0.56 ms) = 0.  0.7 ms leaves time
+; to catch the end of that next burst (at 1.125 ms) before it is over.  Pushes two 16-bit
+; words, LSB first: address | ~address << 8, command | ~command << 8 (the
+; host checks the complements, or reads a 16-bit extended address).
+.program ir_nec_rx
+.clkdiv 6000                     ; tick = 100 us
+.in      ui0
+.jmp_pin ui0
+.shift   in right autopush 16
+    wait 1 pin 0                 ; idle
+.wrap_target
+lead:
+    wait 0 pin 0                 ; burst starts (receiver output low)
+    set x, 39                    ; must stay low for 40 x 2 ticks = 8 ms
+ll:
+    jmp pin lead                 ; too short: not a leader
+    jmp x-- ll
+    wait 1 pin 0                 ; 4.5 ms space (2.25 ms: repeat code, not decoded)
+    wait 0 pin 0                 ; first data burst
+    set x, 31
+bit:
+    wait 1 pin 0                 ; burst over
+    nop             [5]          ; 0.7 ms later ...
+    in pins, 1                   ; ... high = 1, low = 0
+    wait 0 pin 0                 ; next burst (or already in it)
+    jmp x-- bit
+.wrap

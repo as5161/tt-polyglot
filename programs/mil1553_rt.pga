@@ -8,6 +8,8 @@
 ;     + parity in bit 15), transmits 1.5 us H / 1.5 us L Status Sync + 17 bits, sets flag 1.
 .program mil1553_rt
 .clkdiv 15
+.timing after rx_loop rx_loop 2 2 ; 0.5 us half bit: 1 Mbit/s
+.timing after tx_loop tx_loop 2 2 ; 0.5 us half bit
 .in     ui0
 .jmp_pin ui0
 .out    uo4 2

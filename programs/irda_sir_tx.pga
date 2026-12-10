@@ -1,0 +1,28 @@
+; IrDA SIR (Serial Infrared) encoder, 115200 baud: UART framing (8N1, LSB
+; first) where a 0 is a 3/16-bit pulse in the middle of the bit cell and a
+; 1 is no pulse.  uo0 drives the IR transceiver's TXD (active high, e.g.
+; Vishay TFDU4101).  16 ticks per bit from the fractional divider.
+.program irda_sir_tx
+.clkdiv 32.55078125              ; 60 MHz / 115200 / 16
+.side    uo0 1
+.shift   out right
+.timing period bit 16
+.wrap_target
+    pull            side 0
+    set x, 7        side 0 [5]   ; start bit: 0-6
+    nop             side 1 [2]   ; 7-9: pulse (3/16)
+    nop             side 0 [5]   ; 10-15
+bit:
+    out y, 1        side 0       ; 0
+    jmp !y zero     side 0       ; 1
+    nop             side 0 [12]  ; 2-14: a 1, no pulse
+    jmp x-- bit     side 0       ; 15
+    jmp stop        side 0
+zero:
+    nop             side 0 [4]   ; 2-6
+    nop             side 1 [2]   ; 7-9: pulse
+    nop             side 0 [4]   ; 10-14
+    jmp x-- bit     side 0       ; 15
+stop:
+    nop             side 0 [14]  ; stop bit: no pulse
+.wrap

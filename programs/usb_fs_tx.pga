@@ -4,6 +4,7 @@
 ; When TX FIFO empties, drives EOP (SE0, SE0, J) and sets flag 1.
 .program usb_fs_tx
 .clkdiv 1
+.timing after bit bit 5 5         ; 83.3 ns bit: 12 Mbit/s
 .out    uo4 2
 .set    uo4 2
 .shift  out right autopull 8

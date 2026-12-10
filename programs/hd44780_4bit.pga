@@ -1,0 +1,45 @@
+; HD44780 character LCD, 4-bit interface (write only, R/W tied low):
+; D4..D7 on uo0..uo3, RS on uo4, E on uo5.  Tick = 0.5 us: E is high for
+; 1 us (PW_EH >= 450 ns), data and RS are set up 0.5 us before E rises,
+; and after every byte the program waits 40 us (or 4.2 ms with "long",
+; for clear/home and the power-on nibbles), so no busy-flag polling.
+; Push RS << 15 | long << 14 | nibble-only << 13 | byte << 5:
+;   instruction 0x28: 0x0500, data 'A': 0x8820, clear: 0x4020,
+;   power-on nibble 0x3: 0x6600 (nibble-only + long, high nibble of 0x30).
+.program hd44780_4bit
+.clkdiv 30
+.out     uo0 4
+.side    uo4 2                   ; bit0 = RS, bit1 = E
+.shift   out left
+.wrap_target
+    pull            side 0
+    out x, 1        side 0       ; RS
+    jmp !x ins      side 0
+    out null, 2     side 1       ; data: RS = 1
+    out pins, 4     side 1       ; high nibble
+    nop             side 3 [1]   ; E pulse
+    nop             side 1 [1]
+    out pins, 4     side 1       ; low nibble
+    nop             side 3 [1]
+    nop             side 1
+    jmp short       side 1
+ins:
+    out y, 1        side 0       ; long wait
+    out x, 1        side 0       ; nibble only
+    out pins, 4     side 0
+    nop             side 2 [1]
+    nop             side 0 [1]
+    jmp x-- wait    side 0       ; nibble only: done
+    out pins, 4     side 0
+    nop             side 2 [1]
+    nop             side 0
+wait:
+    jmp !y short    side 0
+    set x, 255      side 0       ; 256 x 33 ticks = 4.2 ms
+lw:
+    jmp x-- lw      side 0 [31]
+short:
+    set x, 3        side 0       ; 4 x 20 ticks = 40 us
+sw:
+    jmp x-- sw      side 0 [19]
+.wrap

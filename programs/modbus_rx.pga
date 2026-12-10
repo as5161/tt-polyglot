@@ -4,6 +4,7 @@
 ; (host reads it at 0xB4+core; a frame including its CRC leaves 0).
 .program modbus_rx
 .clkdiv 65
+.timing after bit bit 8 8         ; 8.67 us bit: 115200 baud (-0.16 %)
 .in      ui0
 .jmp_pin ui0
 .shift   in right autopush 8

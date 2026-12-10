@@ -1,0 +1,32 @@
+; AM2302 / DHT22 (and DHT11) humidity-temperature sensor reader on uio4,
+; open-drain with the sensor's pull-up.  Push any word to start a
+; measurement: the program drives the line low for 1.06 ms, releases it,
+; waits for the sensor's 80 us low / 80 us high answer, then classifies the
+; 40 data bits by sampling 31 us into each high phase (26-28 us = 0,
+; 70 us = 1).  RX gets humidity x10 (16 bits), temperature x10 (16 bits,
+; bit 15 = sign) and the checksum byte.  Tick = 1 us.
+.program am2302_rx
+.clkdiv 60
+.opendrain
+.set     uio4 1
+.in      uio4
+.shift   in left autopush 16
+.wrap_target
+    pull
+    set pins, 0                  ; start signal
+    set x, 31
+lo:
+    jmp x-- lo      [31]         ; 32 x 33 us = 1.06 ms
+    set pins, 1     [19]         ; release
+    wait 0 pin 0                 ; answer: 80 us low ...
+    wait 1 pin 0                 ; ... 80 us high
+    wait 0 pin 0                 ; bit 0: 50 us low
+    set x, 39
+bit:
+    wait 1 pin 0
+    nop             [29]
+    in pins, 1                   ; 31 us into the high phase
+    wait 0 pin 0                 ; next bit's 50 us low (or the end signal)
+    jmp x-- bit
+    push                         ; checksum
+.wrap

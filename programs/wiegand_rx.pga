@@ -1,0 +1,16 @@
+; Wiegand receiver (access-control readers): D0 on ui0, D1 on ui1, both
+; idle high.  `wait match` watches both lines in one instruction: a pulse on
+; D0 is a 0, on D1 a 1; the bit is then simply the level of D0.  Each bit is
+; pushed on its own (one word per bit, 1-2 ms apart), so any card format
+; (26, 34, 37 bits...) works; the host ends a frame after a 3 ms gap.
+.program wiegand_rx
+.clkdiv 60                       ; tick = 1 us
+.in      ui0
+.shift   in left autopush 1
+    set x, 3
+    set y, 3                     ; match both lines: (pins & 3) vs 3
+.wrap_target
+    wait 1 match                 ; both idle high
+    wait 0 match                 ; a pulse starts on D0 or D1
+    in pins, 1                   ; D0 high = it was D1 = a 1
+.wrap

@@ -1,0 +1,56 @@
+; Qi (WPC) wireless-power receiver -> transmitter packets on uo0 (drives
+; the load-modulation switch): 2 kbit/s differential bi-phase from the
+; line-coding unit (BMC), a 16-bit preamble of ones (11-25 allowed), then each byte as
+; start 0, 8 data bits LSB first, odd parity, stop 1.  The parity bit is
+; computed by the CRC unit (poly 1 reflected: crc[0] = XOR of the bits).
+; Push (N - 1) for N bytes (header, message, checksum), then each byte
+; shifted left by one (bit 0 = the start bit 0).  Every bit is 4 ticks.
+.program qi_tx
+.clkdiv 7500                     ; tick = 125 us
+.timing period pre 4              ; 500 us bit: 2 kbit/s
+.timing period d 4                ; 500 us bit
+.out     uo0 1
+.set     uo0 1
+.in      uo0                     ; reads the line back for the trailing edge
+.shift   out right 8             ; OSR "empty" once start + 7 data bits are out
+.crc     0x0001 reflect out
+.linecode bmc
+    set pins, 0
+.wrap_target
+    pull                         ; byte count - 1
+    mov y, osr
+    mov osr, !null
+    set x, 15                    ; 16 preamble bits (one OSR load)
+pre:
+    out pins, 1                  ; half 0 of a preamble bit
+    jmp x-- pm                   ; more preamble bits after this one?
+tm:
+    out pins, 1                  ; half 1 (last preamble bit, or a stop bit)
+    pull                         ; the next byte (<< 1)
+start:
+    out pins, 1                  ; start bit (0), half 0
+    mov crc, null
+    out pins, 1                  ; half 1
+    nop
+d:
+    out pins, 1                  ; data bit, half 0
+    jmp !osre dm                 ; was it the last one (8 bits shifted)?
+    out pins, 1                  ; half 1 of the last data bit
+    mov osr, !crc                ; parity = NOT XOR (odd parity)
+    out pins, 1
+    nop
+    out pins, 1
+    mov osr, !null               ; stop bit
+    out pins, 1
+    jmp y-- tm                   ; more bytes?
+    out pins, 1
+    nop
+    mov pins, !pins [3]          ; trailing edge on the last bit boundary, so
+    set pins, 0                  ; the last half bit can be timed; idle low
+.wrap
+dm:
+    out pins, 1
+    jmp d
+pm:
+    out pins, 1
+    jmp pre

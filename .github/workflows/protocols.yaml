@@ -1,0 +1,35 @@
+name: protocols
+# All 100 protocol programs on the cycle-accurate model, each checked by an
+# external sigrok-cli decoder, an independent Python decoder, or a reactive
+# device model (test/sigrok), plus a mutation sample: every case must also
+# reject mutated copies of its program.
+on:
+  push:
+    paths:
+      - 'programs/**'
+      - 'tools/polyglot/**'
+      - 'test/sigrok/**'
+      - 'fpga/basys3/*.pga'
+      - '.github/workflows/protocols.yaml'
+  workflow_dispatch:
+jobs:
+  programs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install sigrok-cli
+        run: sudo apt-get update && sudo apt-get install -y sigrok-cli
+      - name: 100 programs vs sigrok decoders and device models
+        run: python3 test/sigrok/runner.py --table | tee protocols.txt
+      - name: Mutation sample (3 mutants per program)
+        run: python3 test/sigrok/runner.py --mutants 3 | tee mutants.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: protocol-results
+          path: |
+            protocols.txt
+            mutants.txt

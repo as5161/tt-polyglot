@@ -1,0 +1,65 @@
+; Quadrature (incremental) encoder emulator: A on uo0, B on uo1.
+; Push bit 15 = direction (0 = forward: A leads B), bits 14:0 = number of
+; steps (quarter cycles).  The state is kept between commands, so moves
+; can be chained in either direction without glitches.  One step every
+; 10 ticks = 100 us (10 k steps/s at .clkdiv 600); a new command adds 40 us.
+.program quadrature_tx
+.clkdiv 600                      ; tick = 10 us
+.timing exact s0 s1|s3 10             ; 100 us per step, either direction
+.timing exact s1 s2|s0 10             ; 100 us per step, either direction
+.timing exact s2 s3|s1 10             ; 100 us per step, either direction
+.timing exact s3 s0|s2 10             ; 100 us per step, either direction
+.set     uo0 2
+.shift   out left
+s0:
+    set pins, 0     [6]          ; B A = 00
+    jmp x-- g0
+    pull
+    out y, 1
+    out x, 15
+    jmp x-- g0
+    jmp s0
+g0:
+    jmp !y f0
+    jmp s3
+f0:
+    jmp s1
+s1:
+    set pins, 1     [6]          ; 01
+    jmp x-- g1
+    pull
+    out y, 1
+    out x, 15
+    jmp x-- g1
+    jmp s1
+g1:
+    jmp !y f1
+    jmp s0
+f1:
+    jmp s2
+s2:
+    set pins, 3     [6]          ; 11
+    jmp x-- g2
+    pull
+    out y, 1
+    out x, 15
+    jmp x-- g2
+    jmp s2
+g2:
+    jmp !y f2
+    jmp s1
+f2:
+    jmp s3
+s3:
+    set pins, 2     [6]          ; 10
+    jmp x-- g3
+    pull
+    out y, 1
+    out x, 15
+    jmp x-- g3
+    jmp s3
+g3:
+    jmp !y f3
+    jmp s2
+f3:
+    jmp s0

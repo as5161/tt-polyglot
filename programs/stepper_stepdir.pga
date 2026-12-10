@@ -1,0 +1,19 @@
+; Stepper motor step/dir pulse generator (A4988, DRV8825, TMC drivers):
+; STEP on uo0, DIR on uo1.  One TX word per step: bit 15 = direction, bits
+; 14..0 = half period in ticks (2 ticks per count), so the host shapes any
+; acceleration ramp by streaming periods.  tick = 1 us.
+.program stepper_stepdir
+.clkdiv 60
+.side   uo0 1                    ; STEP
+.out    uo1 1                    ; DIR
+.shift  out left
+.wrap_target
+    pull            side 0
+    out pins, 1     side 0       ; DIR first (setup time before the edge)
+    out x, 15       side 0       ; half period
+    mov y, x        side 0
+high:
+    jmp y-- high    side 1 [1]   ; STEP high for half a period
+low:
+    jmp x-- low     side 0 [1]   ; STEP low for the other half
+.wrap

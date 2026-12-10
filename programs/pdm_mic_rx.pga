@@ -1,0 +1,36 @@
+; PDM MEMS microphone front end (e.g. MP34DT01, SPH0645 in PDM mode): CLK
+; on uio0 = 2.5 MHz, DATA on uio1 (left channel: sampled on the falling
+; edge).  A first-stage decimator counts the 1s in every 64 clocks, giving
+; 39.06 kS/s, 0..64 per sample (a boxcar / CIC-1 filter); the host applies
+; the remaining filtering.  The clock keeps a steady 50 % duty, with the
+; push and reset hidden in the first clock's high phase.
+.program pdm_mic_rx
+.clkdiv 4                        ; tick = 66.7 ns, CLK = 6 ticks
+.timing period clk 6              ; 400 ns CLK: 2.5 MHz
+.side    uio0 1
+.set     uio0 1
+.jmp_pin uio1
+.shift   in left autopush 16
+    set pindirs, 1  side 0
+    mov y, null     side 0
+    jmp first       side 0
+clk:
+    nop             side 1 [2]   ; CLK high: the mic drives DATA
+    jmp !pin z      side 0       ; falling edge: sample
+    add y, 1        side 0
+    jmp x-- clk     side 0
+.wrap_target
+first:                           ; clock 1 of 64
+    in y, 16        side 1       ; push the previous count (autopush)
+    mov y, null     side 1
+    set x, 62       side 1
+    jmp !pin fz     side 0
+    add y, 1        side 0
+    jmp clk         side 0
+fz:
+    nop             side 0
+    jmp clk         side 0
+z:
+    nop             side 0
+    jmp x-- clk     side 0
+.wrap

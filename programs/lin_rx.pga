@@ -1,0 +1,34 @@
+; LIN 2.x responder receiver on ui0 (transceiver RXD), 19.2 kbit/s 8N1.
+; Detects the BREAK field (dominant for at least 11 bit times) and marks it,
+; so the host sees a frame as: 0x100 (break), 0x55 (sync), PID, data...,
+; checksum.  A byte with a framing error that is not a break is dropped.
+; Tick = 2.083 us (.clkdiv 125), bit = 25 ticks.
+.program lin_rx
+.clkdiv 125
+.in      ui0
+.jmp_pin ui0
+.shift   in right                ; LSB first, pushed right-justified
+.timing period bit 25
+    wait 1 pin 0                 ; recessive idle
+.wrap_target
+start:
+    wait 0 pin 0                 ; start bit (or the break)
+    set x, 7        [31]
+    nop             [4]          ; first sample 38 ticks = 1.52 bits after the edge
+bit:
+    in pins, 1
+    jmp x-- bit     [23]         ; 25 ticks per bit
+    jmp pin good                 ; stop bit at 9.5 bits
+    mov isr, null   [31]         ; framing error: still dominant at 11.3 bits?
+    nop             [12]
+    jmp pin resync               ; no: a corrupted byte, drop it
+    set y, 0
+    set yh, 1                    ; Y = 0x100: BREAK marker
+    in y, 16
+    push
+resync:
+    wait 1 pin 0                 ; break delimiter
+    jmp start
+good:
+    push                         ; data byte
+.wrap

@@ -1,0 +1,50 @@
+; ARINC 429 transmitter, high speed (100 kbit/s), bipolar return-to-zero:
+; uo0 = HI, uo1 = LO (to the line driver, e.g. HI-8585 / HI-3182 inputs).
+; A 1 is HI for half a bit then NULL, a 0 is LO for half a bit then NULL.
+; The 32nd bit, odd parity, is computed by the CRC unit on the fly (poly 1
+; reflected: crc[0] is the XOR of the bits shifted out).
+; Push each 32-bit word as two halves in transmission order: bits 1-16
+; (label first: bit 1 in the LSB), then bits 17-31 (bit 17 in the LSB).
+; Words are separated by the minimum 4-bit NULL gap; every bit is exactly
+; 8 ticks (10 us) with a 4-tick HI/LO half.
+.program arinc429_tx
+.clkdiv 75                       ; tick = 1.25 us
+.timing after bit bit 8 8         ; 10 us bit: 100 kbit/s
+.set     uo0 2
+.shift   out right autopull 16
+.crc     0x0001 reflect out
+    set pins, 0
+.wrap_target
+    pull                         ; bits 1-16
+    mov crc, null
+    set x, 30       [30]         ; NULL gap: 4 + 32 ticks with the tail of the last word
+bit:
+    out y, 1                     ; 6: the next bit (also into the parity)
+    jmp !y zero                  ; 7
+    set pins, 1     [2]          ; 0-2: HI
+    jmp x-- n1                   ; 3
+    set pins, 0                  ; 4: NULL
+    jmp par                      ; 5
+n1:
+    set pins, 0                  ; 4
+    jmp bit                      ; 5
+zero:
+    set pins, 2     [2]          ; 0-2: LO
+    jmp x-- n0                   ; 3
+    set pins, 0                  ; 4
+    nop                          ; 5
+par:
+    mov y, crc                   ; 6: XOR of bits 1-31
+    jmp !y p1                    ; 7: even so far -> parity bit 1
+    set pins, 2     [3]          ; 0-3: LO
+    set pins, 0                  ; 4
+    jmp gap
+n0:
+    set pins, 0                  ; 4
+    jmp bit                      ; 5
+p1:
+    set pins, 1     [3]
+    set pins, 0
+gap:
+    nop
+.wrap

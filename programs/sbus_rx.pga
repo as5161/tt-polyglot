@@ -1,0 +1,41 @@
+; Futaba S.BUS receiver: 100 kbit/s 8E2 on an inverted line (idle low,
+; start bit high) on ui0, no external inverter needed.  The CRC unit
+; accumulates the parity of the received bits (inverting 8 bits keeps the
+; parity); the program inverts the byte back and pushes it.  A parity
+; error sets flag 1, a framing error (first stop bit high) flag 0.
+; Frames are 25 bytes (0x0F ... 0x00) separated by a gap of >= 3 ms.
+.program sbus_rx
+.clkdiv 75                       ; 8 ticks per bit
+.timing period bit 8              ; 10 us bit: 100 kbit/s
+.in      ui0
+.jmp_pin ui0
+.shift   in right
+.crc     0x0001 reflect in
+    wait 0 pin 0                 ; idle (low)
+.wrap_target
+    wait 1 pin 0                 ; start bit (high)
+    set crc, 0      [9]
+    set x, 7                     ; 12 ticks: middle of bit 0
+bit:
+    in pins, 1
+    jmp x-- bit     [6]
+    mov x, !isr                  ; 76: inverted line: the byte is NOT the bits
+    mov y, crc                   ; XOR of the received bits
+    jmp pin p1                   ; 78: wire parity bit (bit 8 spans 72-79)
+    jmp !y perr                  ; wire 0 = parity 1: the XOR must be 1
+    jmp ok
+p1:
+    jmp y-- perr                 ; wire 1 = parity 0: the XOR must be 0
+ok:
+    mov isr, null
+    mov y, ><x                   ; byte from bits 15:8
+    in y, 8
+    push                         ; (RX: the data byte)
+    jmp pin ferr                 ; first stop bit (inverted: must be low)
+.wrap
+perr:
+    flag set 1
+    jmp ok
+ferr:
+    flag set 0
+    wait 0 pin 0

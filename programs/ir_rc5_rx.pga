@@ -1,0 +1,23 @@
+; Philips RC-5 receiver on ui0 (demodulated, active low: a TSOP-type IR
+; receiver module).  The line-coding unit decodes the Manchester bits: the
+; first falling edge is the middle of the start bit S1; from there every
+; half bit (889 us) is sampled in its middle, the second sample of a bit
+; yields the bit (high then low = 1) and a missing mid-bit transition sets
+; the sticky error bit (STAT[6]).  RX gets 13 bits: S2 (= NOT C6 for
+; extended RC-5), toggle, 5 address bits, 6 command bits.
+.program ir_rc5_rx
+.clkdiv 13335                    ; tick = 222.25 us = 1/4 half bit
+.in      ui0
+.shift   in left autopush 13
+.linecode manchester thomas      ; first half high = 1
+    wait 1 pin 0
+.wrap_target
+    wait 0 pin 0                 ; middle of S1
+    mov isr, null                ; re-arm the decoder
+    set x, 12       [3]
+bit:
+    in pins, 1      [3]          ; middle of the first half
+    in pins, 1      [2]          ; middle of the second half: the bit
+    jmp x-- bit
+    wait 1 pin 0                 ; end of the frame (idle high)
+.wrap

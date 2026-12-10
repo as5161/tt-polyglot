@@ -1,0 +1,38 @@
+; Modbus RTU transmitter: UART 8N1 at 115200 baud (set .clkdiv for 9600 etc.)
+; with a hardware CRC-16/MODBUS computed over the bytes as they go out and
+; appended automatically (low byte first) when the TX FIFO runs dry, followed
+; by the 3.5-character silent interval that ends an RTU frame.  The host only
+; pushes the address, function code and data.
+.program modbus_tx
+.clkdiv 65
+.side   uo0 1
+.out    uo0 1
+.shift  out right
+.fifo_join tx                    ; 8-deep TX FIFO: a frame is pushed in one go
+.crc    0xA001 reflect out       ; CRC-16/MODBUS (0x8005 reflected)
+.timing period bit 8
+.wrap_target
+frame:
+    mov crc, !null  side 1       ; CRC = 0xFFFF
+    pull            side 1       ; first byte of a frame (line idle)
+    set x, 7        side 0 [7]   ; start bit
+bit:
+    out pins, 1                  ; data bit, feeds the CRC
+    jmp x-- bit            [6]
+    jmp txne more   side 1 [7]   ; stop bit
+    mov osr, crc    side 1       ; frame done: append the CRC, low byte first
+    set y, 1        side 1
+crcb:
+    set x, 7        side 0 [7]   ; start bit
+cbit:
+    out pins, 1
+    jmp x-- cbit           [6]
+    jmp y-- crcb    side 1 [7]   ; stop bit
+    set x, 34       side 1       ; 3.5 characters of silence (35 bits)
+gap:
+    jmp x-- gap     side 1 [7]
+.wrap
+more:
+    pull            side 0       ; back to back: start bit tick 1
+    set x, 7        side 0 [5]
+    jmp bit         side 0       ; tick 8

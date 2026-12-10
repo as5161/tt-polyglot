@@ -1,0 +1,34 @@
+; TDM audio (TDM8, DSP mode A) transmitter: BCLK uio0, FSYNC uio1 (a one
+; bit-clock pulse during the last bit of the previous frame, i.e. one bit
+; before the MSB of slot 0), DATA uio2.  8 slots x 16 bits, MSB first, data
+; changes on the falling BCLK edge.  BCLK = 6.144 MHz (48 kHz frames) from
+; the fractional divider: 60 MHz / 2 / 4.8828125.  Push 16-bit samples
+; slot by slot; the FIFO must not run dry (8 deep with fifo_join).
+.program tdm_tx
+.clkdiv 4.8828125
+.side    uio0 2                  ; bit0 = BCLK, bit1 = FSYNC
+.set     uio0 3
+.out     uio2 1
+.shift   out left autopull 16
+.fifo_join tx
+.timing period bits 2
+    set pindirs, 7  side 0
+    nop             side 2       ; first FSYNC (DATA 0)
+    set y, 6        side 3
+.wrap_target
+slot:
+    out pins, 1     side 0       ; bit 15 (slots 0-6)
+    set x, 13       side 1
+bits:
+    out pins, 1     side 0       ; bits 14..1
+    jmp x-- bits    side 1
+    out pins, 1     side 0       ; bit 0
+    jmp y-- slot    side 1
+    out pins, 1     side 0       ; slot 7: bit 15
+    set x, 13       side 1
+lb:
+    out pins, 1     side 0
+    jmp x-- lb      side 1
+    out pins, 1     side 2       ; bit 0 with FSYNC: the next frame follows
+    set y, 6        side 3
+.wrap
