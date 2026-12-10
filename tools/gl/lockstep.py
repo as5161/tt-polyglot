@@ -382,25 +382,31 @@ def run(seed, ns, top):
     m = re.search(r"LOCKSTEP cycles=(\d+) mismatch_bits=(\d+) gl_only_x=(\d+) rtl_only_x=(\d+) "
                   r"output_changes=(\d+) first_mismatch=(-?\d+) host_writes=(\d+) fifo_pops=(\d+) "
                   r"running_cycles=(\d+) instructions=(\d+)", out)
-    sm = re.search(r"STATE bits=(\d+) mismatch_cycles=(\d+) gl_only_x_cycles=(\d+) "
-                   r"first_mismatch=(-?\d+) first_bit=(-?\d+)", out)
+    sm = re.search(r"STATE bits=(\d+) excluded=(\d+) mismatch_cycles=(\d+) gl_only_x_cycles=(\d+) "
+                   r"first_mismatch=(-?\d+) first_bit=(-?\d+) first_x=(-?\d+) first_x_bit=(-?\d+)", out)
     if not m or not sm:
         print(out[-3000:], p.stderr[-3000:])
         return False, None
     v = dict(zip(["cycles", "mism", "xg", "xr", "changes", "first", "hw", "hr", "run", "pc"],
                  map(int, m.groups())))
-    st = dict(zip(["bits", "mism", "xg", "first", "bit"], map(int, sm.groups())))
+    st = dict(zip(["bits", "excl", "mism", "xg", "first", "bit", "xfirst", "xbit"], map(int, sm.groups())))
     pm = re.search(r"PUSHES (\d+) (\d+) (\d+) (\d+)", out)
     v["push"] = list(map(int, pm.groups()))
     ok = v["mism"] == 0 and v["xg"] == 0 and v["xr"] == 0 and st["mism"] == 0 and st["xg"] == 0
     print(f"seed {seed}{' (FIFO stress)' if fifo else ''}: {'ok' if ok else 'FAIL'}  {v['cycles']} cycles, mismatching bits {v['mism']}, "
           f"X only on gate side {v['xg']}, X only on RTL side {v['xr']}, output changes {v['changes']}, "
           f"host writes {v['hw']}, FIFO pops {v['hr']}, cycles with a core running {v['run']}, "
-          f"instructions completed {v['pc']}; internal state: {st['bits']} bits, mismatching cycles "
-          f"{st['mism']}, cycles with X only on the gate side {st['xg']}; RX FIFO pushes by core {v['push']}")
+          f"instructions completed {v['pc']}; internal state: {st['bits'] - st['excl']} bits "
+          f"({st['excl']} names undriven in the netlist, excluded), mismatching cycles "
+          f"{st['mism']}, sampled cycles with X only on the gate side {st['xg']}; RX FIFO pushes by core {v['push']}")
+    names = open(os.path.join(top, "state_names.txt")).read().split()
+    und = [names[int(x)] for x in re.findall(r"UNDRIVEN (\d+)", out)]
+    if und:
+        print(f"  undriven netlist names (excluded): {', '.join(und[:12])}{' ...' if len(und) > 12 else ''}")
     if st["mism"]:
-        names = open(os.path.join(top, "state_names.txt")).read().split()
         print(f"  first internal mismatch at cycle {st['first']}: {names[st['bit']]}")
+    if st["xg"]:
+        print(f"  first register X on the gate side only at cycle {st['xfirst']}: {names[st['xbit']]}")
     if not ok:
         for line in out.splitlines():
             if line.startswith("MISMATCH"):

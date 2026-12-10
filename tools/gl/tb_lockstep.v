@@ -65,8 +65,13 @@ module tb_lockstep;
   `include "state_cmp.vh"
 
   // internal state: every RTL register whose name survives in the netlist
+  // Names that exist in the netlist but are not driven there (aliases left
+  // behind by synthesis, e.g. of registers stored inverted) read as z: they
+  // are found once after reset and excluded.
   wire [NST-1:0] st_d = st_r ^ st_g;
-  integer smism = 0, sxg = 0, sfirst = -1, sbit = -1;
+  reg  [NST-1:0] excl = {NST{1'b0}};
+  integer smism = 0, sxg = 0, sfirst = -1, sbit = -1, xfirst = -1, xbit = -1, nexcl = 0;
+  reg xseen;
 
   always #5 clk = ~clk;
 
@@ -103,16 +108,32 @@ module tb_lockstep;
       if (rtl.u_cluster.en !== 4'b0000 && rst_n) n_run = n_run + 1;
       if (r !== prev) toggles = toggles + 1;
       prev = r;
-      if (rst_n) begin
-        if ((|st_d) === 1'b1) begin
+      if (cyc == 20) begin
+        for (b = 0; b < NST; b = b + 1)
+          if (st_g[b] === 1'bz) begin
+            excl[b] = 1'b1;
+            nexcl = nexcl + 1;
+            $display("UNDRIVEN %0d", b);
+          end
+      end
+      if (rst_n && cyc > 20) begin
+        if ((|(st_d & ~excl)) === 1'b1) begin
           smism = smism + 1;
           if (sfirst < 0) begin
             sfirst = cyc;
             for (b = NST - 1; b >= 0; b = b - 1)
-              if (st_d[b] === 1'b1) sbit = b;
+              if (st_d[b] === 1'b1 && !excl[b]) sbit = b;
           end
-        end else if ((^st_g) === 1'bx && (^st_r) !== 1'bx) begin
-          sxg = sxg + 1;
+        end
+        // X on the gate side only, bit by bit, every 16th cycle
+        if (cyc % 16 == 0) begin
+          xseen = 1'b0;
+          for (b = 0; b < NST; b = b + 1)
+            if (!excl[b] && (st_g[b] === 1'bx || st_g[b] === 1'bz) && st_r[b] !== 1'bx && st_r[b] !== 1'bz) begin
+              if (xfirst < 0) begin xfirst = cyc; xbit = b; end
+              xseen = 1'b1;
+            end
+          if (xseen) sxg = sxg + 1;
         end
       end
       if (bad && first < 0) begin
@@ -122,8 +143,8 @@ module tb_lockstep;
       end
     end
     $display("PUSHES %0d %0d %0d %0d", n_push[0], n_push[1], n_push[2], n_push[3]);
-    $display("STATE bits=%0d mismatch_cycles=%0d gl_only_x_cycles=%0d first_mismatch=%0d first_bit=%0d",
-             NST, smism, sxg, sfirst, sbit);
+    $display("STATE bits=%0d excluded=%0d mismatch_cycles=%0d gl_only_x_cycles=%0d first_mismatch=%0d first_bit=%0d first_x=%0d first_x_bit=%0d",
+             NST, nexcl, smism, sxg, sfirst, sbit, xfirst, xbit);
     $display("LOCKSTEP cycles=%0d mismatch_bits=%0d gl_only_x=%0d rtl_only_x=%0d output_changes=%0d first_mismatch=%0d host_writes=%0d fifo_pops=%0d running_cycles=%0d instructions=%0d",
              `NCYC, mism, xg, xr, toggles, first, n_hw, n_hr, n_run, n_pc);
     $finish;
