@@ -1,7 +1,9 @@
-; PWM generator on uo3: push the period first (in units of 2 ticks), then a
-; duty value at any time; the output is high for (duty) of every (period+1)
-; counts.  The last duty value repeats until a new one arrives (non-blocking
-; pull keeps X).  clkdiv 1: 30 MHz count rate, e.g. period 999 = 30 kHz PWM.
+; PWM generator on uo3: push the period P first, then a duty value D (D < P)
+; at any time.  One count is 3 ticks: every PWM period is 3 * (P + 2) ticks and
+; the output is high for 3 * D + 2 of them (D = 0: a 2-tick pulse).  The last
+; duty value repeats until a new one arrives (non-blocking pull keeps X).
+; clkdiv 1 at 60 MHz: 20 MHz count rate, e.g. P = 999 gives 60 MHz / 3003 =
+; 19.98 kHz PWM with 1000 duty steps.
 .program pwm_out
 .clkdiv 1
 .side   uo3 1

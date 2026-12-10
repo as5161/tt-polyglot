@@ -121,6 +121,7 @@ def load_cases():
     import cases  # noqa: F401
     import cases_b  # noqa: F401
     import cases_c  # noqa: F401
+    import cases_d  # noqa: F401
     return runner.CASES
 
 
