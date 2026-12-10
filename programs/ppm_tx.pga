@@ -1,0 +1,26 @@
+; RC PPM (pulse-position modulation) frame generator on uo0, e.g. for a
+; trainer port or an RF module: every channel starts with a 300 us pulse and
+; lasts its width (1000-2000 us); after the last channel the sync gap does
+; the same.  Push the 8 widths and then the sync length in microseconds
+; (22500 - sum gives standard 22.5 ms frames); the program is a generic
+; pulse-position sequencer, so 4..16 channels work too.  Exact to the tick:
+; channel period = width us, pulse = 300 us.
+.program ppm_tx
+.clkdiv 30                       ; tick = 0.5 us: every loop pass is 1 us
+.side    uo0 1
+.wrap_target
+    pull            side 1       ; width (high from here: the 300 us pulse)
+    set y, 3        side 1
+    set x, 0x2C     side 1
+    set xh, 0x01    side 1       ; x = 300
+    nop             side 1
+    nop             side 1       ; 6 ticks = 3 us
+hi:
+    add y, 1        side 1
+    jmp x!=y hi     side 1       ; to 300 us
+    mov x, osr      side 0       ; the pulse ends
+    add y, 1        side 0
+lo:
+    add y, 1        side 0
+    jmp x!=y lo     side 0       ; to the channel width
+.wrap

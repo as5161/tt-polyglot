@@ -1,0 +1,29 @@
+; PS/2 device (keyboard / mouse) to host: open-drain CLK on uio0 and DATA on
+; uio1 with pull-ups.  The device generates a 12.5 kHz clock; the host samples
+; DATA on each falling CLK.  Frame: start 0, 8 data bits LSB first, odd parity
+; (CRC engine: poly 0x0001 reflected = XOR of the data bits), stop 1.  Waits
+; for the host to release CLK (no inhibit) before each byte.  Push scan codes.
+.program ps2_device
+.clkdiv 600                      ; tick = 10 us, bit = 80 us
+.opendrain
+.side   uio0 1                   ; CLK (1 = released)
+.out    uio1 1                   ; DATA
+.set    uio1 1
+.shift  out right
+.crc    0x0001 reflect out
+.timing period bit 8
+.wrap_target
+    pull            side 1
+    wait 1 gpio 0   side 1       ; host is not inhibiting (CLK high)
+    set crc, 0      side 1
+    set pins, 0     side 1 [3]   ; start bit, CLK high
+    set x, 7        side 0 [3]   ; CLK low: host samples
+bit:
+    out pins, 1     side 1 [3]   ; data bit while CLK is high
+    jmp x-- bit     side 0 [3]
+    mov pins, !crc  side 1 [3]   ; odd parity
+    nop             side 0 [3]
+    set pins, 1     side 1 [3]   ; stop bit
+    nop             side 0 [3]
+    nop             side 1 [7]   ; release, idle gap
+.wrap

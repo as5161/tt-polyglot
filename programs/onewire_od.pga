@@ -1,0 +1,43 @@
+; 1-Wire master at overdrive speed (DS2431, DS28E... in overdrive) on uio6,
+; open-drain with the bus pull-up.  Maxim AN126 overdrive timings at a
+; 0.25 us tick: reset 70 us low, presence sampled 8.5 us after release,
+; slot = 1 us low, write value, sample at 2 us, release at 7.5 us, 2.5 us
+; recovery: 10 us per bit (~8x the standard speed).
+; TX word: bit0 = 1 -> reset (RX gets the presence bit, 0 = present);
+;          bit0 = 0 -> one byte, bits 8:1 sent LSB first; every slot is a
+;          read slot too (send 0xFF to read), RX gets the 8 sampled bits.
+.program onewire_od
+.clkdiv 15                       ; tick = 0.25 us
+.opendrain
+.set     uio6 1
+.out     uio6 1
+.in      uio6
+.shift   out right
+.shift   in right autopush 8
+.timing period bit 40
+top:
+    pull
+    out x, 1
+    jmp !x byte
+    set pins, 0                  ; reset pulse: 70 us
+    set y, 8
+rlow:
+    jmp y-- rlow    [30]         ; 9 x 31 ticks
+    set pins, 1     [31]         ; release; sample 8.5 us later
+    nop             [1]
+    in pins, 1
+    push                         ; presence (0 = a device answered)
+    set y, 5
+rwait:
+    jmp y-- rwait   [31]         ; rest of the reset-high time (48 us)
+    jmp top
+byte:
+    set y, 7
+bit:
+    set pins, 0     [3]          ; 0-3: 1 us low
+    out pins, 1     [3]          ; 4-7: the bit (1 releases)
+    in pins, 1      [20]         ; 8: sample at 2 us
+    nop                          ; 29
+    set pins, 1     [8]          ; 30-38: release at 7.5 us, recovery
+    jmp y-- bit                  ; 39
+    jmp top

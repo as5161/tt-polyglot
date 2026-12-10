@@ -1,0 +1,39 @@
+; Quad-SPI flash reader, Fast Read Quad Output (0x6B): SCK uio0, CS# uio1,
+; IO0-IO3 on uio2-uio5 (W25Q, MX25L, IS25LP with QE = 1).  The command and
+; the 24-bit address go out on IO0, then 8 dummy clocks, then the data
+; comes back 4 bits per clock on IO0-IO3: 2 clocks per byte, 4x a plain
+; SPI read.  SCK = 15 MHz here (the flash allows 80-133 MHz).
+; Push 0x6B00 | address[23:16], address[15:0], N - 1 (bytes, N even);
+; RX gets the data, 2 bytes per word (first byte in the high half).
+.program qspi_flash_read
+.clkdiv 2                        ; tick = 33 ns, SCK = 2 ticks
+.side    uio0 2                  ; bit0 = SCK, bit1 = CS#
+.set     uio0 3                  ; pindirs: SCK, CS#, IO0
+.out     uio2 1                  ; IO0 (command / address)
+.in      uio2                    ; IO0-IO3
+.shift   out left autopull 16
+.shift   in left autopush 16
+    set pindirs, 7  side 2
+.wrap_target
+    pull            side 2       ; CS# high: idle
+    set x, 31       side 2
+cmd:
+    out pins, 1     side 0       ; CS# low; IO0 changes while SCK is low
+    jmp x-- cmd     side 1       ; the flash samples on the rising edge
+    out y, 16       side 0       ; N - 1 (autopulled)
+    set pindirs, 3  side 0       ; release IO0 for the data phase
+    set x, 7        side 0
+dum:
+    nop             side 0       ; 8 dummy clocks
+    jmp x-- dum     side 1
+    mov x, y        side 0       ; N - 1 (and the low phase before nibble 1)
+rd:
+    in pins, 4      side 1       ; high nibble, sampled on the rising edge
+    jmp x-- rdb     side 0       ; the flash drives the next nibble
+    in pins, 4      side 1       ; low nibble of the last byte
+    nop             side 0
+    set pindirs, 7  side 2       ; CS# high, take IO0 back
+.wrap
+rdb:
+    in pins, 4      side 1       ; low nibble
+    jmp rd          side 0
