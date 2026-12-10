@@ -265,3 +265,45 @@ def _tm_no_chip(patch):
 
 
 extend("tm1637", _tm_no_chip)
+
+
+# ------------------------------------------------------------------ CAN TX: no form error anywhere --
+def _can_strict(patch):
+    """Two frames (the second forces stuffing): sigrok must report no form
+    error and no NACK anywhere, exactly one ACK and one end of frame per frame."""
+    b = Bench(nets=[("uio7", "uio6")])
+    b.load(0, P + "can_tx.pga", patch=patch)
+    b.load(1, P + "can_rx.pga")
+    b.run(15 * 120, record=["uio7"])
+    b.push(0, *can_frame_words(0x123, [0x11, 0x22, 0xA5]))
+    b.run(16000, record=["uio7"])
+    b.push(0, *can_frame_words(0x000, [0x00, 0xFF, 0x00, 0x00]))
+    b.run(20000, record=["uio7"])
+    d = ann(b, [("CAN", "uio7")], "can:can_rx=CAN:nominal_bitrate=500000", "can")
+    bad = [x for x in d if any(k in x.lower() for k in ("invalid", "must be", "error", "nack"))]
+    ok = not bad and d.count("ACK slot: ACK") == 2 and d.count("End of frame") == 2
+    return ok, f"no form errors {not bad}, ACKs {d.count('ACK slot: ACK')}" + (f" {bad[:2]}" if bad else "")
+
+
+extend("can_tx", _can_strict)
+
+
+def _can_fd_strict(patch):
+    """CAN FD alone on the bus: no form error, exactly one (NACKed) ACK slot,
+    and the program's own no-ACK flag (flag 2) set, never the ACK flag."""
+    from test_can_ext_fd import build_canfd_frame, pack_msb16
+    arb, fast, _ = build_canfd_frame(0x2A5, list(range(0x10, 0x1C)))
+    b = Bench(nets=[("uio7",)])
+    b.load(0, P + "can_fd_tx.pga", patch=patch)
+    b.run(15 * 120, record=["uio7"])
+    b.push(0, len(arb) - 1, len(fast) - 1, *pack_msb16(arb + fast))
+    b.run(len(arb) * 120 + len(fast) * 30 + 3000, record=["uio7"])
+    d = ann(b, [("CAN", "uio7")], "can:can_rx=CAN:nominal_bitrate=500000:fast_bitrate=2000000", "can")
+    bad = [x for x in d if "invalid" in x.lower() or "must be" in x.lower()
+           or ("error" in x.lower() and "indicator" not in x)]
+    nack = (b.flags >> 2) & 1 and not (b.flags >> 1) & 1
+    ok = not bad and d.count("ACK slot: NACK") == 1 and nack
+    return ok, f"lone node: NACK slot {d.count('ACK slot: NACK')}, flag 2 {bool(nack)}, form errors {bad[:2]}"
+
+
+extend("can_fd_tx", _can_fd_strict)
