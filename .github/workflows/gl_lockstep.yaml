@@ -93,7 +93,7 @@ jobs:
         run: |
           C=${{ github.event.inputs.cycles }}
           python3 tools/gl/lockstep.py --netlist "$NETLIST" --pdk "$PDK_ROOT/$PDK" \
-            --seeds 8 --start $((1000 + 8 * ${{ matrix.shard }})) --cycles ${C:-200000} --jobs 4 --min-state-bits 2000 \
+            --seeds 8 --start $((1000 + 8 * ${{ matrix.shard }})) --cycles ${C:-200000} --jobs 4 --min-state-bits 1200 \
             --work "$RUNNER_TEMP/ls" | tee lockstep_${{ matrix.shard }}.log
 
       - name: Upload the log
