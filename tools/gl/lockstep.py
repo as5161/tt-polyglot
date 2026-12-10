@@ -250,7 +250,7 @@ def rtl_registers(work):
         if v.get("hide_name") or not all(isinstance(b, int) and b in q for b in bits):
             continue
         if set(bits) - seen:
-            regs.append((n, len(bits)))
+            regs.append((n, len(bits), v.get("offset", 0)))
             seen.update(bits)
     return regs, len(q)
 
@@ -261,30 +261,56 @@ def gl_wires(netlist):
         for line in f:
             m = re.match(r"\s*wire\s+(?:\[(\d+):(\d+)\]\s+)?(\\\S+|\w+)\s*;", line)
             if m:
-                n = m.group(3)
-                wires[n[1:] if n.startswith("\\") else n] = (
-                    abs(int(m.group(1)) - int(m.group(2))) + 1 if m.group(1) else 1)
+                raw = m.group(3)
+                n = raw[1:].replace("\\[", "[").replace("\\]", "]") if raw.startswith("\\") else raw
+                wires[n] = (abs(int(m.group(1)) - int(m.group(2))) + 1 if m.group(1) else 1, raw)
     return wires
 
 
-def write_state(work, regs):
-    """state_cmp.vh: every matched register of both sides as one vector each."""
-    if not regs:   # no names survived: compare a constant so the testbench still builds
-        regs = [("1'b0", 1)]
+def match_state(regs, wires):
+    """Pair RTL registers with netlist nets by name.
+
+    A Yosys netlist keeps each register as a vector; the post-PnR netlist
+    (OpenROAD) writes every bit as its own escaped net, \\name[k], and
+    renames some (buffered) nets.  Returns (rtl_expr, gl_expr, labels) per
+    compared slice, labels LSB first."""
     def gref(n):
-        return f"gl.\\{n} " if re.search(r"[^\w]", n) else f"gl.{n}"
+        raw = wires[n][1]
+        return f"gl.{raw} " if raw.startswith("\\") else f"gl.{raw}"
+    out, kinds = [], {"vector": 0, "bits": 0, "partial": 0, "missing": 0}
+    for n, w, off in regs:
+        if n in wires and wires[n][0] == w and (w > 1 or f"{n}[{off}]" not in wires):
+            out.append((f"rtl.{n}", gref(n), [f"{n}[{off + k}]" for k in range(w)]))
+            kinds["vector"] += 1
+            continue
+        have = [k for k in range(w) if f"{n}[{off + k}]" in wires]
+        if w == 1 and not have:
+            kinds["missing"] += 1
+            continue
+        if not have:
+            kinds["missing"] += 1
+            continue
+        kinds["bits" if len(have) == w else "partial"] += 1
+        for k in reversed(have):   # MSB first within the concatenation
+            b = f"{n}[{off + k}]"
+            out.append((f"rtl.{n}" if w == 1 else f"rtl.{n}[{off + k}]", gref(b), [b]))
+    return out, kinds
+
+
+def write_state(work, pairs):
+    """state_cmp.vh: every paired register bit of both sides as one vector each."""
+    if not pairs:   # nothing paired: compare a constant so the testbench still builds
+        pairs = [("1'b0", "1'b0", ["none"])]
     with open(os.path.join(work, "state_cmp.vh"), "w") as f:
-        nb = sum(w for _, w in regs)
+        nb = sum(len(lb) for _, _, lb in pairs)
         f.write(f"  localparam NST = {nb};\n")
-        f.write("  wire [NST-1:0] st_r = {\n" + ",\n".join(
-            n if n == "1'b0" else f"    rtl.{n}" for n, _ in regs) + "};\n")
-        f.write("  wire [NST-1:0] st_g = {\n" + ",\n".join(
-            n if n == "1'b0" else f"    {gref(n)}" for n, _ in regs) + "};\n")
+        f.write("  wire [NST-1:0] st_r = {\n" + ",\n".join(f"    {r}" for r, _, _ in pairs) + "};\n")
+        f.write("  wire [NST-1:0] st_g = {\n" + ",\n".join(f"    {g}" for _, g, _ in pairs) + "};\n")
     with open(os.path.join(work, "state_names.txt"), "w") as f:
         # bit index (LSB = 0) -> name[bit]
         idx = []
-        for n, w in reversed(regs):
-            idx += [f"{n}[{k}]" for k in range(w)]
+        for _, _, lb in reversed(pairs):
+            idx += lb
         f.write("\n".join(idx) + "\n")
 
 
@@ -319,10 +345,17 @@ def build(ns, work):
     write_init(work, sram_paths(ns.netlist))
     regs, nff = rtl_registers(work)
     wires = gl_wires(ns.netlist)
-    hit = [(n, w) for n, w in regs if wires.get(n) == w]
-    print(f"lockstep: {sum(w for _, w in hit)} register bits compared by name "
-          f"({len(hit)} of {len(regs)} RTL registers found in the netlist; {nff} RTL flop bits)")
-    write_state(work, hit)
+    pairs, kinds = match_state(regs, wires)
+    nb = sum(len(lb) for _, _, lb in pairs)
+    print(f"lockstep: {nb} register bits compared by name, of {sum(w for _, w, _ in regs)} in "
+          f"{len(regs)} RTL registers ({nff} RTL flop bits); registers found as vectors "
+          f"{kinds['vector']}, bit by bit {kinds['bits']}, partly {kinds['partial']}, "
+          f"not found {kinds['missing']}")
+    if nb < ns.min_state_bits:
+        sample = sorted(k for k in wires if "u_core.crc" in k)[:12]
+        sys.exit(f"lockstep: only {nb} register bits paired (--min-state-bits {ns.min_state_bits}); "
+                 f"{len(wires)} netlist nets, e.g. {sample}")
+    write_state(work, pairs)
     srcs = [os.path.join(work, "project_rtl.v")] + [os.path.join(ROOT, "src", s) for s in RTL]
     srcs += [os.path.join(models, "sg13cmos5l_udp.v"), os.path.join(models, "sg13cmos5l_stdcell.v"),
              os.path.join(sram, "RM_IHPSG13_1P_256x32_c2_bm_bist.v"),
@@ -382,6 +415,8 @@ def main():
     ap.add_argument("--seeds", type=int, default=4)
     ap.add_argument("--start", type=int, default=0)
     ap.add_argument("--cycles", type=int, default=100000)
+    ap.add_argument("--min-state-bits", type=int, default=0,
+                    help="fail if fewer register bits can be paired by name")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--work", default=os.path.join(ROOT, "tools", "gl", "work"))
     ns = ap.parse_args()

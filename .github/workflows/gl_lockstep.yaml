@@ -84,16 +84,16 @@ jobs:
 
       - name: Install iverilog and yosys
         run: |
-          wget -q https://github.com/TinyTapeout/iverilog/releases/download/v13.0/iverilog_13.0-1_amd64.deb
           sudo apt-get update -y
-          sudo apt-get install -y ./iverilog_13.0-1_amd64.deb yosys
+          sudo apt-get install -y iverilog yosys
+          iverilog -V 2>&1 | head -1; yosys -V
 
       - name: Lock-step RTL vs post-PnR netlist
         shell: bash
         run: |
           C=${{ github.event.inputs.cycles }}
           python3 tools/gl/lockstep.py --netlist "$NETLIST" --pdk "$PDK_ROOT/$PDK" \
-            --seeds 8 --start $((1000 + 8 * ${{ matrix.shard }})) --cycles ${C:-200000} --jobs 4 \
+            --seeds 8 --start $((1000 + 8 * ${{ matrix.shard }})) --cycles ${C:-200000} --jobs 4 --min-state-bits 2000 \
             --work "$RUNNER_TEMP/ls" | tee lockstep_${{ matrix.shard }}.log
 
       - name: Upload the log
