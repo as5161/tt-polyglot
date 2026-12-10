@@ -1,0 +1,22 @@
+; 74HC595 shift-register output expander chain: SER on uio2, SRCLK on uio0,
+; RCLK (latch) on uio1.  Push one 16-bit word per update (two cascaded
+; '595s, MSB first: the first-pushed bit ends up on the far chip's QH);
+; RCLK rises after the 16th bit, so all outputs change at once.
+; SRCLK = 10 MHz (max 25 MHz at 4.5 V).
+.program hc595
+.clkdiv 3                        ; tick = 50 ns
+.side    uio0 2                  ; bit0 = SRCLK, bit1 = RCLK
+.set     uio0 3
+.out     uio2 1
+.shift   out left
+.timing period bit 2
+    set pindirs, 7  side 0
+.wrap_target
+    pull            side 0
+    set x, 15       side 0
+bit:
+    out pins, 1     side 0
+    jmp x-- bit     side 1
+    nop             side 0
+    nop             side 2       ; latch
+.wrap

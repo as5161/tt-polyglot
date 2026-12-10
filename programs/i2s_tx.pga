@@ -1,0 +1,29 @@
+; I2S (Philips) transmitter / bus master, 16-bit stereo, 48 kHz.
+; uio0 = BCLK, uio1 = WS (LRCLK, 0 = left), uio2 = SD.  WS changes one BCLK
+; before the MSB of each word, as the standard requires.  Push 16-bit samples
+; left, right, left, ...  BCLK = 32 x 48 kHz = 1.536 MHz: the fractional
+; divider gives the exact 3.072 MHz tick (60 MHz / 19.53125).
+.program i2s_tx
+.clkdiv 19.53125
+.side   uio0 2                   ; side bit0 = BCLK, bit1 = WS
+.out    uio2 1
+.set    uio0 3
+.shift  out left autopull 16
+.timing period lb 2
+.timing period rb 2
+    set pindirs, 7  side 2
+    set x, 14       side 3
+    nop             side 0       ; one dummy bit with WS already low, so that
+    nop             side 1       ; even the first word has WS one bit early
+.wrap_target
+lb:
+    out pins, 1     side 0       ; left channel (WS = 0), BCLK low: data changes
+    jmp x-- lb      side 1       ; BCLK high: receiver samples
+    out pins, 1     side 2       ; last bit of the left word, WS -> 1
+    set x, 14       side 3
+rb:
+    out pins, 1     side 2       ; right channel (WS = 1)
+    jmp x-- rb      side 3
+    out pins, 1     side 0       ; last bit of the right word, WS -> 0
+    set x, 14       side 1
+.wrap

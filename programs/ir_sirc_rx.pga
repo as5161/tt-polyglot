@@ -1,0 +1,32 @@
+; Sony SIRC (12-bit) receiver on ui0 (demodulated, active low).  The 2.4 ms
+; start mark must last 2 ms; then each bit's mark is sampled 0.9 ms after
+; it starts: still low = 1.2 ms mark = 1, high = 0.6 ms mark = 0.  RX gets
+; command | address << 7 (LSB first, as sent).  15/20-bit: set x, 14 / 19.
+.program ir_sirc_rx
+.clkdiv 6000                     ; tick = 100 us
+.in      ui0
+.jmp_pin ui0
+.shift   in right autopush 12
+    mov osr, !null
+    wait 1 pin 0
+.wrap_target
+lead:
+    wait 0 pin 0
+    set x, 9
+ll:
+    jmp pin lead                 ; released before 2 ms: noise
+    jmp x-- ll
+    set x, 11
+bit:
+    wait 1 pin 0                 ; end of the previous mark
+mark:
+    wait 0 pin 0                 ; this bit's mark
+    nop             [7]          ; 0.9 ms into it
+    jmp pin zero
+    in osr, 1                    ; still low: 1
+    jmp x-- bit
+    jmp lead
+zero:
+    in null, 1                   ; already high again: wait for the next mark
+    jmp x-- mark
+.wrap

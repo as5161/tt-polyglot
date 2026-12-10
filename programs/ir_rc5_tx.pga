@@ -1,0 +1,22 @@
+; Philips RC-5 infrared remote transmitter (baseband envelope, 1 = IR on) on
+; uo2.  14 bits MSB first: S1, S2 (field), toggle, 5 address, 6 command; bi-phase
+; at 889 us per half bit from the hardware line-coding unit (Manchester, a 1 =
+; off-then-on).  Drive an IR LED through a gate with a 36 kHz carrier, or feed
+; an IR modulator.  Push (S1 S2 T A4..A0 C5..C0) << 2, one word per message.
+.program ir_rc5_tx
+.clkdiv 13335                    ; tick = 222.25 us, half bit = 4 ticks
+.out    uo2 1
+.set    uo2 1
+.shift  out left
+.linecode manchester ieee        ; a 1 = first half low, second half high
+.timing period bit 8
+.wrap_target
+    set pins, 0                  ; idle (no IR), re-arm the line coder
+    pull
+    set x, 13
+bit:
+    out pins, 1     [3]          ; first half
+    out pins, 1     [2]          ; second half
+    jmp x-- bit
+    set pins, 0     [31]         ; end of message: IR off
+.wrap

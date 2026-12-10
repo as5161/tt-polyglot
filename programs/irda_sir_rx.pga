@@ -1,0 +1,31 @@
+; IrDA SIR decoder, 115200 baud: ui0 = the IR transceiver's RXD (active
+; low pulses, 1.6 us).  The start pulse sets the timing; each following bit
+; is a 12-tick window centred on where its pulse is due, polled every two
+; ticks, and a pulse found re-times the next window (tracks clock drift).
+; Pulse = 0, none = 1; bytes are auto-pushed.
+.program irda_sir_rx
+.clkdiv 32.55078125              ; 16 ticks per bit
+.in      ui0
+.jmp_pin ui0
+.shift   in right autopush 8
+    mov osr, !null               ; a source of 1 bits
+.wrap_target
+    wait 1 pin 0
+    wait 0 pin 0                 ; start-bit pulse (t = 0)
+    set x, 7        [7]
+    nop             [1]          ; first window opens at t = 10
+bit:
+    set y, 5                     ; 6 polls x 2 ticks
+poll:
+    jmp !pin hit
+    jmp y-- poll
+    in osr, 1                    ; no pulse: a 1
+    jmp x-- bit     [1]
+    jmp done
+hit:
+    in null, 1                   ; pulse: a 0
+    nop             [6]
+    jmp x-- bit
+done:
+    nop
+.wrap

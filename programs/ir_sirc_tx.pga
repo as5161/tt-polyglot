@@ -1,0 +1,33 @@
+; Sony SIRC infrared remote transmitter, 12-bit (7 command + 5 address, LSB
+; first), with a software 40 kHz carrier on uo2 (1 = IR LED on, 1/3 duty).
+; Start mark 2.4 ms; each bit is a 0.6 ms space then a mark (0.6 ms = 0,
+; 1.2 ms = 1).  Push command | address << 7.
+.program ir_sirc_tx
+.clkdiv 500                      ; tick = 8.33 us; carrier period = 3 ticks = 40 kHz
+.set    uo2 1
+.shift  out right
+.wrap_target
+    pull
+    set y, 95                    ; start mark: 96 carrier periods = 2.4 ms
+start:
+    set pins, 1                  ; carrier: on 1 tick, off 2 ticks
+    set pins, 0
+    jmp y-- start
+    set x, 11                    ; 12 bits
+bits:
+    nop             [31]         ; 0.6 ms space = 72 ticks in all
+    nop             [31]
+    nop             [2]
+    out y, 1                     ; y = next bit
+    jmp !y zero
+    set y, 47                    ; a 1: 1.2 ms mark = 48 periods
+    jmp mark
+zero:
+    set y, 23       [1]          ; a 0: 0.6 ms mark = 24 periods
+mark:
+    set pins, 1
+    set pins, 0
+    jmp y-- mark
+    jmp x-- bits
+    set pins, 0     [31]
+.wrap

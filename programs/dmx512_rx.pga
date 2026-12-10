@@ -1,0 +1,34 @@
+; DMX512-A (ANSI E1.11) receiver on ui0 (RS-485 receiver output, idle high),
+; 250 kbit/s, 8N2.  Detects a BREAK (line low for at least 88 us), skips the
+; MAB, then receives slots back to back.  The start code is pushed as
+; 0x100 | code, every following slot as 0x00XX.  A BREAK at any point starts a
+; new packet; a low pulse shorter than 88 us before a packet is ignored.
+.program dmx512_rx
+.clkdiv 30                       ; tick = 0.5 us, bit = 8 ticks
+.in      ui0
+.jmp_pin ui0
+.shift   in right autopush 9
+idle:
+    wait 1 pin 0                 ; mark
+    wait 0 pin 0                 ; falling edge: BREAK?
+brk:
+    set x, 21                    ; 22 x 8 ticks = 88 us low = BREAK
+blow:
+    jmp pin idle    [6]          ; high too early: not a BREAK
+    jmp x-- blow
+    wait 1 pin 0                 ; end of BREAK: MAB
+    set y, 1                     ; next slot is the start code
+.wrap_target
+slot:
+    wait 0 pin 0                 ; start bit
+    set x, 7        [10]         ; 11 ticks -> middle of bit 0
+sbit:
+    in pins, 1                   ; data bit
+    jmp x-- sbit    [6]
+    jmp !pin brk0                ; first stop bit low: a BREAK has begun
+    in y, 1                      ; bit 8 marks the start code; autopush
+    set y, 0
+.wrap
+brk0:
+    mov isr, null                ; drop the 8 zero bits of the BREAK
+    jmp brk

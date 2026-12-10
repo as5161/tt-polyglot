@@ -1,0 +1,17 @@
+; I2S receiver (bus slave), 16-bit words, any sample rate up to ~10 MHz BCLK.
+; uio4 = SD, uio5 = BCLK, uio6 = WS (inputs).  Aligns on a falling WS edge
+; (start of the left channel), then samples SD on every rising BCLK and
+; pushes 16-bit words: left, right, left, ...
+.program i2s_rx
+.clkdiv 1
+.in     uio4
+.shift  in left autopush 16
+    wait 1 gpio 6                ; align: WS high (right channel) ...
+    wait 0 gpio 6                ; ... falls one bit before the left MSB
+    wait 1 gpio 5                ; skip the previous word's LSB
+    wait 0 gpio 5
+.wrap_target
+    wait 1 gpio 5                ; rising BCLK
+    in pins, 1                   ; sample SD; every 16 bits are pushed
+    wait 0 gpio 5
+.wrap
