@@ -1,0 +1,104 @@
+name: gl_lockstep
+# Random lock-step simulation of the RTL against the post-PnR gate-level
+# netlist of a green gds run (tools/gl/lockstep.py): pins and every register
+# whose name survives in the netlist are compared on every cycle.
+on:
+  workflow_dispatch:
+    inputs:
+      gds_run_id:
+        description: 'gds run whose tt_submission netlist to check (empty: latest successful gds run on main)'
+        required: false
+        default: ''
+      cycles:
+        description: 'cycles per seed'
+        required: false
+        default: '200000'
+  workflow_run:
+    workflows: [gds]
+    types: [completed]
+    branches: [main]
+  push:
+    paths:
+      - tools/gl/lockstep.py
+      - tools/gl/tb_lockstep.v
+      - tools/gl/make_functional_models.sh
+      - .github/workflows/gl_lockstep.yaml
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  lockstep:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - name: checkout repo
+        uses: actions/checkout@v6
+
+      - name: Pick the gds run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            id=${{ github.event.workflow_run.id }}
+          elif [ -n "${{ github.event.inputs.gds_run_id }}" ]; then
+            id=${{ github.event.inputs.gds_run_id }}
+          else
+            id=$(gh run list -R ${{ github.repository }} -w gds.yaml -b main -s success -L 1 \
+                 --json databaseId -q '.[0].databaseId')
+          fi
+          echo "gds run: $id ($(gh run view -R ${{ github.repository }} $id --json headSha -q .headSha))"
+          echo "GDS_RUN=$id" >> $GITHUB_ENV
+
+      - name: Download the netlist (tt_submission)
+        uses: actions/download-artifact@v8
+        with:
+          name: tt_submission
+          run-id: ${{ env.GDS_RUN }}
+          github-token: ${{ github.token }}
+
+      - name: Set up environment variables
+        run: |
+          J=$(find . -name pdk.json -path '*tt_submission*' | head -1)
+          D=$(dirname "$J")
+          ls -la "$D"
+          echo "PDK=$(jq -r '.PDK' $J)" >> $GITHUB_ENV
+          echo "PDK_VERSION=$(jq -r '.PDK_VERSION' $J)" >> $GITHUB_ENV
+          echo "PDK_ROOT=/home/runner/pdk" >> $GITHUB_ENV
+          N=$(grep -l 'module tt_um_polyglot' "$D"/*.v | head -1)
+          echo "NETLIST=$PWD/$N" >> $GITHUB_ENV
+          echo "netlist: $N ($(wc -c < "$N") bytes)"
+
+      - name: Install the PDK
+        uses: TinyTapeout/ciel-action@v1
+        with:
+          pdk_name: ${{ env.PDK }}
+          pdk_version: ${{ env.PDK_VERSION }}
+          pdk_root: ${{ env.PDK_ROOT }}
+
+      - name: Install iverilog and yosys
+        run: |
+          wget -q https://github.com/TinyTapeout/iverilog/releases/download/v13.0/iverilog_13.0-1_amd64.deb
+          sudo apt-get update -y
+          sudo apt-get install -y ./iverilog_13.0-1_amd64.deb yosys
+
+      - name: Lock-step RTL vs post-PnR netlist
+        shell: bash
+        run: |
+          C=${{ github.event.inputs.cycles }}
+          python3 tools/gl/lockstep.py --netlist "$NETLIST" --pdk "$PDK_ROOT/$PDK" \
+            --seeds 8 --start $((1000 + 8 * ${{ matrix.shard }})) --cycles ${C:-200000} --jobs 4 \
+            --work "$RUNNER_TEMP/ls" | tee lockstep_${{ matrix.shard }}.log
+
+      - name: Upload the log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: lockstep_${{ matrix.shard }}
+          path: lockstep_${{ matrix.shard }}.log
