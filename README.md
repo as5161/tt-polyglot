@@ -94,6 +94,7 @@ in a single core's bank, and the test suite runs all four cores simultaneously
 | protocol tests through the real SPI port (cocotb, RTL) | **19/19** (includes USB-LS TX->RX loopback, CAN TX, 4-core + 256w page crossing, fractional `clkdiv`, DPLL, FIFO join and FIFO-join-clears, `R_LOOP` UART showcase) |
 | protocol device-model suite (golden model) | **25/25** (1-Wire, SPI target, I2C target, USB-LS RX, USB 1.1 FS 12 Mbit/s enumeration, CAN 2.0A TX/RX, CAN 2.0B Extended & CAN FD BRS, 4-core simultaneous, SWD vs ADIv5 SW-DP, DShot600, DMX512, LIN, NEC IR, MIDI, edge capture, learn-and-replay synthesis, MIL-STD-1553B RT, 10BASE-T 10 Mbit/s TX + CRC-32, USB-PD 300 kbit/s BMC, S/PDIF 3 Mbit/s BMC, Basys 3 I2C, UART, SPI and four-core benches, `.timing` proofs; all new v3.0 suites include independent decoders and kill 100% of injected program mutants) |
 | same cocotb suite on the IHP gate-level netlist | passing on CI (`gl_test`) |
+| RTL vs the post-PnR netlist, random lock-step through the SPI port (24 pins + 1,430 named register bits every cycle) | **6.4 M cycles, 0 mismatches** on CI (`gl_lockstep.yaml`, 32 seeds incl. FIFO stress and mid-run resets) |
 | Hardcaml (HC-1) vs Verilog RTL formal equivalence (Yosys `equiv_induct`) | **7/7** sequential equivalence proofs passing on CI (`hardcaml_equiv.yaml`) across core, cluster, FIFO, SPI, and top-level hierarchy |
 | 100 programs vs sigrok-cli decoders, independent decoders and device models (`test/sigrok`) | **100/100** on CI (`protocols.yaml`); mutation: **81 %** of 746 semantic mutants killed (65 % of 1,098 with one-tick delay mutants, most of which stay within protocol tolerance); the bench's idle fast-forward is cross-checked bit-exact against single-stepping |
 | Verilator `-Wall` lint | clean |
@@ -183,7 +184,7 @@ On the demo board: `firmware/polyglot_mp.py` (MicroPython, RP2350).
 | `programs/` | 100 protocol programs ([list](docs/programs.md)) |
 | `test/` | cocotb protocol tests, `proto/` device-model tests, `cosim/` co-simulation and mutation testing |
 | `formal/` | SymbiYosys property proofs and Yosys Hardcaml HC-1 sequential equivalence (`hc_equiv.ys`) |
-| `synth/`, `tools/gl/` | area / netlist / timing estimation, gate-level model helper |
+| `synth/`, `tools/gl/` | area / netlist / timing estimation, gate-level model helper, RTL-vs-netlist random lock-step (`lockstep.py`) |
 | `firmware/` | RP2350 MicroPython host driver |
 | `docs/` | [ISA](docs/isa.md), [registers & SPI](docs/registers.md), [writing a new protocol](docs/programming.md), [verification write-up](docs/verification.md), [datasheet](docs/info.md) |
 
