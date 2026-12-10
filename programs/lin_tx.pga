@@ -16,6 +16,7 @@
 ; Tick = 1/96 kHz (.clkdiv 625 at 60 MHz), bit = 5 ticks = 52.083 us exactly.
 .program lin_tx
 .clkdiv 625
+.timing period bit 5              ; 52.08 us bit: 19200 bit/s
 .side   uo1 1
 .out    uo1 1
 .shift  out right        ; LSB first

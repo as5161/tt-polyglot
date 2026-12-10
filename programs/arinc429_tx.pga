@@ -9,6 +9,7 @@
 ; 8 ticks (10 us) with a 4-tick HI/LO half.
 .program arinc429_tx
 .clkdiv 75                       ; tick = 1.25 us
+.timing after bit bit 8 8         ; 10 us bit: 100 kbit/s
 .set     uo0 2
 .shift   out right autopull 16
 .crc     0x0001 reflect out

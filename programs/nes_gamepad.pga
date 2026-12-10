@@ -5,6 +5,7 @@
 ; (1 = pressed after inversion by the host, raw active-low bits) is pushed.
 .program nes_gamepad
 .clkdiv 180                      ; tick = 3 us
+.timing after bit bit 2 2         ; 6 us CLK cycle
 .side   uio0 2                   ; side bit0 = LATCH, bit1 = CLK
 .set    uio0 2
 .in     uio2

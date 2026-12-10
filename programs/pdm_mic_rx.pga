@@ -6,6 +6,7 @@
 ; push and reset hidden in the first clock's high phase.
 .program pdm_mic_rx
 .clkdiv 4                        ; tick = 66.7 ns, CLK = 6 ticks
+.timing period clk 6              ; 400 ns CLK: 2.5 MHz
 .side    uio0 1
 .set     uio0 1
 .jmp_pin uio1

@@ -6,6 +6,8 @@
 ; Push two words: (1, m2, m1, m0, toggle) << 11, then address << 8 | command.
 .program ir_rc6_tx
 .clkdiv 13333                    ; tick = 222.2 us = T/2
+.timing period hdr 4              ; 888.9 us RC-6 header bit (2T)
+.timing period data 4             ; 888.9 us RC-6 data bit (2T)
 .out    uo2 1
 .set    uo2 1
 .shift  out left

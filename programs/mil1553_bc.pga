@@ -9,6 +9,8 @@
 ;                the 16 bits and the received parity bit (0xFFFF, 2 if none).
 .program mil1553_bc
 .clkdiv 15                       ; tick = 0.25 us, half bit = 2 ticks
+.timing after rx_loop rx_loop 2 2 ; 0.5 us half bit: 1 Mbit/s
+.timing period word 2             ; 0.5 us half bit
 .in      ui1
 .jmp_pin ui1
 .out     uo2 2

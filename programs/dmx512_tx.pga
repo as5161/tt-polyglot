@@ -15,6 +15,7 @@
 ;   slots with a full FIFO; MTBS = 0)
 .program dmx512_tx
 .clkdiv 30
+.timing period bit 8              ; 4 us slot bit: 250 kbit/s
 .side   uo0 1            ; side-set drives the line (mark/break/start/stop)
 .out    uo0 1            ; data bits
 .shift  out right        ; LSB first
