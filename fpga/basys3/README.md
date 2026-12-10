@@ -39,7 +39,9 @@ python tools/polyglot/fpga_run.py programs/uart_tx.pga --port COM5 --push "0:0x4
 `--port` defaults to `$POLYGLOT_PORT`, then `COM5`. One program per core,
 in order. `--push "core:w,w"` fills a TX FIFO before the cores start (repeatable),
 `--loop 0xFF` turns on the internal `R_LOOP` pin loopback, `--wait` is the run
-time in seconds. The script prints each core's RX FIFO afterwards.
+time in seconds. The script clears every FIFO before loading (so words left in a
+FIFO by a run that hung cannot leak into the next run) and prints each core's
+RX FIFO afterwards.
 
 ## I2C on the bench (master and target on the same chip)
 
@@ -54,8 +56,10 @@ JB7 (uio4, master SCL) ---- JB9  (uio6, target SCL)
 JB8 (uio5, master SDA) ---- JB10 (uio7, target SDA)
 ```
 
-plus a pull-up on each of the two nets (about 10k to 3.3 V on a breadboard).
-The Basys 3 pull-up on the XDC is not enabled.
+plus a pull-up on each of the two nets (4.7k-10k to 3.3 V, Pmod pin 6 or 12).
+**The pull-ups are required**: the chip only ever pulls a line low or lets go of
+it, and the XDC enables no FPGA pull-up. Without them the master hangs waiting
+for SCL to rise (both cores' RX stay empty) and the bus probes read `0x0000`.
 
 Write 0xDE to address 0x42:
 
@@ -74,8 +78,18 @@ python tools/polyglot/fpga_run.py programs/i2c_master.pga fpga/basys3/i2c_target
 # Core 0 RX: ['0x108', '0x1bc', '0x10a', '0xb5']
 ```
 
-Both outputs are reproduced by `test/proto/test_fpga_i2c_bench.py` on the golden
-model (CI runs it), so a mismatch on the board is wiring or setup.
+Clock stretching: the same read with nothing pushed to the target. The target
+holds SCL low while it waits for a reply byte, so the master stops after the read
+address:
+
+```sh
+python tools/polyglot/fpga_run.py programs/i2c_master.pga fpga/basys3/i2c_target_uio67.pga \
+    --loop 0 --push "0:0xA120,0x77A0,0xA160,0x7FE0" --wait 0.1
+# Core 0 RX: ['0x108', '0x1bc', '0x10a']   PINS: ...af  (uio4 and uio6, SCL, low)
+```
+
+All three outputs are reproduced by `test/proto/test_fpga_i2c_bench.py` on the
+golden model (CI runs it), so a mismatch on the board is wiring or setup.
 
 ### Checking the wiring without a multimeter
 
@@ -90,8 +104,11 @@ with the chip's pins released and print 16-bit words:
 | `0x0000` | neither |
 
 ```sh
-python tools/polyglot/fpga_run.py fpga/basys3/bus_probe.pga --wait 0.1
+python tools/polyglot/fpga_run.py fpga/basys3/bus_probe.pga --push "0:1" --wait 0.1
+python tools/polyglot/fpga_run.py fpga/basys3/bus_probe_67.pga --push "0:1" --wait 0.1
 ```
+
+The pushed word fires one shot; without it the probe returns nothing.
 
 An I2C result with `Core 0 RX ['0x109', '0x1bd']` means the master got a NACK
 (nothing answered); with `R_LOOP` set it is the master hearing itself, not a pass.
@@ -110,3 +127,46 @@ At most 4 bytes per run (TX FIFO depth). `uart_rx` waits for an idle (high)
 line before it looks for a start bit, because `uo0` comes out of reset low;
 without that wait the first byte of the first run arrives shifted (`0x90`) with
 flag 0 set. `test/proto/test_fpga_uart_bench.py` reproduces both on the model.
+
+## Four cores at once
+
+With both the I2C jumpers (and pull-ups) and the UART jumper in place, the
+write + read and a UART transfer run together on all four cores:
+
+```sh
+python tools/polyglot/fpga_run.py programs/i2c_master.pga fpga/basys3/i2c_target_uio67.pga \
+    programs/uart_tx.pga programs/uart_rx.pga --loop 0 --push "1:0x5A" \
+    --push "0:0xA120,0x77A0,0xA160,0x7FE0" --push "2:0x48,0x69" --wait 0.1
+# Core 0 RX: ['0x108', '0x1bc', '0x10a', '0xb5']
+# Core 1 RX: ['0xde']
+# Core 3 RX: ['0x48', '0x69']  'Hi'      FLAGS: 0x00
+```
+
+## SPI on the bench (master and target on the same chip)
+
+`spi_master` uses uio0-3, so the target is moved to uio4-7
+(`spi_target_uio47.pga`). Remove the I2C jumpers and fit four:
+
+```
+JB1 (uio0, SCK)  ---- JB8  (uio5)
+JB2 (uio1, CS_n) ---- JB9  (uio6)
+JB3 (uio2, MOSI) ---- JB7  (uio4)
+JB4 (uio3, MISO) ---- JB10 (uio7)
+```
+
+```sh
+python tools/polyglot/fpga_run.py fpga/basys3/spi_master_div8.pga fpga/basys3/spi_target_uio47.pga \
+    --push "1:0x5A,0x3C" --push "0:0xA5,0x0F" --wait 0.1
+# Core 0 RX: ['0x5a', '0x3c']   (the target's bytes)
+# Core 1 RX: ['0xa5', '0xf']    (the master's bytes)
+```
+
+The bench master runs at `clkdiv 8` (1.875 MHz). With `programs/spi_master.pga`
+(`clkdiv 4`) the master reads the target one bit late (`0x6d, 0x1e`): each
+direction passes the 2-flop input synchronisers plus up to a clock of
+asynchronous sampling, and a target on the same chip uses up all of the 8-clock
+SCK-low phase. A real SPI device answers in tens of ns and is not affected.
+`test/proto/test_fpga_spi_bench.py` models the synchroniser delay: `clkdiv 8`
+gives the exact bytes, `clkdiv 4` puts the master's bytes one bit late.
+
+Bench results above: Basys 3 with the ESP32 bridge, 9 Dec 2026.
