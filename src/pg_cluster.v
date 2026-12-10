@@ -279,6 +279,7 @@ module pg_cluster #(
           .wdata({bank_wpd, hwdata}), .rdata(bank_q));
       wire [23:0] imem_next = bank_q[23:0];
       assign c_imem[c] = en[c] ? 24'h0 : bank_q[23:0];
+      wire lc_err;
       pg_core #(.AW(AW), .EXT_IR(1)) u_core (
           .clk(clk), .rst_n(rst_n),
           .tick(tick), .exec_valid(exec_pend), .exec_instr(exec_ir), .exec_done(exec_done),
@@ -301,7 +302,6 @@ module pg_cluster #(
           .x_o(c_x[c]), .y_o(c_y[c]), .crc_o(c_crc[c]),
           .crc_hi_o(c_crc_hi[c]), .lc_err_o(lc_err));
 
-      wire lc_err;
       reg [23:0] rd;
       always @* begin
         case (hn)

@@ -18,7 +18,9 @@ protocols that did not exist when it was made.
   timer, 8 inter-core flags, and `LOOP` (`0xA7`) internal `uio[7:0]` core-to-core loopback
 - host debug: single-step, instruction injection, register and CRC read-back
 
-Example programs (28 in `programs/`): UART TX/RX, Modbus RX with hardware
+The repository has 100 programs (`programs/`, listed in `docs/programs.md`), each
+checked against sigrok-cli protocol decoders, an independent decoder or a device
+model. Among them: UART TX/RX, Modbus RX with hardware
 CRC-16, SPI master and reactive target, I2C master and reactive target
 (repeated START, hardware clock stretching), 1-Wire master, WS2812,
 10BASE-T-style differential Manchester TX (6 clocks/bit: 10 Mbit/s at 60 MHz,
@@ -35,7 +37,7 @@ MIL-STD-1553B remote terminal, 10BASE-T TX with hardware CRC-32, USB-PD BMC TX
 and S/PDIF BMC TX.
 
 Full documentation: `docs/isa.md`, `docs/registers.md`, `docs/programming.md`,
-`docs/verification.md` in the repository.
+`docs/programs.md`, `docs/timing.md`, `docs/verification.md` in the repository.
 
 ## How to test
 
