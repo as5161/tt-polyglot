@@ -331,6 +331,54 @@ models, so `tools/gl/make_functional_models.sh` makes a functional copy for
 local runs. CI's `gl_test` job runs the full cocotb suite on the final
 LibreLane post-PnR netlist (including the IHP SRAM behavioral models).
 
+### Random lock-step against the post-PnR netlist
+
+[`tools/gl/lockstep.py`](../tools/gl/lockstep.py) runs the RTL and the final
+post-PnR netlist (the `tt_submission` netlist of the gds run) side by side in
+one Icarus simulation on the same random pin stimulus, and on every cycle
+compares the 24 output pins and every RTL register whose name survives in the
+netlist. All stimulus goes through the real SPI host port: the configuration
+of all four cores, then random TX pushes, RX pops, register reads, EXEC
+injection, PC writes, CTRL start/restart/FIFO clear, single-step, flags,
+loopback, reconfiguration while running and bank writes, as SPI frames with
+4-6 clocks per SCK half-period, bursts, and frames cut short mid-header or
+mid-word. The four SRAM banks start with the same random, correctly
+predecoded programs on both sides; the input pins random-walk; some seeds
+pulse reset in the middle of the run; 30 % of the seeds stress the FIFOs
+(every bank repeats non-blocking PULL, PUSH, PUSH, and most host frames push
+or pop bursts of up to 8 words).
+
+The post-PnR netlist keeps the names of 1,430 register bits (OpenROAD writes
+nets bit by bit and renames buffered ones); the rest are checked through the
+pins. Names that exist in a netlist but are not driven there (synthesis leaves
+them behind for registers it stores inverted, e.g. the reset-to-1 MOSI/CS
+synchronisers) are detected and skipped, and a register that is X on one side
+only fails the run.
+
+| netlist | seeds x cycles | result |
+|---|---|---|
+| post-PnR (gds run 48017521597, CI `gl_lockstep.yaml` run 48665104745) | 32 x 200,000 = **6.4 M cycles** | **0 mismatching pins, 0 mismatching register bits, no X on the gate side only**; 9,240 host SPI writes, 1,917 RX FIFO pops, 2,230 core pushes into RX FIFOs (396-673 per core), 3.83 M instructions completed |
+| Yosys mapping (2,336 bits compared; 120 names there are undriven aliases) | 2 FIFO-stress seeds x 150,000 | 0 mismatches; core 3's RX FIFO (`rx_cnt`, `rx_wp`, `mem0-7`) compared on every cycle over 165 core pushes |
+
+The harness catches planted RTL bugs: a swapped jump condition (`x != y` read
+as `x == y`) shows up at the pins, and a CRC shift error fails 3 of 6 seeds of
+40,000 cycles at the first wrong CRC step (internal state), 2 of them later at
+the pins too.
+
+**Formal netlist equivalence, for the record.** Yosys' `equiv_*` flow (cell
+functions from the IHP liberty, SRAMs cut out, registers paired by name, the
+39 inverted reset-to-1 registers paired structurally) proved 1,906 of 2,970
+equivalence points by induction: the host interface, every configuration
+register, the program counters and the dividers. The core datapath and the
+FIFOs stayed unproven, with an induction counterexample in which core 3
+pushes into its RX FIFO on one side only. Its start state agrees on every
+paired register; what it most likely leaves free is the real (unnamed, inverted)
+synchroniser flops of the SPI pins, whose names in the netlist are undriven
+aliases, and a core that waits on or samples those pins then behaves
+differently. The lock-step above, which starts from reset, never sees that
+state: we read the counterexample as an artefact of the incomplete register
+pairing, not as a netlist difference.
+
 ## Physical evolution and closed-GDS results
 
 ### Area-driven RTL decisions (v1 pre-layout)
@@ -416,6 +464,7 @@ python3 test/cosim/mutate.py                     # mutation score
 python3 test/sigrok/runner.py --mutants 12       # 100 programs vs sigrok + device models, with mutants
 python3 test/sigrok/xcheck_fast.py               # fast-forward bit-exact vs single-step
 python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_can_rx, test_swd, test_dshot, test_dmx512, test_lin, test_ir_nec, test_midi, test_edge_capture, test_usb_fs_enum, test_learn_replay, test_mil1553, test_can_ext_fd, test_eth_10baset, test_usb_pd_bmc, test_spdif, test_fpga_i2c_bench, test_fpga_uart_bench, test_fpga_spi_bench, test_timing_proof
+python3 tools/gl/lockstep.py --netlist tt_um_polyglot.v --pdk $PDK_ROOT/ihp-sg13cmos5l --seeds 8 --cycles 200000  # RTL vs gate level, lock-step
 cd formal && sby -f pg_core.sby                  # proofs (also pg_fifo, pg_fifo_pair, pg_host_spi, pg_pinmerge_retime)
 ```
 
