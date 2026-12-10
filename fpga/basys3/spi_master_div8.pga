@@ -1,0 +1,39 @@
+; Copy of programs/spi_master.pga at .clkdiv 8 (1.875 MHz) for the Basys 3
+; same-chip SPI bench with fpga/basys3/spi_target_uio47.pga. At clkdiv 4 the
+; target's MISO comes back too late: each direction crosses the 2-flop input
+; synchronisers plus up to one clock of asynchronous sampling, and the master
+; samples MISO on the tick it raises SCK (see test/proto/test_fpga_spi_bench.py).
+; Board, 9 Dec 2026: clkdiv 4 gave master RX 0x6d,0x1e; clkdiv 8 gave 0x5a,0x3c.
+; SPI master, mode 0, MSB first, 8-bit, full duplex, automatic chip select.
+; uio0 = SCK, uio1 = CS_n, uio2 = MOSI, uio3 = MISO.  4 ticks per bit (clkdiv 8 => 1.875 MHz at 60 MHz).
+; Push bytes (low 8 bits) to TX; one received byte is pushed per byte sent.
+; CS_n stays low while the TX FIFO has data, so back-to-back pushes form one
+; transaction.
+.program spi_master
+.clkdiv 8
+.side   uio0 2           ; side bit0 = SCK, bit1 = CS_n
+.set    uio0 3
+.out    uio2 1
+.in     uio3
+.shift  out left         ; MSB first
+.shift  in left
+.timing period bit 4              ; SCK period: 4 ticks per bit
+.timing exact bit sck_hi 2       ; SCK low for 2 ticks (MOSI changes in the low half)
+.timing exact sck_hi bit 2       ; SCK high for 2 ticks
+    set pindirs, 7  side 2       ; SCK, CS_n, MOSI outputs
+.wrap_target
+    pull            side 2       ; idle: CS_n high, SCK low
+next:
+    out null, 8     side 0       ; assert CS_n, drop the unused high byte
+    set x, 7        side 0
+bit:
+    out pins, 1     side 0 [1]   ; MOSI changes while SCK low
+sck_hi:
+    in pins, 1      side 1       ; rising edge: sample MISO
+    jmp x-- bit     side 1
+    push            side 0
+    jmp txne more   side 0
+.wrap
+more:
+    pull            side 0
+    jmp next        side 0

@@ -163,7 +163,7 @@ configure, start. Independent Python protocol models then check the pins:
 | FIFO_JOIN change clears | rewriting the same mode keeps the FIFO; split -> 8 TX, 8 TX -> split and 8 RX -> split all empty it (no stale words). Fails on the pre-fix RTL |
 | CAN 2.0A TX | a CAN 2.0A frame from `can_tx.pga` through the SPI port, checked on RTL and the gate-level netlist |
 
-In addition, twenty-four standalone device-model tests in `test/proto/` run in CI
+In addition, twenty-five standalone device-model tests in `test/proto/` run in CI
 against the cycle-accurate golden model:
 
 | test (`test/proto/`) | checks |
@@ -189,8 +189,9 @@ against the cycle-accurate golden model:
 | `test_eth_10baset.py` | 10BASE-T Ethernet (10.000 Mbit/s, `manchester ieee diff`) ICMP ping frame with hardware CRC-32 FCS (`0xEDB88320 reflect out`) verified against `zlib.crc32`. Kills 4/4 program mutants |
 | `test_usb_pd_bmc.py` | USB-PD 300 kbit/s BMC (`linecode bmc`) GoodCRC and Source_Capabilities (5V/3A PDO) frames with 64-bit preamble, SOP/EOP K-codes, 4B5B, and CRC-32. Kills 4/4 program mutants |
 | `test_spdif.py` | S/PDIF (IEC 60958) 3.000 Mbit/s BMC audio TX with 8-cell B-preamble, 24-bit PCM, V/U/C flags, and even parity. Kills 4/4 program mutants |
-| `test_fpga_i2c_bench.py` | the Basys 3 I2C bench (`i2c_master` on core 0, `fpga/basys3/i2c_target_uio67.pga` on core 1, external wired-AND between uio4/5 and uio6/7) reproduces the words read back from the FPGA: write gives master RX `0x108, 0x1bc` and target RX `0xde`; write + repeated-START read of `0x5A` gives master RX `0x108, 0x1bc, 0x10a, 0xb5` |
+| `test_fpga_i2c_bench.py` | the Basys 3 I2C bench (`i2c_master` on core 0, `fpga/basys3/i2c_target_uio67.pga` on core 1, external wired-AND between uio4/5 and uio6/7) reproduces the words read back from the FPGA: write gives master RX `0x108, 0x1bc` and target RX `0xde`; write + repeated-START read of `0x5A` gives master RX `0x108, 0x1bc, 0x10a, 0xb5`; with the target's TX empty it stretches the clock (SCL held low, master stops at `0x10a`); the same read plus a UART transfer on cores 2/3 runs on all four cores at once |
 | `test_fpga_uart_bench.py` | the Basys 3 UART bench (`uart_tx` on core 0, `uart_rx` on core 1, jumper uo0 -> ui0): `0x48 0x69` and `0x55 0x00 0xff 0xa5` arrive intact with no framing error; with the receiver's idle-line wait removed it reproduces the board's first-run glitch (`0x90 0x69`, flag 0); no jumper, no data |
+| `test_fpga_spi_bench.py` | the Basys 3 SPI bench (`spi_master` on core 0, `fpga/basys3/spi_target_uio47.pga` on core 1, four jumpers) with the chip's 2-flop input synchronisers modelled as an input delay: at `clkdiv 8` both directions are exact for 2-6 clocks of delay (board: `0x5a 0x3c` / `0xa5 0x0f`); at `clkdiv 4` 2 clocks pass and 3 put the master one bit late (board: `0x6d 0x1e`) |
 | `test_timing_proof.py` | `.timing` contracts (`pgasm --check-timing`): static proofs on `uart_tx`, `ws2812`, `spi_master` and `can_rx` (every CAN bit-kernel entry reaches the next in exactly 12 ticks on every path; ACK slot driven 12 ticks), cross-checked against the cycle-accurate model; 8 delay mutants, a `clkdiv` mutant and 2 `can_rx` mutants are FAIL; `react` latency formula swept over `clkdiv`; UNKNOWN/ERROR honesty cases. See `docs/timing.md` |
 
 ### Bugs found by the protocol tests
@@ -307,7 +308,7 @@ cd test && make                                  # 19 protocol tests, RTL
 cd test && make GATES=yes PDK_ROOT=...           # 19 protocol tests, gate level
 python3 test/cosim/run_cosim.py --seeds 200 --cov   # lock-step co-simulation
 python3 test/cosim/mutate.py                     # mutation score
-python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_can_rx, test_swd, test_dshot, test_dmx512, test_lin, test_ir_nec, test_midi, test_edge_capture, test_usb_fs_enum, test_learn_replay, test_mil1553, test_can_ext_fd, test_eth_10baset, test_usb_pd_bmc, test_spdif, test_fpga_i2c_bench, test_fpga_uart_bench, test_timing_proof
+python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_can_rx, test_swd, test_dshot, test_dmx512, test_lin, test_ir_nec, test_midi, test_edge_capture, test_usb_fs_enum, test_learn_replay, test_mil1553, test_can_ext_fd, test_eth_10baset, test_usb_pd_bmc, test_spdif, test_fpga_i2c_bench, test_fpga_uart_bench, test_fpga_spi_bench, test_timing_proof
 cd formal && sby -f pg_core.sby                  # proofs (also pg_fifo, pg_fifo_pair, pg_host_spi, pg_pinmerge_retime)
 ```
 

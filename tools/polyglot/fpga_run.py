@@ -47,6 +47,7 @@ def main():
         print(f"Connected to Polyglot (ID {cid:#08x})")
 
         pg.stop()
+        pg.write(host.R_CTRL, 0xF000)   # clear all FIFOs: words left over from a run that hung must not leak into this one
         pg.write(host.R_LOOP, args.loop)
         pg.write(host.R_FLAGS, 0)
 
@@ -71,7 +72,6 @@ def main():
         pg.enable(mask, restart=True, divsync=True)
         time.sleep(args.wait)
         pg.stop()
-
         print(f"FIFOSTAT: {pg.fifostat():#08x}  PINS: {pg.read(host.R_PINS):#08x}  FLAGS: {pg.read(host.R_FLAGS):#04x}")
         for core in range(len(args.programs)):
             rx = []
