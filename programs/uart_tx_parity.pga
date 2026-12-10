@@ -1,0 +1,23 @@
+; UART transmitter, 8E1 (even parity), LSB first.  TX on uo0, 115200 baud.
+; The parity bit comes from the CRC engine: polynomial 0x0001, reflected, fed
+; by the 1-bit OUT shifts, makes crc[0] the XOR of the 8 data bits.  No
+; software parity loop.  For odd parity use `mov pins, !crc`.
+.program uart_tx_parity
+.clkdiv 65
+.side   uo0 1
+.out    uo0 1
+.shift  out right
+.crc    0x0001 reflect out
+.timing exact start bit 8
+.timing period bit 8
+.wrap_target
+getb:
+    pull            side 1 [7]   ; stop bit / idle high, wait for a byte
+start:
+    set crc, 0      side 0       ; start bit, tick 1
+    set x, 7        side 0 [6]   ; start bit, ticks 2..8
+bit:
+    out pins, 1                  ; data bit, feeds the parity
+    jmp x-- bit            [6]
+    mov pins, crc          [7]   ; parity bit = XOR of the data bits
+.wrap

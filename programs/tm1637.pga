@@ -1,0 +1,42 @@
+; TM1637 LED display driver (the common 4-digit clock modules): CLK on
+; uio0, DIO on uio1, both open-drain with the module's pull-ups.  Two-wire
+; protocol like I2C but LSB first and without addresses; every byte is
+; acknowledged by the chip pulling DIO low on the 9th clock (RX gets the ACK
+; bit, 0 = ACK).  CLK = 250 kHz.  Push byte << 2 | stop << 1 | start, e.g.
+; 0x40 (data command, auto-increment) with start and stop, 0xC0 (address 0)
+; with start, the digit bytes, the last one with stop, then 0x88 | level.
+.program tm1637
+.clkdiv 60                       ; tick = 1 us
+.opendrain
+.side    uio0 1                  ; CLK
+.set     uio1 1                  ; DIO
+.out     uio1 1
+.in      uio1
+.shift   out right 10            ; 2 flag bits + 8 data bits
+.shift   in right autopush 1
+.wrap_target
+    pull            side 1       ; idle: CLK and DIO high
+    out y, 1        side 1       ; start?
+    jmp !y nost     side 1
+    set pins, 1     side 1 [1]
+    set pins, 0     side 1 [1]   ; start: DIO falls while CLK is high
+nost:
+    out y, 1        side 0       ; stop after this byte?
+bit:
+    nop             side 0       ; CLK low
+    out pins, 1     side 0 [1]   ; DIO = next bit (LSB first)
+    jmp !osre bit   side 1 [1]   ; CLK high: the chip samples
+    nop             side 0       ; 9th clock: release DIO for the ACK
+    set pins, 1     side 0 [1]
+    nop             side 1
+    in pins, 1      side 1       ; ACK (0 = acknowledged)
+    nop             side 0 [1]
+    jmp !y more     side 0       ; no stop: CLK stays low for the next byte
+    set pins, 0     side 0 [1]   ; stop: DIO low, CLK high, DIO high
+    nop             side 1 [1]
+    set pins, 1     side 1 [1]
+.wrap
+more:
+    pull            side 0
+    out null, 1     side 0       ; (start flag: only valid after a stop)
+    jmp nost        side 0

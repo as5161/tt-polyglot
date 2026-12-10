@@ -1,0 +1,19 @@
+; UART transmitter 8N1, 115200 baud, with hardware flow control: TX on uo0,
+; CTS on ui0 (active low, from the receiver's RTS).  Before every character
+; the program waits until CTS is asserted, so a stopped receiver never loses
+; data; a character already started is finished (as RS-232 receivers expect).
+.program uart_tx_cts
+.clkdiv 65                       ; 8 ticks per bit
+.side    uo0 1
+.out     uo0 1
+.in      ui0
+.shift   out right
+.timing period bit 8
+.wrap_target
+    pull            side 1 [7]   ; stop bit / idle
+    wait 0 pin 0    side 1       ; CTS asserted?
+    set x, 7        side 0 [7]   ; start bit
+bit:
+    out pins, 1
+    jmp x-- bit     [6]
+.wrap

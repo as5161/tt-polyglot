@@ -1,0 +1,24 @@
+; Wiegand transmitter (access-control card readers): D0 on uo0, D1 on uo1,
+; idle high.  A 0 is a 50 us low pulse on D0, a 1 on D1, one bit per 1 ms.
+; Push (number of bits - 1), then the bits MSB first in 16-bit words, e.g.
+; 25 and two words for a 26-bit H10301 card (parity bits computed by the host).
+.program wiegand_tx
+.clkdiv 3000                     ; tick = 50 us, bit = 20 ticks = 1 ms
+.side   uo0 2                    ; side bit0 = D0, bit1 = D1
+.shift  out left autopull 16
+.timing after bit bit 20 20
+.wrap_target
+start:
+    pull            side 3       ; bit count - 1
+    mov y, osr      side 3
+    out null, 16    side 3       ; empty the OSR: the data autopulls
+bit:
+    out x, 1        side 3
+    jmp x-- one     side 3       ; a 1?
+    nop             side 2       ; D0 pulse: a 0
+    jmp y-- bit     side 3 [16]
+.wrap                            ; frame done
+one:
+    nop             side 1       ; D1 pulse: a 1
+    jmp y-- bit     side 3 [16]
+    jmp start       side 3       ; frame done

@@ -1,0 +1,24 @@
+; TLC5620 quad 8-bit DAC: CLK uio0, LOAD uio1, DATA uio2, LDAC uio3 (held low
+; so each channel updates when LOAD pulses).  11-bit words A1 A0 RNG D7..D0,
+; MSB first, clocked in on the falling edge of CLK; a low pulse on LOAD
+; latches the word.  CLK = 1 MHz.  Push the 11 bits right-aligned:
+; channel << 9 | range << 8 | value.
+.program tlc5620
+.clkdiv 15                       ; tick = 0.25 us
+.side    uio0 2                  ; bit0 = CLK, bit1 = LOAD (idles high)
+.set     uio0 4                  ; CLK, LOAD, DATA, LDAC
+.out     uio2 1
+.shift   out left
+.timing period bit 4
+    set pindirs, 15 side 2
+    set pins, 0     side 2       ; DATA low, LDAC low
+.wrap_target
+    pull            side 2
+    out null, 5     side 2
+    set x, 10       side 2
+bit:
+    out pins, 1     side 3 [1]   ; CLK high: set DATA
+    jmp x-- bit     side 2 [1]   ; falling edge clocks it in
+    nop             side 2 [1]
+    nop             side 0 [1]   ; LOAD low >= 250 ns: the DAC updates
+.wrap

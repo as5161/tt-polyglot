@@ -1,0 +1,81 @@
+; VGA 640 x 480 @ 60 Hz sync generator: HSYNC uo0, VSYNC uo1 (both active
+; low), DE uo2 (high during the 640 x 480 visible area, to gate a pixel
+; source).  Tick = 4 clocks (66.7 ns, 15 MHz): line = 477 ticks = 31.8 us
+; (31.45 kHz), HSYNC 3.8 us, back porch 1.93 us, active 25.4 us, front
+; porch 0.67 us; frame = 480 + 10 + 2 + 33 = 525 lines (59.9 Hz).
+; Exact to the tick on every line, including the block changes.
+.program vga_sync
+.clkdiv 4
+.side    uo0 3                   ; bit0 = HSYNC, bit1 = VSYNC, bit2 = DE
+.wrap_target
+    set y, 223      side 2 [1]   ; visible lines: 480 = 224 + 256
+    set x, 12       side 2 [1]
+    jmp ahl         side 2
+act:
+    set x, 13       side 2       ; HSYNC 57 ticks
+ahl:
+    jmp x-- ahl     side 2 [3]
+    set x, 6        side 3
+abp:
+    jmp x-- abp     side 3 [3]   ; back porch 29
+    set x, 94       side 7
+aac:
+    jmp x-- aac     side 7 [3]   ; active 381
+    set x, 1        side 3
+afp:
+    jmp x-- afp     side 3 [3]   ; front porch 10 (with the jmp)
+    jmp y-- act     side 3
+    set y, 255      side 2 [1]   ; the other 256 visible lines
+    set x, 12       side 2 [1]
+    jmp ahl2        side 2
+act2:
+    set x, 13       side 2
+ahl2:
+    jmp x-- ahl2    side 2 [3]
+    set x, 6        side 3
+abp2:
+    jmp x-- abp2    side 3 [3]
+    set x, 94       side 7
+aac2:
+    jmp x-- aac2    side 7 [3]
+    set x, 1        side 3
+afp2:
+    jmp x-- afp2    side 3 [3]
+    jmp y-- act2    side 3
+    set y, 9        side 2 [1]   ; front porch: 10 blank lines
+    set x, 12       side 2 [1]
+    jmp bhl         side 2
+blk:
+    set x, 13       side 2
+bhl:
+    jmp x-- bhl     side 2 [3]
+    set x, 102      side 3
+brest:
+    jmp x-- brest   side 3 [3]   ; 29 + 381 + 9 = 419 = 1 + 103 x 4 + 6
+    nop             side 3 [5]
+    jmp y-- blk     side 3
+    set y, 1        side 0 [1]   ; VSYNC: 2 lines
+    set x, 12       side 0 [1]
+    jmp vhl         side 0
+vs:
+    set x, 13       side 0
+vhl:
+    jmp x-- vhl     side 0 [3]
+    set x, 102      side 1
+vrest:
+    jmp x-- vrest   side 1 [3]
+    nop             side 1 [5]
+    jmp y-- vs      side 1
+    set y, 32       side 2 [1]   ; back porch: 33 lines
+    set x, 12       side 2 [1]
+    jmp phl         side 2
+bp:
+    set x, 13       side 2
+phl:
+    jmp x-- phl     side 2 [3]
+    set x, 102      side 3
+prest:
+    jmp x-- prest   side 3 [3]
+    nop             side 3 [5]
+    jmp y-- bp      side 3
+.wrap

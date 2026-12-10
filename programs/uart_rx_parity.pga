@@ -1,0 +1,37 @@
+; UART receiver, 8E1 (even parity), LSB first.  RX on ui0, 115200 baud.
+; The CRC engine (polynomial 0x0001, reflected, fed by the 1-bit IN shifts)
+; accumulates the parity of the received data bits; the program compares it
+; with the parity bit.  Data bytes are auto-pushed; a parity error sets
+; flag 1, a framing error (low stop bit) sets flag 0.
+.program uart_rx_parity
+.clkdiv 65
+.in      ui0
+.jmp_pin ui0
+.shift   in right autopush 8
+.crc     0x0001 reflect in
+    wait 1 pin 0                 ; idle line first (a line that starts low is no start bit)
+.wrap_target
+start:
+    wait 0 pin 0                 ; start bit edge
+    set crc, 0      [9]
+    set x, 7                     ; 11 ticks -> centre of bit 0
+bit:
+    in pins, 1                   ; data bit (feeds the parity)
+    jmp x-- bit     [6]
+    mov y, crc                   ; parity of the data bits
+    jmp pin p_one                ; sample the parity bit
+p_zero:
+    jmp !y stop     [5]          ; even: parity bit must equal the data parity
+    jmp perr
+p_one:
+    jmp !y perr     [5]
+stop:
+    jmp !pin bad                 ; stop bit must be high
+.wrap
+perr:
+    flag set 1                   ; parity error (the byte is still pushed)
+    jmp stop
+bad:
+    flag set 0                   ; framing error
+    wait 1 pin 0
+    jmp start

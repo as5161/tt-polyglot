@@ -1,0 +1,52 @@
+; UART receiver, 9 data bits (9N1), 115200 baud, on ui0, with multidrop
+; address filtering in hardware (like the 8051 SM2 / AVR MPCM bit): push
+; this node's address once; the program then ignores all traffic until an
+; address character (bit 8 set) with that address arrives, pushes the data
+; characters that follow, and stops at the next address for another node.
+.program uart_rx_9bit
+.clkdiv 65
+.in      ui0
+.jmp_pin ui0
+.shift   in right
+.shift   out right
+    pull                         ; own address
+    mov y, osr
+    set yh, 1                    ; Y = 0x100 | address
+    wait 1 pin 0
+.wrap_target
+uw:                              ; not selected
+    wait 0 pin 0
+    mov isr, null   [9]
+    set x, 7
+ub:
+    in pins, 1
+    jmp x-- ub      [6]
+    in pins, 1                   ; bit 8 (no delay after it: decide in the stop bit)
+    mov osr, isr                 ; character = ISR >> 7
+    out null, 7
+    mov x, osr
+    wait 1 pin 0                 ; stop bit
+    jmp x!=y uw                  ; not our address: keep ignoring
+sw:                              ; selected
+    wait 0 pin 0
+    mov isr, null   [9]
+    set x, 7
+sb:
+    in pins, 1
+    jmp x-- sb      [6]
+    in pins, 1                   ; bit 8 (no delay after it: decide in the stop bit)
+    mov osr, isr
+    out null, 15                 ; bit 8 = address flag
+    mov x, osr
+    jmp !x data
+    mov osr, isr                 ; an address: ours (stay) or another node's
+    out null, 7
+    mov x, osr
+    wait 1 pin 0
+    jmp x!=y uw
+    jmp sw
+data:
+    push                         ; data character (right-justified, bit 8 = 0)
+    wait 1 pin 0
+    jmp sw
+.wrap
