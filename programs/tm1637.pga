@@ -7,6 +7,7 @@
 ; with start, the digit bytes, the last one with stop, then 0x88 | level.
 .program tm1637
 .clkdiv 60                       ; tick = 1 us
+.timing period bit 5              ; 5 us per bit (CLK under 250 kHz)
 .opendrain
 .side    uio0 1                  ; CLK
 .set     uio1 1                  ; DIO

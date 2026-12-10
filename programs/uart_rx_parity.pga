@@ -5,6 +5,7 @@
 ; flag 1, a framing error (low stop bit) sets flag 0.
 .program uart_rx_parity
 .clkdiv 65
+.timing after bit bit 8 8         ; 8.67 us bit: 115200 baud
 .in      ui0
 .jmp_pin ui0
 .shift   in right autopush 8

@@ -10,6 +10,8 @@
 ; (test/proto/test_swd.py).  2 ticks per bit: clkdiv 15 at 60 MHz = 2 MHz.
 .program swd
 .clkdiv 15
+.timing period rd 2               ; 0.5 us SWCLK: 2 MHz
+.timing period wbit 2             ; 2 MHz SWCLK
 .side   uio2 1
 .out    uio3 1
 .set    uio2 2                      ; bit 0 = SWCLK dir, bit 1 = SWDIO dir

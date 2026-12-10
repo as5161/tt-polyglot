@@ -4,6 +4,7 @@
 ; bus is released for the reply; bytes in the FIFO go out back to back.
 .program rs485_tx
 .clkdiv 65
+.timing period bit 8              ; 8.67 us bit: 115200 baud
 .side   uo0 2                    ; side bit0 = TX, bit1 = DE
 .out    uo0 1
 .shift  out right

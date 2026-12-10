@@ -5,6 +5,10 @@
 ; 10 ticks = 100 us (10 k steps/s at .clkdiv 600); a new command adds 40 us.
 .program quadrature_tx
 .clkdiv 600                      ; tick = 10 us
+.timing exact s0 s1|s3 10             ; 100 us per step, either direction
+.timing exact s1 s2|s0 10             ; 100 us per step, either direction
+.timing exact s2 s3|s1 10             ; 100 us per step, either direction
+.timing exact s3 s0|s2 10             ; 100 us per step, either direction
 .set     uo0 2
 .shift   out left
 s0:

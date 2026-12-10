@@ -6,6 +6,7 @@
 ; Frames are 25 bytes (0x0F ... 0x00) separated by a gap of >= 3 ms.
 .program sbus_rx
 .clkdiv 75                       ; 8 ticks per bit
+.timing period bit 8              ; 10 us bit: 100 kbit/s
 .in      ui0
 .jmp_pin ui0
 .shift   in right

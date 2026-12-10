@@ -7,6 +7,8 @@
 ; shifted left by one (bit 0 = the start bit 0).  Every bit is 4 ticks.
 .program qi_tx
 .clkdiv 7500                     ; tick = 125 us
+.timing period pre 4              ; 500 us bit: 2 kbit/s
+.timing period d 4                ; 500 us bit
 .out     uo0 1
 .set     uo0 1
 .in      uo0                     ; reads the line back for the trailing edge

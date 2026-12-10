@@ -7,6 +7,8 @@
 ; RX gets the data, 2 bytes per word (first byte in the high half).
 .program qspi_flash_read
 .clkdiv 2                        ; tick = 33 ns, SCK = 2 ticks
+.timing after cmd cmd 2 2         ; 15 MHz SCK
+.timing period dum 2              ; 15 MHz SCK
 .side    uio0 2                  ; bit0 = SCK, bit1 = CS#
 .set     uio0 3                  ; pindirs: SCK, CS#, IO0
 .out     uio2 1                  ; IO0 (command / address)

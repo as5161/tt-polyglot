@@ -13,6 +13,9 @@
 ; the remaining bits right-aligned (or 0); no start bit: 0xFFFF.
 .program sdcard_sd_cmd
 .clkdiv 37.5
+.timing period pwr 4              ; 2.5 us CLK: 400 kHz (identification)
+.timing after bit bit 4 4         ; 400 kHz
+.timing after crc7 crc7 4 4       ; 400 kHz
 .side    uio0 1                  ; CLK
 .set     uio0 2                  ; pindirs: CLK, CMD
 .out     uio1 1                  ; CMD

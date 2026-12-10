@@ -5,6 +5,8 @@
 ; characters that follow, and stops at the next address for another node.
 .program uart_rx_9bit
 .clkdiv 65
+.timing period ub 8               ; 8.67 us bit: 115200 baud
+.timing period sb 8               ; 8.67 us bit
 .in      ui0
 .jmp_pin ui0
 .shift   in right

@@ -7,6 +7,7 @@
 ; channel period = width us, pulse = 300 us.
 .program ppm_tx
 .clkdiv 30                       ; tick = 0.5 us: every loop pass is 1 us
+.timing period lo 2               ; 1 us resolution
 .side    uo0 1
 .wrap_target
     pull            side 1       ; width (high from here: the 300 us pulse)
