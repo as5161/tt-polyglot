@@ -277,21 +277,27 @@ checks live in their own model scripts are excluded here):
 
 | operator | killed |
 |---|---|
-| jmp | 174 / 194 (90 %) |
-| shift | 113 / 136 (83 %) |
-| side | 103 / 135 (76 %) |
-| mov | 59 / 82 (72 %) |
-| count | 83 / 133 (62 %) |
-| wait | 40 / 66 (61 %) |
-| **all semantic operators** | **572 / 746 (77 %)** |
-| delay | 109 / 352 (31 %) |
-| **total** | **681 / 1,098 (62 %)** |
+| jmp | 177 / 194 (91 %) |
+| shift | 118 / 136 (87 %) |
+| side | 107 / 135 (79 %) |
+| wait | 51 / 66 (77 %) |
+| mov | 62 / 82 (76 %) |
+| count | 89 / 133 (67 %) |
+| **all semantic operators** | **604 / 746 (81 %)** |
+| delay | 112 / 352 (32 %) |
+| **total** | **716 / 1,098 (65 %)** |
 
 The first run of this harness killed 57 %; reading the survivors led to the
 strict checks above (UART framing grid, SPI clock polarity / CS framing /
 clock counts, CAN frames with long runs that force stuffing, exact Morse and
 PT2262 timing, 8080 CS framing, SD-card power-up MOSI level), which raised it
-to 62 %. Most remaining survivors are equivalent under the protocol's own
+to 62 %. A second pass added scenarios that a clean transfer never reaches
+([`cases_d.py`](../test/sigrok/cases_d.py)): a BREAK and a line that is busy
+at start-up for the UART and IR receivers, no device answering for I2C, 1-Wire
+and TM1637, a 1553 bus controller with no remote terminal, two polls of the NES
+pad in one run, strict 8N1 framing behind CTS, exact PWM timing, and CAN frames
+with no form error or NACK anywhere; that took it to 65 % (81 % of the semantic
+mutants). Most remaining survivors are equivalent under the protocol's own
 tolerances, for example one more tick on an idle instruction, a UART
 receiver's sample point moved by 1/8 bit, a 33-bit MDIO preamble (32 is the
 minimum), a sixth TMS-high clock in a JTAG reset, or an extra TCK pulse in
