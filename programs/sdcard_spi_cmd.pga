@@ -1,0 +1,101 @@
+; SD / MMC card command engine, SPI mode: SCK uio0, CS_n uio1, MOSI uio2,
+; MISO uio3, mode 0, SCK = 400 kHz (identification speed; after
+; initialisation the host may rewrite CLKDIV, e.g. 3.75 for 4 MHz).
+; The CRC7 (x^7 + x^3 + 1) of every command is computed by the core's CRC
+; engine as the bits go out (polynomial 0x09 << 9 = 0x1200, MSB first, so
+; crc[15:9] holds the CRC7), so even CMD0 and CMD8 need no host-side CRC.
+;
+; At start-up the program sends 80 clocks with CS_n and MOSI high.
+; Per command push three words:
+;   0x40 | index (bits 15:8), argument bits 31:24 (bits 7:0)
+;   argument bits 23:8
+;   argument bits 7:0 (bits 15:8), N = extra response bytes (bits 7:0):
+;   0 for R1, 4 for R7 (CMD8) and R3 (CMD58), 1 for R2 (CMD13)
+; The program sends the 6-byte frame, then clocks 0xFF until the card's R1
+; byte (MSB 0) arrives (up to 9 bytes), pushes it, pushes N more bytes, and
+; ends with CS_n high and 8 more clocks.  No answer: pushes 0xFFFF.
+.program sdcard_spi_cmd
+.clkdiv 37.5
+.side    uio0 2                  ; bit0 = SCK, bit1 = CS_n
+.set     uio0 3
+.out     uio2 1
+.in      uio3
+.jmp_pin uio3
+.shift   out left autopull 16
+.shift   in left
+.crc     0x1200 out
+.timing period bit 4
+    set pindirs, 7  side 2
+    mov osr, !null  side 2
+    out pins, 1     side 2       ; MOSI high
+    set x, 79       side 2
+pwr:
+    nop             side 2 [1]   ; 80 clocks with CS_n high
+    jmp x-- pwr     side 3 [1]
+    out null, 15    side 2
+.wrap_target
+    pull            side 2       ; wait for a command with CS_n high
+    mov crc, null   side 2
+    set x, 39       side 2
+bit:
+    out pins, 1     side 0 [1]   ; CS_n low; MOSI changes while SCK is low
+    jmp x-- bit     side 1 [1]   ; the card samples on the rising edge
+    out y, 8        side 0       ; Y = extra response bytes
+    mov osr, crc    side 0       ; CRC7 in bits 15:9
+    set x, 6        side 0
+crc7:
+    out pins, 1     side 0 [1]
+    jmp x-- crc7    side 1 [1]
+    mov osr, !null  side 0
+    out pins, 1     side 0 [1]   ; end bit 1; MOSI stays high from here on
+    nop             side 1 [1]
+    out null, 15    side 0
+    mov crc, y      side 0       ; park N (no 1-bit OUTs until it is read)
+    set y, 8        side 0       ; NCR: R1 within 9 bytes
+rbyte:
+    nop             side 0
+    in pins, 1      side 1       ; bit 7 on the rising edge
+    jmp pin skip    side 1       ; 1: no response yet
+    set x, 6        side 0 [1]
+r1:
+    in pins, 1      side 1
+    jmp x-- r1lo    side 1
+    push            side 0       ; R1
+    mov y, crc      side 0       ; extra bytes
+more:
+    jmp y-- xbyte   side 0
+    jmp done        side 0
+xbyte:
+    set x, 7        side 0
+xb:
+    nop             side 0
+    in pins, 1      side 1
+    jmp x-- xblo    side 1
+    push            side 0
+    jmp more        side 0
+done:
+    set x, 7        side 2       ; CS_n high, 8 more clocks
+fin:
+    nop             side 2 [1]
+    jmp x-- fin     side 3 [1]
+    jmp next        side 2
+r1lo:
+    jmp r1          side 0 [1]
+xblo:
+    jmp xb          side 0
+skip:
+    mov isr, null   side 0 [1]
+    set x, 6        side 0
+s1:
+    nop             side 1 [1]
+    jmp x-- s1lo    side 0
+    jmp y-- rbyte   side 0
+    mov y, !null    side 0       ; no response
+    in y, 16        side 0
+    push            side 0
+    jmp done        side 0
+s1lo:
+    jmp s1          side 0
+next:
+    nop             side 2
+.wrap

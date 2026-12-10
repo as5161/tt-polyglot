@@ -1,0 +1,74 @@
+; SD card native-bus command engine: CLK on uio0, CMD on uio1 (the card's
+; open-drain/push-pull CMD line with its pull-up).  CLK = 400 kHz for card
+; identification.  The CRC7 of every command is computed by the CRC unit
+; (poly 0x09 << 9, MSB first) as the 40 bits go out.  The program then
+; releases CMD, waits up to 64 clocks (NCR) for the card's start bit and
+; shifts in the whole response, start bit included.
+; Per command push three words:
+;   0x40 | index (bits 15:8), argument bits 31:24
+;   argument bits 23:8
+;   argument bits 7:0 (bits 15:8), response length - 1 (0 = no response;
+;   47 for R1/R3/R6/R7, 135 for R2)
+; RX gets the response in 16-bit words, MSB first, the last one holding
+; the remaining bits right-aligned (or 0); no start bit: 0xFFFF.
+.program sdcard_sd_cmd
+.clkdiv 37.5
+.side    uio0 1                  ; CLK
+.set     uio0 2                  ; pindirs: CLK, CMD
+.out     uio1 1                  ; CMD
+.in      uio1
+.jmp_pin uio1
+.shift   out left autopull 16
+.shift   in left autopush 16
+.crc     0x1200 out
+    set pindirs, 3  side 0
+    set pins, 2     side 0       ; CMD high
+    set x, 79       side 0
+pwr:
+    nop             side 0 [1]   ; 80 clocks before the first command
+    jmp x-- pwr     side 1 [1]
+.wrap_target
+    pull            side 0
+    mov crc, null   side 0
+    set x, 39       side 0
+bit:
+    out pins, 1     side 0 [1]   ; CMD changes while CLK is low
+    jmp x-- bit     side 1 [1]   ; the card samples on the rising edge
+    out y, 8        side 0       ; Y = response length - 1
+    mov osr, crc    side 0
+    set x, 6        side 0
+crc7:
+    out pins, 1     side 0 [1]
+    jmp x-- crc7    side 1 [1]
+    mov osr, !null  side 0
+    out pins, 1     side 0 [1]   ; end bit
+    nop             side 1 [1]
+    set pindirs, 1  side 0       ; release CMD
+    jmp !y ncc      side 0       ; no response expected
+    set x, 63       side 0
+w:
+    nop             side 0 [1]
+    jmp pin w1      side 1       ; still high: keep clocking
+    in null, 1      side 1       ; start bit (0)
+    mov x, y        side 0
+    jmp x-- rbit    side 0 [1]
+rbit:
+    nop             side 0       ; (keeps the low phase 2 ticks)
+    in pins, 1      side 1
+    jmp x-- rlo     side 1
+    push            side 0       ; the remaining bits (or 0)
+ncc:
+    set x, 7        side 0       ; 8 clocks (NCC) with CMD released
+ncc1:
+    nop             side 0 [1]
+    jmp x-- ncc1    side 1 [1]
+    set pindirs, 3  side 0
+    set pins, 2     side 0
+.wrap
+rlo:
+    jmp rbit        side 0
+w1:
+    jmp x-- w       side 1
+    mov y, !null    side 0       ; no start bit: 0xFFFF
+    in y, 16        side 0
+    jmp ncc         side 0

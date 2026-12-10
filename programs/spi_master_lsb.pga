@@ -1,0 +1,32 @@
+; SPI master, mode 0 (CPOL=0, CPHA=0), LSB first, 8-bit, full duplex.
+; LSB first (some radios, shift-register chains, legacy peripherals).
+; uio0 = SCK, uio1 = CS_n, uio2 = MOSI, uio3 = MISO.  4 ticks per bit (clkdiv 4 => 3.75 MHz).
+; Push words (low 8 bits) to TX; one received word is pushed per word sent.
+; CS_n stays low while the TX FIFO has data (back-to-back pushes = one transaction).
+.program spi_master_lsb
+.clkdiv 4
+.side   uio0 2           ; side bit0 = SCK, bit1 = CS_n
+.set    uio0 3
+.out    uio2 1
+.in     uio3
+.shift  out right
+.shift  in right
+.timing period bit 4
+.timing exact bit sck_lead 2
+    set pindirs, 7  side 2       ; SCK, CS_n, MOSI outputs
+.wrap_target
+    pull            side 2       ; idle: CS_n high, SCK at its idle level
+next:
+    nop             side 0       ; assert CS_n
+    set x, 7       side 0
+bit:
+    out pins, 1     side 0 [1]   ; MOSI changes before the leading edge
+sck_lead:
+    in pins, 1      side 1       ; leading edge: sample MISO
+    jmp x-- bit     side 1
+    push            side 0
+    jmp txne more   side 0
+.wrap
+more:
+    pull            side 0
+    jmp next        side 0

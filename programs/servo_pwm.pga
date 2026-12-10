@@ -1,0 +1,21 @@
+; Hobby servo / ESC PWM: a pulse of 500-2500 us every 20.000 ms on uo0.
+; Push the pulse width in microseconds; the last value is repeated (a
+; non-blocking pull from an empty FIFO copies X, which holds the width).
+.program servo_pwm
+.clkdiv 30                       ; tick = 0.5 us: every loop pass is 1 us
+.side    uo0 1
+.wrap_target
+    pull noblock    side 0       ; new width, or X = the last one
+    mov x, osr      side 0
+    jmp x-- hi      side 0       ; X = width - 1
+hi:
+    jmp x-- hi      side 1 [1]   ; high for exactly width us
+    mov y, osr      side 0       ; y = width
+    set x, 0x1C     side 0
+    set xh, 0x4E    side 0       ; x = 19996 (4 us of fixed overhead)
+    nop             side 0
+lo:
+    add y, 1        side 0
+    jmp x!=y lo     side 0       ; until the frame is 20000 us
+    mov x, osr      side 0
+.wrap
