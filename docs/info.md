@@ -41,7 +41,7 @@ Full documentation: `docs/isa.md`, `docs/registers.md`, `docs/programming.md`,
 
 ## How to test
 
-1. Clock the project at 60 MHz (the v3.2 design is signed off at 75.4 MHz at the slow corner, 1.08 V / 125 C: the worst routed path needs 13.255 ns, leaving 3.41 ns margin at 60 MHz). The example programs give `clkdiv` for 60 MHz; scale it for another clock.
+1. Clock the project at 60 MHz (the tapeout netlist closes at 76.6 MHz at the slow corner, 1.08 V / 125 C: the worst routed path needs 13.063 ns, leaving 3.60 ns margin at 60 MHz). The example programs give `clkdiv` for 60 MHz; scale it for another clock.
 2. Pulse reset, then talk SPI mode 0 on `ui[7]`=CS_n, `ui[6]`=SCK (<= clk/8),
    `ui[5]`=MOSI, `uo[7]`=MISO. Reading address `0xA5` returns `0x504702`.
 3. Assemble a program on a PC (`python -m polyglot.asm programs/uart_tx.pga -o uart_tx.json`),
