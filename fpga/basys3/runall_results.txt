@@ -1,0 +1,21 @@
+﻿2026-12-14 02:05  20/20 board jobs match the golden model
+PASS ps2_host#1
+PASS uart_rx
+PASS modbus_rx
+PASS uart_rx_parity#1
+PASS uart_rx_parity#2
+PASS uart_rx_autobaud#1
+PASS uart_rx_autobaud#2
+PASS uart_rx_autobaud#3
+PASS dmx512_rx
+PASS dali_rx
+PASS sbus_rx#1
+PASS uart_rx_9bit
+PASS midi_rx (cut)
+PASS i2c_master
+PASS i2c_target
+PASS mil1553_bc (cut)
+PASS i2s_tx (cut)
+PASS i2s_rx (cut)
+PASS spi_master
+PASS spi_target
