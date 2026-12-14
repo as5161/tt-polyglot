@@ -9,8 +9,10 @@
 .clkdiv 6000                     ; tick = a = 100 us
 .set     uo0 1
 .shift   out left autopull 8
-.timing period h0 16
-.timing period h1 16
+.timing exact h0 m0 14 !sync      ; half bit 0: 4a high, 9a low, decide
+.timing exact h1 m1 14 !sync      ; half bit 1: 12a high, 1a low, decide
+.timing after m0 h0|h1 2 2        ; next half starts 2 ticks after the bit is pulled: 16a a half
+.timing after m1 h0|h1 2 2
     set pins, 0
     set y, 23
     jmp m0

@@ -7,6 +7,8 @@
 .in      ui0
 .jmp_pin ui0
 .shift   in right autopush 12
+.timing period ll 2                  ; leader checked every 2 ticks = 200 us
+.timing after mark smp 9 9           ; mark sampled 0.9 ms after it starts
     mov osr, !null
     wait 1 pin 0
 .wrap_target
@@ -22,6 +24,7 @@ bit:
 mark:
     wait 0 pin 0                 ; this bit's mark
     nop             [7]          ; 0.9 ms into it
+smp:
     jmp pin zero
     in osr, 1                    ; still low: 1
     jmp x-- bit

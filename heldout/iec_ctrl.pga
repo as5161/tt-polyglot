@@ -1,0 +1,65 @@
+; Commodore serial bus (IEC, VIC-20 / C64 / 1541) controller and talker:
+; ATN on uio0, CLK on uio1, DATA on uio2, all open collector (1 = released).
+; Held-out protocol #7, drawn by drand round 6728181 (see POOL.md, RESULTS.md).
+;
+; Per byte: the talker holds CLK low; a listener holds DATA low; the talker
+; releases CLK (ready to send), the listener releases DATA (ready for data).
+; For EOI the talker then waits: the listener answers > 200 us later by
+; pulling DATA low for 60 us.  Then 8 bits LSB first, each set up 30 us
+; on DATA with CLK low and valid 60 us with CLK released; the listener
+; acknowledges the frame by pulling DATA low.  Commands (LISTEN, TALK,
+; OPEN, UNLISTEN...) are sent the same way with ATN low.
+; Tick = 10 us.
+;
+; Host words, two per byte: flags (bit 0 = under ATN, bit 1 = EOI), then
+; the byte (bits 7:0; bit 8 = release ATN and CLK after it).
+.program iec_ctrl
+.clkdiv 600                      ; tick = 10 us
+.opendrain
+.side    uio0 1                  ; ATN, written only where an instruction says so
+.set     uio1 1                  ; CLK
+.out     uio2 1                  ; DATA
+.in      uio0                    ; pin 0 = ATN, 1 = CLK, 2 = DATA
+.shift   out right               ; LSB first
+.timing exact bit hi 3               ; data bit set up 30 us with CLK low ...
+.timing exact hi lo 6                ; ... valid 60 us with CLK released
+.timing exact lo bit 2 !fin          ; 110 us a bit
+.timing after rdy now 2 2            ; no EOI: CLK low 20 us after the listener is ready (EOI needs > 200 us)
+    set pins, 1     side 1       ; CLK and ATN released
+    mov pins, !null              ; DATA released
+.wrap_target
+top:
+    pull                         ; flags
+    out x, 1                     ; x = ATN
+    out y, 1                     ; y = EOI
+    jmp !x noatn
+    set pins, 0     side 0 [1]   ; ATN low, CLK low
+    jmp go
+noatn:
+    set pins, 0     side 1 [1]   ; ATN released, CLK low
+go:
+    wait 0 pin 2    [9]          ; a listener holds DATA low; then 100 us
+    pull                         ; the byte
+    set pins, 1                  ; release CLK: ready to send
+rdy:
+    wait 1 pin 2                 ; the listener releases DATA: ready for data
+    jmp !y now
+    wait 0 pin 2                 ; EOI: we keep CLK released; the listener pulls DATA low ...
+    wait 1 pin 2                 ; ... for 60 us and releases it
+now:
+    set pins, 0                  ; CLK low
+    set x, 7
+bit:
+    out pins, 1     [2]          ; DATA = bit (1 = released)
+hi:
+    set pins, 1     [5]          ; CLK released: bit valid
+lo:
+    set pins, 0                  ; CLK low
+    jmp x-- bit
+fin:
+    mov pins, !null              ; release DATA
+    out x, 1                     ; x = release the bus afterwards
+    wait 0 pin 2                 ; frame handshake: the listener pulls DATA low
+    jmp !x top
+    set pins, 1     side 1 [9]   ; release ATN and CLK
+.wrap

@@ -170,3 +170,36 @@ SCK-low phase. A real SPI device answers in tens of ns and is not affected.
 gives the exact bytes, `clkdiv 4` puts the master's bytes one bit late.
 
 Bench results above: Basys 3 with the ESP32 bridge, 9 Dec 2026.
+
+## Run every board job: `fpga_runall.py`
+
+`fpga/basys3/make_runall.py` turns the protocol cases of `test/sigrok` that
+need only jumpers and pull-ups into board jobs (`runall.json`, 20 jobs, with
+the golden model's expected RX words and FLAGS). Then, with the bridge on JA:
+
+```sh
+pip install pyserial
+python tools/polyglot/fpga_runall.py --list                 # the wiring groups
+python tools/polyglot/fpga_runall.py --port <serial port>   # everything; asks for each group's jumpers
+```
+
+The script compares every core's RX words and FLAGS with the model and writes
+`runall_results.txt`. The committed file is the 14 Dec 2026 run (20/20 match),
+cleaned up from the console output (the script's own summary line ends with
+"(N selected)", and it marks with "(cut)" every job whose payload was cut to
+what the TX FIFOs hold; the comparison with the model is still exact). The
+next bench session should commit the raw output.
+
+## Logic-analyser sweep: `la_sweep.py`
+
+With an `fx2lafw` logic analyser (sigrok) on Pmod JC (or JB), `la_sweep.py`
+runs the single-core transmit cases of `test/sigrok` on the board, captures
+the pins and hands the capture to the same sigrok decoder the model case uses:
+
+```sh
+python fpga/basys3/la_sweep.py --port <serial port> --bank JC [--only ws2812 ir_nec_tx]
+```
+
+Clean decodes so far: `ws2812`, `usb_ls_tx` (CRC-16), `ir_nec_tx`,
+`ir_rc5_tx`, `ir_rc6_tx`, `dali_tx`. The captures are not committed yet; the
+next bench session should commit them with the bitstream hash.

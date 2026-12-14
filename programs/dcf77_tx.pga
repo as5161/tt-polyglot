@@ -10,6 +10,10 @@
 .out     uo0 1
 .set     uo0 1
 .shift   out right autopull 16
+.timing period p1 1                  ; 1 tick = 1 ms a pass
+.timing period p2 1 !p2x
+.timing period p3 1 !p3x
+.timing period p4 1
 .wrap_target
     pull                         ; seconds 0-15
     set x, 58
@@ -22,11 +26,13 @@ p1:
     set y, 97
 p2:
     jmp y-- p2                   ; 102-199
+p2x:
     set pins, 0                  ; 200
     set y, 0x1B
     set yh, 0x03                 ; 795
 p3:
     jmp y-- p3                   ; 203-998
+p3x:
     jmp x-- sec                  ; 999
     set y, 0xE3                  ; second 59: no pulse
     set yh, 0x03                 ; 995

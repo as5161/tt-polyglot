@@ -11,6 +11,16 @@
 .jmp_pin ui0
 .shift   in right autopush 8
 .shift   out right
+.timing period meas 2 !measd          ; bit time measured in 2-tick steps
+.timing period h 2 !hx                ; every delay loop: 2 ticks a pass
+.timing period d0 2
+.timing period d1 2
+.timing period d2 2
+.timing period d3 2
+.timing period d4 2
+.timing period d5 2
+.timing period d6 2
+.timing period d7 2
     wait 1 pin 0                 ; idle line
     wait 0 pin 0                 ; start bit of the 0x55 sync byte
     mov x, !null                 ; x = 0xFFFF
@@ -37,6 +47,7 @@ rx:
     wait 0 pin 0                 ; start bit
     mov x, osr
 h:  jmp x-- h       [1]          ; half a bit: middle of the start bit
+hx:
     mov x, y
 d0: jmp x-- d0    [1]
     in pins, 1                   ; data bit 0

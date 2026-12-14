@@ -7,10 +7,13 @@
 .clkdiv 60                       ; tick = 1 us
 .in      ui0
 .shift   in left autopush 1
+.timing after ws smp 1 1               ; the line is read 1 tick (1 us) after the pulse starts
     set x, 3
     set y, 3                     ; match both lines: (pins & 3) vs 3
 .wrap_target
     wait 1 match                 ; both idle high
+ws:
     wait 0 match                 ; a pulse starts on D0 or D1
+smp:
     in pins, 1                   ; D0 high = it was D1 = a 1
 .wrap

@@ -10,7 +10,7 @@
 .shift  out right
 .fifo_join tx                    ; 8-deep TX FIFO: a frame is pushed in one go
 .crc    0xA001 reflect out       ; CRC-16/MODBUS (0x8005 reflected)
-.timing period bit 8
+.timing period bit 8 !stop        ; loop exit (stop bit) is not a pass
 .wrap_target
 frame:
     mov crc, !null  side 1       ; CRC = 0xFFFF
@@ -19,6 +19,7 @@ frame:
 bit:
     out pins, 1                  ; data bit, feeds the CRC
     jmp x-- bit            [6]
+stop:
     jmp txne more   side 1 [7]   ; stop bit
     mov osr, crc    side 1       ; frame done: append the CRC, low byte first
     set y, 1        side 1

@@ -7,6 +7,8 @@
 .side   uo0 1                    ; STEP
 .out    uo1 1                    ; DIR
 .shift  out left
+.timing period high 2 !low            ; 2 ticks = 2 us a pass, high and low
+.timing period low 2
 .wrap_target
     pull            side 0
     out pins, 1     side 0       ; DIR first (setup time before the edge)

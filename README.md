@@ -88,14 +88,17 @@ in a single core's bank, and the test suite runs all four cores simultaneously
 | layer | result |
 |---|---|
 | lock-step co-simulation, RTL vs golden model, random programs + host traffic + pins, ~55 fields/cycle | **2.5 M cycles, 0 mismatches**, 55/55 opcode bins |
-| mutation testing of the checker | **42/42** injected bugs caught |
+| mutation testing of the checker (`test/cosim/mutate.py`, CI) | **42/42** injected RTL bugs caught; a mutant whose pattern no longer matches the RTL now fails the job instead of being skipped |
 | RTL-vs-RTL formal equivalence (yosys `equiv_*`, SymbiYosys) | every v2.2 timing rewrite of the core **proven equivalent** to the previous core (both fetch modes, all outputs and next-state functions); the v2.3 pin-state retiming **proven** cycle-exact against the shared pin register it replaces (k-induction) |
 | formal (SymbiYosys + Z3, unbounded) | timing contract, FIFO and SPI invariants **proven** (and found a latent SPI bug) |
 | protocol tests through the real SPI port (cocotb, RTL) | **19/19** (includes USB-LS TX->RX loopback, CAN TX, 4-core + 256w page crossing, fractional `clkdiv`, DPLL, FIFO join and FIFO-join-clears, `R_LOOP` UART showcase) |
 | protocol device-model suite (golden model) | **25/25** (1-Wire, SPI target, I2C target, USB-LS RX, USB 1.1 FS 12 Mbit/s enumeration, CAN 2.0A TX/RX, CAN 2.0B Extended & CAN FD BRS, 4-core simultaneous, SWD vs ADIv5 SW-DP, DShot600, DMX512, LIN, NEC IR, MIDI, edge capture, learn-and-replay synthesis, MIL-STD-1553B RT, 10BASE-T 10 Mbit/s TX + CRC-32, USB-PD 300 kbit/s BMC, S/PDIF 3 Mbit/s BMC, Basys 3 I2C, UART, SPI and four-core benches, `.timing` proofs; all new v3.0 suites include independent decoders and kill 100% of injected program mutants) |
 | same cocotb suite on the IHP gate-level netlist | passing on CI (`gl_test`) |
-| RTL vs the post-PnR netlist, random lock-step through the SPI port (24 pins + 1,430 named register bits every cycle) | **6.4 M cycles, 0 mismatches** on CI (`gl_lockstep.yaml`, 32 seeds incl. FIFO stress and mid-run resets) |
+| RTL vs the post-PnR netlist, random lock-step through the SPI port (24 pins + 1,430 named register bits every cycle) | **6.4 M cycles, 0 mismatches** on CI (`gl_lockstep.yaml`, 32 seeds incl. FIFO stress and mid-run resets); a seed with no activity, or fewer compared bits than the floor after exclusions, now fails. This is simulation, not a formal netlist proof (see [open items](docs/verification.md#open-items)) |
 | Hardcaml (HC-1) vs Verilog RTL formal equivalence (Yosys `equiv_induct`) | **7/7** sequential equivalence proofs passing on CI (`hardcaml_equiv.yaml`) across core, cluster, FIFO, SPI, and top-level hierarchy |
+| `.timing` contracts, static (`pgasm --check-timing --require-pass --require-contract`) | **all 100 programs** carry contracts: **225 / 225 proven** (PASS), none UNKNOWN; CI fails on any contract that is not proven or any program without one |
+| the same contracts against the cycle-accurate model under every protocol case (`PG_TIMING_XCHECK=1 test/sigrok/runner.py`) | **204 of the 205** contracts of the 94 programs run on the shared bench observed (646,796 intervals, counted in the core's own ticks), **0** disagreeing with the static analysis; a planted off-by-one in the analyser is caught |
+| held-out round: 4 protocols drawn by a public random beacon from a pool sealed beforehand ([`heldout/`](heldout/RESULTS.md)) | **4 / 4 fit** on the frozen hardware (SAE J2716 SENT, Atmel PDI with LDCS read-back, Sega Maple Bus, Commodore IEC with EOI), each judged by sigrok or an independent decoder plus a device model, each with a negative control; found two bugs in sigrok's `avr_pdi` decoder, none in Polyglot |
 | 100 programs vs sigrok-cli decoders, independent decoders and device models (`test/sigrok`) | **100/100** on CI (`protocols.yaml`); mutation: **81 %** of 746 semantic mutants killed (65 % of 1,098 with one-tick delay mutants, most of which stay within protocol tolerance); the bench's idle fast-forward is cross-checked bit-exact against single-stepping |
 | Verilator `-Wall` lint | clean |
 | Basys 3 FPGA hardware-in-the-loop (`fpga/basys3`) | **20/20** automated multi-core jobs passing over ESP32 SPI bridge (`runall_results.txt`), plus live `fx2lafw` logic-analyzer captures on Pmod `JC` decoded by `sigrok-cli` (`ws2812`, `usb_ls_tx` w/ CRC-16, `ir_nec_tx`, `ir_rc5_tx`, `ir_rc6_tx`, `dali_tx`) |
@@ -147,14 +150,15 @@ v3.2 (toolchain move to LibreLane 3.1.0.dev8) first cost 0.07 ns at 13.70 ns (-0
 
 The **tapeout netlist** is main `147061b` (v3.3: same constraints, LibreLane 3.1.0rc1 from the TT action, and a one-line declaration-order fix in `pg_cluster.v`), gds run 48688253512: worst path **13.063 ns (76.6 MHz at 1.08 V / 125 C)**, setup slack **+0.267 ns** (slow) / +5.193 ns (typ), hold slack **+0.069 ns** (fast) / +0.248 / +0.532 ns (typ / slow), 0 setup or hold violations in any corner, DRC / LVS / antenna **0 / 0 / 0**, 34,418 standard cells + 4 SRAM macros, 19.7 mW (typ), `gl_test`, `precheck` and the RTL-vs-netlist lock-step (`gl_lockstep`, run 48709498902) green.
 
-| metric | post-PnR result (v3.0, run 46745551620) |
+| metric | post-PnR result (v3.3 tapeout netlist, main `147061b`, gds run 48688253512, LibreLane 3.1.0rc1) |
 |---|---|
-| DRC / LVS / antenna violations | **0 / 0 / 0** (500 antenna cells, 196 diodes) |
-| standard cells + macros | 32,786 cells + 4 SRAM macros (`52.75%` utilization, `43.49%` stdcell, 2,329 sequential) |
-| setup slack @ 13.70 ns (slow 1.08 V / 125 C) | **+0.098 ns**: the worst path needs 13.60 ns (**73.5 MHz** worst case; typ 1.20 V / 25 C: **+5.316 ns**, 8.38 ns, about 119 MHz) |
-| hold slack (slow / typ / fast) | **+0.319** / **+0.145** / **+0.032 ns** (0 hold violations, 0.25 ns clock uncertainty included) |
-| max-cap / max-slew violations (slow) | **0** / **11** (1 typ, 0 fast) |
-| total power (typ, at 73 MHz) | **13.79 mW** |
+| DRC / LVS / antenna violations | **0 / 0 / 0** (308 antenna cells, 82 diodes) |
+| standard cells + macros | 34,418 cells + 4 SRAM macros (`55.6%` utilization, `46.9%` stdcell, 2,329 sequential) |
+| setup slack @ 13.33 ns (slow 1.08 V / 125 C) | **+0.267 ns**: the worst path needs 13.063 ns (**76.6 MHz** worst case; typ 1.20 V / 25 C: **+5.193 ns**; fast: +8.022 ns) |
+| hold slack (fast / typ / slow) | **+0.069** / **+0.248** / **+0.532 ns** (0 hold violations) |
+| max-cap / max-slew / max-fanout violations | **0** / **8** slow, 1 typ, 1 fast / **1** (a reported, not failing, check: Tiny Tapeout does not count them) |
+| total power (typ, at the 75 MHz sign-off clock) | **19.7 mW** |
+| waived checks, disclosed | 424 power-grid connectivity reports (276 VPWR, 148 VGND) from OpenROAD's PSM, which does not see the SRAM supply stripes added by `Project.ExtendPowerStripes` (`ERROR_ON_PDN_VIOLATIONS: 0`; the SRAM supplies are proven connected by LVS and the precheck); 188 Magic "illegal overlap" reports at the SRAM macro boundaries (`ERROR_ON_ILLEGAL_OVERLAPS: 0`; KLayout DRC is clean); 1 disconnected pin (not critical) |
 
 Clock: `info.yaml` declares **60 MHz**, the board clock Tiny Tapeout has
 confirmed, which leaves **3.60 ns** of setup margin at the slow corner (the

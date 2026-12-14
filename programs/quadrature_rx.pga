@@ -9,6 +9,10 @@
 .in      ui0
 .shift   in left
 .shift   out right
+.timing exact loop smp 1               ; A/B sampled 1 cycle into the loop ...
+.timing exact smp opc 2               ; ... and dispatched 2 cycles later
+.timing exact inc loop 2
+.timing exact dec loop 1
     jmp loop        ; 0  00 -> 00 (start-up: falls into the table harmlessly)
     jmp inc         ; 1  00 -> 01   (state = B << 1 | A; A leads = forward)
     jmp dec         ; 2  00 -> 10
@@ -32,8 +36,10 @@ dec:
     add x, -1
 loop:
     jmp txne report
+smp:
     in pins, 2                   ; ISR = ... old B A, new B A
     mov osr, isr
+opc:
     out pc, 4
 report:
     pull

@@ -13,6 +13,8 @@
 .shift  out right autopull 16
 .fifo_join tx
 .linecode bmc
+.timing after bit_loop c1 2 2          ; BMC cell: 2 ticks
+.timing after c1 bit_loop 2 2         ; 4 ticks a bit = 3 Mbit/s
     set pins, 0                 ; idle low
 .wrap_target
 idle:
@@ -24,6 +26,7 @@ idle:
     set pins, 0     [5]         ;             3 cells LOW  (6 ticks) & arm LCU
 bit_loop:
     out pins, 1     [1]         ; ticks 0..1: cell 0 (always toggles)
+c1:
     out pins, 1                 ; tick  2:    cell 1 (toggles iff bit == 1)
     jmp x-- bit_loop            ; tick  3 -> tick 4
     out null, 16                ; flush remaining 4 padding bits of Word 1

@@ -177,6 +177,19 @@ def main(argv):
           + (f"; mutants killed {kills}/{total_m}" if nm else ""))
     if nm:
         print("by operator: " + ", ".join(f"{o} {a}/{b}" for o, (a, b) in sorted(ops.items())))
+    if os.environ.get("PG_TIMING_XCHECK") and not nm:
+        from polyglot.timing_xcheck import RECORDER
+        ncon, nobs, problems, per = RECORDER.report()
+        nint = sum(v[1] for v in per.values())
+        print(f"\n.timing cross-check: {nobs}/{ncon} contracts observed on the model under these "
+              f"stimuli ({nint} intervals), {len(problems)} disagreeing with the static analysis")
+        for p in problems:
+            print("  DISAGREE " + p)
+        if "--xcheck-list" in argv:
+            for (pname, spec), (res, n, bad) in sorted(per.items()):
+                print(f"  {pname:20s} {n:7d} {'BAD' if bad else 'ok '} .timing {spec}")
+        if problems:
+            fails.append("timing cross-check")
     if table:
         print("\n| program | checked by | what |\n|---|---|---|")
         for c, ok, _ in rows:

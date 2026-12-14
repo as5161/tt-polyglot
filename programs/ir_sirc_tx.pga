@@ -6,6 +6,9 @@
 .clkdiv 500                      ; tick = 8.33 us; carrier period = 3 ticks = 40 kHz
 .set    uo2 1
 .shift  out right
+.timing period start 3 !b0           ; carrier: 3 ticks = 40 kHz, 1 tick on
+.timing period mark 3 !mx
+.timing exact bits mark 71            ; space: 72 ticks = 0.6 ms after the last carrier period
 .wrap_target
     pull
     set y, 95                    ; start mark: 96 carrier periods = 2.4 ms
@@ -13,6 +16,7 @@ start:
     set pins, 1                  ; carrier: on 1 tick, off 2 ticks
     set pins, 0
     jmp y-- start
+b0:
     set x, 11                    ; 12 bits
 bits:
     nop             [31]         ; 0.6 ms space = 72 ticks in all
@@ -28,6 +32,7 @@ mark:
     set pins, 1
     set pins, 0
     jmp y-- mark
+mx:
     jmp x-- bits
     set pins, 0     [31]
 .wrap

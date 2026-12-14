@@ -14,7 +14,7 @@
 .in      uio1
 .shift   out left
 .shift   in left autopush 16
-.timing period pre 4
+.timing period pre 4 !hdr          ; loop exit into the header is not a pass
 .timing period hdr 4
     set pindirs, 3  side 0
 .wrap_target

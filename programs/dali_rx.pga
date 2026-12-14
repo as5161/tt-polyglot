@@ -7,6 +7,8 @@
 .in      ui0
 .shift   in left autopush 16
 .linecode manchester ieee
+.timing after bit h2 2 2            ; half bit = 2 ticks = 416.7 us
+.timing after h2 bit 2 2            ; bit = 4 ticks = 833 us: 1200 bit/s
     wait 1 pin 0                 ; idle
 .wrap_target
     wait 0 pin 0                 ; start bit: first half low
@@ -14,6 +16,7 @@
     set x, 15                    ; to the middle of bit 0's first half
 bit:
     in pins, 1      [1]          ; first half (latched by the decoder)
+h2:
     in pins, 1                   ; second half: decoded bit
     jmp x-- bit
     wait 1 pin 0                 ; stop bits

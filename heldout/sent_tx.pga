@@ -1,0 +1,34 @@
+; SAE J2716 SENT transmitter (fast channel) on uo0.  Held-out protocol #12,
+; drawn by drand round 6728181 (see POOL.md, RESULTS.md).
+;
+; Clock tick 3 us (.clkdiv 180 at 60 MHz).  Every SENT pulse starts with a
+; falling edge, stays low 5 ticks and is high for the rest; its length,
+; falling edge to falling edge, carries the value: sync = 56 ticks, a nibble
+; v = 12 + v ticks.  A frame is sync, status, 6 data nibbles and the CRC-4
+; nibble, then an optional pause pulse.
+;
+; The program is a pulse engine: for each pulse the host pushes (length - 9)
+; and the chip times it to the tick.  The value is pulled while the pulse is
+; high, so the FIFO only has to stay one pulse ahead (8 words with the joined
+; FIFO).  Lengths are 16-bit: pause pulses up to 65544 ticks.  The host (or
+; heldout/run.py) computes the CRC-4 nibble.
+.program sent_tx
+.clkdiv 180                      ; tick = 3 us
+.set     uo0 1
+.fifo_join tx
+.timing exact p hi 5                 ; low for 5 ticks = 15 us (J2716: >= 4 ticks)
+.timing exact hi pl 1
+.timing after pl w 2 2
+.timing period w 1                   ; then 1 tick a pass: a pulse is (pushed value + 9) ticks
+    set pins, 1                  ; idle high
+.wrap_target
+p:
+    set pins, 0     [4]          ; falling edge: ticks 0-4 low
+hi:
+    set pins, 1                  ; 5: high
+pl:
+    pull                         ; 6: this pulse's length - 9
+    mov x, osr                   ; 7
+w:
+    jmp x-- w                    ; 8 .. 8 + x
+.wrap

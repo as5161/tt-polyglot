@@ -6,6 +6,10 @@
 .clkdiv 15000                    ; tick = 250 us, unit = 4 ticks
 .side   uo0 1
 .shift  out left autopull 16
+.timing exact dit next 6              ; dit: 4 ticks on = 1 unit, then off
+.timing exact dah next 14             ; dah: 12 ticks on = 3 units
+.timing exact chr next 6
+.timing exact wrd next 22
     jmp chr         side 0       ; 0: end of character
     jmp dit         side 0       ; 1
     jmp dah         side 0       ; 2

@@ -9,6 +9,7 @@ on:
       - 'programs/**'
       - 'tools/polyglot/**'
       - 'test/sigrok/**'
+      - 'heldout/**'
       - 'fpga/basys3/*.pga'
       - '.github/workflows/protocols.yaml'
   workflow_dispatch:
@@ -22,14 +23,17 @@ jobs:
           python-version: '3.12'
       - name: Install sigrok-cli
         run: sudo apt-get update && sudo apt-get install -y sigrok-cli
-      - name: 100 programs vs sigrok decoders and device models
-        run: python3 test/sigrok/runner.py --table | tee protocols.txt
+      - name: 100 programs vs sigrok decoders and device models, every .timing contract cross-checked on the model
+        run: set -o pipefail; PG_TIMING_XCHECK=1 python3 test/sigrok/runner.py --table --xcheck-list | tee protocols.txt
+      - name: Held-out protocols (heldout/RESULTS.md)
+        run: set -o pipefail; python3 heldout/run.py | tee heldout.txt
       - name: Mutation sample (3 mutants per program)
-        run: python3 test/sigrok/runner.py --mutants 3 | tee mutants.txt
+        run: set -o pipefail; python3 test/sigrok/runner.py --mutants 3 | tee mutants.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: protocol-results
           path: |
             protocols.txt
+            heldout.txt
             mutants.txt

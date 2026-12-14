@@ -10,6 +10,9 @@
 .set    uo4 2
 .in     uo4              ; reads back the driven D+/D- (NRZI toggle source)
 .shift  out right autopull 16
+.timing exact bit go 2 !eop
+.timing after go bit 38 38 !stf        ; 40 ticks a bit = 1.5 Mbit/s
+.timing after go bit 78 78 !one|zero   ; a stuffed bit after six ones: 80 ticks
     set pins, 2                  ; idle J (D+=0, D-=1)
 idle:
     set y, 5                     ; ones remaining before a stuffed bit
@@ -25,6 +28,7 @@ go:
     out x, 1                     ; 2
     jmp !x zero                  ; 3
     jmp y-- one                  ; 4
+stf:
     nop             [31]         ; 5..36   sixth consecutive one: hold
     nop             [6]          ; 37..43  (stuffed slot starts at 40)
     mov pins, !pins              ; 44      NRZI toggle = stuffed 0

@@ -7,6 +7,10 @@
 .program vga_sync
 .clkdiv 4
 .side    uo0 3                   ; bit0 = HSYNC, bit1 = VSYNC, bit2 = DE
+.timing period ahl 4 !abps            ; every sync, porch and active loop pass: 4 ticks
+.timing period abp 4 !aacs
+.timing period aac 4 !afps
+.timing period afp 4 !afpx
 .wrap_target
     set y, 223      side 2 [1]   ; visible lines: 480 = 224 + 256
     set x, 12       side 2 [1]
@@ -15,15 +19,19 @@ act:
     set x, 13       side 2       ; HSYNC 57 ticks
 ahl:
     jmp x-- ahl     side 2 [3]
+abps:
     set x, 6        side 3
 abp:
     jmp x-- abp     side 3 [3]   ; back porch 29
+aacs:
     set x, 94       side 7
 aac:
     jmp x-- aac     side 7 [3]   ; active 381
+afps:
     set x, 1        side 3
 afp:
     jmp x-- afp     side 3 [3]   ; front porch 10 (with the jmp)
+afpx:
     jmp y-- act     side 3
     set y, 255      side 2 [1]   ; the other 256 visible lines
     set x, 12       side 2 [1]

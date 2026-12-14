@@ -75,8 +75,13 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
-      - name: Assemble all example programs and prove their .timing contracts
+      - name: Assemble all programs and prove every .timing contract (no UNKNOWN, none missing)
         run: |
           cd tools
-          for f in ../programs/*.pga; do python3 -m polyglot.asm "$f" --check-timing > /dev/null || { python3 -m polyglot.asm "$f" --check-timing; exit 1; }; done
+          n=0
+          for f in ../programs/*.pga ../heldout/*.pga; do
+            python3 -m polyglot.asm "$f" --check-timing --require-pass --require-contract > /dev/null || { python3 -m polyglot.asm "$f" --check-timing --require-pass --require-contract; exit 1; }
+            n=$((n + $(python3 -m polyglot.asm "$f" --check-timing | grep -c '\[PASS')))
+          done
+          echo "$n .timing contracts proven"
           python3 -m polyglot.run ../programs/uart_tx.pga --push 0x41 --cycles 2000

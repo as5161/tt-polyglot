@@ -11,7 +11,7 @@
 .out     uio2 1
 .shift   out left autopull 16
 .fifo_join tx
-.timing period bits 2
+.timing after bits bits 2 2
     set pindirs, 7  side 0
     nop             side 2       ; first FSYNC (DATA 0)
     set y, 6        side 3

@@ -9,6 +9,15 @@
 .jmp_pin ui0             ; D+ (1 in K state, 0 in J or SE0)
 .shift  out right        ; used with `mov osr, pins` + `out x, 2`
 .shift  in right autopush 8
+.timing exact state_k k0|k_one 4 !eop     ; K state: the bit is decided 4 ticks in
+.timing after k0 state_j 36 36          ; 40 ticks a bit = 1.5 Mbit/s
+.timing after k_one state_k 36 36 !ks
+.timing after k_one state_j 76 76 !k_one_ok ; a stuffed bit after six ones: 80 ticks
+.timing exact state_j j1 5 !eop|j_zero
+.timing exact state_j j_zero 4 !eop|j1
+.timing after j1 state_j 35 35 !js
+.timing after j1 state_k 75 75 !j_one_ok
+.timing after j_zero state_k 36 36
     set y, 3             ; mask {D-, D+} = 2'b11
     set x, 2             ; idle J = {D-=1, D+=0}
     wait 1 match         ; wait for idle J before arming
@@ -29,6 +38,7 @@ state_k:
     out x, 2             ; 1: x = {D-, D+}
     jmp !x eop           ; 2: SE0 -> end of packet
     jmp pin k_one        ; 3: D+==1 (K) -> '1' bit
+k0:
     in null, 1           ; 4: J -> '0' bit
     set y, 5        [31] ; 5..36: reset ones counter
     nop             [1]  ; 37..38
@@ -36,6 +46,7 @@ state_k:
 k_one:
     in x, 1              ; 4: x==1 -> shift '1' into ISR
     jmp y-- k_one_ok     ; 5: <6 consecutive ones -> stay in K
+ks:
     set y, 5        [31] ; 6..37: 6th '1' -> skip stuffed '0' (K->J)
     nop             [31] ; 38..69
     nop             [8]  ; 70..78
@@ -51,8 +62,10 @@ state_j:
     jmp !x eop           ; 2: SE0 -> end of packet
     jmp pin j_zero       ; 3: D+==1 (K) -> '0' bit
     set x, 1             ; 4: J -> '1' bit (x[0] = 1)
+j1:
     in x, 1              ; 5: shift '1' into ISR
     jmp y-- j_one_ok     ; 6: <6 consecutive ones -> stay in J
+js:
     set y, 5        [31] ; 7..38: 6th '1' -> skip stuffed '0' (J->K)
     nop             [31] ; 39..70
     nop             [7]  ; 71..78

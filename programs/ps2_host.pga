@@ -17,6 +17,9 @@
 .shift   in right
 .shift   out right
 .crc     0x0001 reflect in out
+.timing exact inh rts 11              ; inhibit: CLK low 110 us (>= 100 us)
+.timing after rfall smp 1 1           ; data sampled right after CLK falls
+.timing after sbit sbo 1 1            ; next bit driven right after the device pulls CLK low
 .wrap_target
 idle:
     jmp txne send
@@ -27,7 +30,9 @@ idle:
     set x, 7
 rbit:
     wait 1 gpio 0
+rfall:
     wait 0 gpio 0
+smp:
     in pins, 1                   ; data bit
     jmp x-- rbit
     mov y, crc                   ; XOR of the data bits
@@ -51,12 +56,15 @@ perr:
 send:
     pull
     set crc, 0
+inh:
     set pins, 2     [10]         ; CLK low (inhibit) 110 us, DATA released
+rts:
     set pins, 0                  ; DATA low: request to send
     set pins, 1                  ; release CLK (DATA stays low)
     set x, 7
 sbit:
     wait 0 gpio 0                ; device pulls CLK low
+sbo:
     out pins, 1                  ; next bit while CLK is low
     wait 1 gpio 0                ; the device reads on the rising edge
     jmp x-- sbit

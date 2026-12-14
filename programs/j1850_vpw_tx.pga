@@ -11,6 +11,12 @@
 .set     uo0 1
 .shift   out left autopull 8
 .crc     0x1D00 out              ; CRC-8 in crc[15:8], MSB first
+.timing exact P po 1
+.timing after po A 7 7 !p1           ; passive 0: 8 ticks = 64 us
+.timing after po A 15 15 !p0          ; passive 1: 16 ticks = 128 us
+.timing exact A ao 1
+.timing after ao P|Pc 7 7 !a0         ; active 1: 64 us
+.timing after ao P|Pc 15 15 !a1      ; active 0: 128 us
 .wrap_target
     pull
     out y, 8                     ; bytes - 1 (autopull now at 8 bits)
@@ -20,16 +26,20 @@
     set pins, 1     [24]         ; SOF: 200 us active
 P:
     set pins, 0                  ; 0: passive symbol
+po:
     out x, 1                     ; 1
     jmp !x p0                    ; 2
+p1:
     nop             [11]         ; 3-14: a 1 is long
     jmp A                        ; 15
 p0:
     nop             [4]          ; 3-7: a 0 is short
 A:
     set pins, 1                  ; 0: active symbol
+ao:
     out x, 1                     ; 1
     jmp !x a0                    ; 2
+a1:
     jmp !osre a1m                ; 3: a 1 is short
     jmp y-- a1n                  ; 4: byte done: more bytes?
     mov osr, !crc                ; 5: no: the CRC byte follows

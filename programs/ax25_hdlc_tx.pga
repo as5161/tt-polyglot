@@ -18,7 +18,7 @@
 .shift   out right autopull 8
 .crc     0x8408 reflect out      ; CRC-16/X.25
 .linecode nrzi pol 0 stuff 5
-.timing period data 8
+.timing after data data 8 8
     set pins, 0                  ; idle, arm the line coder
 .wrap_target
 next:
