@@ -1,4 +1,4 @@
-﻿![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/verify/badge.svg) ![](../../actions/workflows/hardcaml_equiv.yaml/badge.svg)
+![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/verify/badge.svg) ![](../../actions/workflows/hardcaml_equiv.yaml/badge.svg)
 
 # Polyglot: a chip that learns protocols after it is made
 
@@ -12,18 +12,18 @@ Every protocol is a program, so the chip can be taught protocols nobody
 planned for.
 
 ```
-              â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Host SPI Port â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
- RP2350 â”€SPIâ”€â–ºâ”‚ load SRAMs / start / step / inject / FIFOs / dbg  â”‚
-              â””â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
-           â”Œâ”€â”€â”€â”€â”€â–¼â”€â”€â”€â”€â” â”Œâ”€â”€â”€â”€â”€â–¼â”€â”€â”€â”€â” â”Œâ”€â”€â”€â”€â”€â–¼â”€â”€â”€â”€â” â”Œâ”€â”€â”€â”€â”€â–¼â”€â”€â”€â”€â”  each core:
-           â”‚  core 0  â”‚ â”‚  core 1  â”‚ â”‚  core 2  â”‚ â”‚  core 3  â”‚  256x24 SRAM bank,
-           â”‚ 256w RAM â”‚ â”‚ 256w RAM â”‚ â”‚ 256w RAM â”‚ â”‚ 256w RAM â”‚  X, Y, ISR, OSR,
-           â”‚ div  CRC â”‚ â”‚ div  CRC â”‚ â”‚ div  CRC â”‚ â”‚ div  CRC â”‚  16.8 fractional
-           â”‚ TXâ‡…RX    â”‚ â”‚ TXâ‡…RX    â”‚ â”‚ TXâ‡…RX    â”‚ â”‚ TXâ‡…RX    â”‚  divider + DPLL,
-           â””â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”˜ â””â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”˜ â””â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”˜ â””â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”˜  joinable FIFOs, CRC-16/32,
-                 â”‚            â”‚            â”‚            â”‚       LCU (NRZ/NRZI/Manch/BMC),
+              ┌───────────────── Host SPI Port ───────────────────┐
+ RP2350 ─SPI─►│ load SRAMs / start / step / inject / FIFOs / dbg  │
+              └──┬────────────┬────────────┬────────────┬─────────┘
+           ┌─────▼────┐ ┌─────▼────┐ ┌─────▼────┐ ┌─────▼────┐  each core:
+           │  core 0  │ │  core 1  │ │  core 2  │ │  core 3  │  256x24 SRAM bank,
+           │ 256w RAM │ │ 256w RAM │ │ 256w RAM │ │ 256w RAM │  X, Y, ISR, OSR,
+           │ div  CRC │ │ div  CRC │ │ div  CRC │ │ div  CRC │  16.8 fractional
+           │ TX⇅RX    │ │ TX⇅RX    │ │ TX⇅RX    │ │ TX⇅RX    │  divider + DPLL,
+           └─────┬────┘ └─────┬────┘ └─────┬────┘ └─────┬────┘  joinable FIFOs, CRC-16/32,
+                 │            │            │            │       LCU (NRZ/NRZI/Manch/BMC),
                  ?            ?            ?            ?       side-set, open-drain
-                 â””â”€â”€â”€â”€â”€â”€â”€â”€ 8 flags â”€â”€ timer â”€â”€ pin arbitration
+                 └──────── 8 flags ── timer ── pin arbitration
                        ui[4:0]  uo[6:0]  uio[7:0] (bidirectional)
 ```
 
