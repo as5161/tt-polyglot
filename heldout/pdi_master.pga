@@ -1,0 +1,80 @@
+; Atmel/Microchip PDI (XMEGA Program and Debug Interface) master: PDI_CLK on
+; uio0, PDI_DATA on uio1.  Held-out protocol #1, drawn by drand round 6728181
+; (see POOL.md, RESULTS.md).
+;
+; PDI is a synchronous UART: 1 start bit, 8 data bits LSB first, even parity,
+; 2 stop bits; the master changes DATA while PDI_CLK is low and the device
+; samples on the rising edge.  The clock runs all the time (idle bits are 1).
+; Tick = 0.5 us: PDI_CLK = 1 MHz, 2 ticks a bit, the parity bit comes from the
+; CRC unit (poly 1 = XOR of the data bits).
+;
+; Host words: bits 7:0 = byte to send; 0x100 = send a BREAK (14 zero bits);
+; bit 9 set = after the byte, release DATA and receive one byte from the device
+; (LDCS / LD): the RX word is parity << 8 | byte, the parity checked by the host.
+.program pdi_master
+.clkdiv 30                       ; tick = 0.5 us, PDI_CLK = 1 MHz
+.side    uio0 1                  ; PDI_CLK
+.set     uio0 2                  ; bit0 = PDI_CLK (side-set wins), bit1 = PDI_DATA
+.out     uio1 1
+.in      uio1
+.jmp_pin uio1
+.shift   out right               ; LSB first
+.shift   in right
+.crc     0x0001 reflect out      ; crc[0] = XOR of the data bits = even parity
+.timing period i0 2                  ; idle: PDI_CLK keeps running, 2 ticks a bit
+.timing period bit 2 !par            ; data bits: 2 ticks each
+.timing period bk 2 !bkx
+.timing exact frame bit 4            ; idle bit, start bit, then the data
+.timing exact rb rbj 1
+.timing period rw 2 !rs              ; waiting for the device's start bit
+    set pindirs, 3  side 0
+    set pins, 2     side 1           ; DATA idles high
+.wrap_target
+i0:
+    jmp txne go     side 0           ; L
+    jmp i0          side 1           ; H
+go:
+    pull            side 1           ; H (idle bits while deciding)
+    mov x, osr      side 0           ; L
+    set y, 0        side 1           ; H
+    set yh, 1       side 0           ; L  y = 0x100: BREAK
+    jmp x!=y frame  side 1           ; H
+    set pins, 0     side 0           ; L  BREAK: 14 zero bits
+    set x, 12       side 1
+bk:
+    nop             side 0
+    jmp x-- bk      side 1
+bkx:
+    set pins, 2     side 0           ; L  back to idle
+    jmp i0          side 1           ; H
+frame:
+    mov crc, null   side 0           ; L  one more idle bit
+    set x, 7        side 1           ; H
+    set pins, 0     side 0           ; L  start bit
+    nop             side 1           ; H
+bit:
+    out pins, 1     side 0           ; L  data bit, LSB first (feeds the CRC)
+    jmp x-- bit     side 1           ; H
+par:
+    mov pins, crc   side 0           ; L  even parity
+    out null, 1     side 1           ; H  drop the BREAK bit
+    set pins, 2     side 0           ; L  stop 1
+    out y, 1        side 1           ; H  y = receive?
+    nop             side 0           ; L  stop 2
+    jmp !y i0       side 1           ; H
+    set pindirs, 1  side 0           ; L  release DATA: the device answers after its guard time
+rw:
+    nop             side 0           ; L
+    jmp pin rw      side 1           ; H  DATA still high: guard/idle bits
+rs:
+    set x, 8        side 0           ; L  start bit seen: 8 data bits + parity
+rb:
+    in pins, 1      side 1           ; H  sample on the rising edge
+rbj:
+    jmp x-- rb      side 0           ; L
+    nop             side 1           ; H  stop 1
+    set pindirs, 3  side 0           ; L  drive DATA again (still 1)
+    push            side 1           ; H  parity << 8 | byte
+    nop             side 0           ; L
+    jmp i0          side 1           ; H
+.wrap

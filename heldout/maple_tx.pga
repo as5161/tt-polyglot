@@ -1,0 +1,124 @@
+; Sega Dreamcast Maple Bus host transmitter: SDCKA on uo0, SDCKB on uo1.
+; Held-out protocol #2, drawn by drand round 6728181 (see POOL.md, RESULTS.md).
+;
+; The two lines take turns as clock and data: for the first bit of each pair
+; SDCKA falls while SDCKB holds the bit, for the second SDCKB falls while SDCKA
+; holds it; a data line only ever rises or holds while it is data, so the only
+; falling edges are clock edges.  Start pattern: SDCKA low, four SDCKB pulses,
+; SDCKA high.  End pattern: SDCKB low, two SDCKA pulses, both high.
+; Tick = 250 ns; a bit takes 4 or 5 ticks (about 1 Mbit/s).
+;
+; Host words: (number of bytes - 1), then the bytes MSB first, header first
+; (size, source, destination, command), then 4 x size data bytes and the XOR
+; checksum (computed by the host).
+.program maple_tx
+.clkdiv 15                       ; tick = 250 ns
+.set     uo0 2                   ; bit0 = SDCKA, bit1 = SDCKB
+.shift   out left                ; MSB first
+.timing exact st0 st1 9              ; start pattern: 4 SDCKB pulses while SDCKA is low
+.timing range p0a p0b 4 5            ; every bit: 4 or 5 ticks from its decision to the next
+.timing range p0b p1a 4 5
+.timing range p1a p1b 4 5
+.timing range p1b p2a 4 5
+.timing range p2a p2b 4 5
+.timing range p2b p3a 4 5
+.timing range p3a p3b 4 5
+    set pins, 3                  ; idle: both high
+.wrap_target
+    pull                         ; bytes - 1
+    mov y, osr
+st0:
+    set pins, 2                  ; SDCKA low, SDCKB high
+    set pins, 0                  ; SDCKB pulse 1
+    set pins, 2
+    set pins, 0                  ; 2
+    set pins, 2
+    set pins, 0                  ; 3
+    set pins, 2
+    set pins, 0                  ; 4
+    set pins, 2
+st1:
+    set pins, 3                  ; SDCKA rises with SDCKB high: start
+byte:
+    pull                         ; next byte (low 8 bits)
+    out null, 8
+p0a:
+    out x, 1                     ; odd bit: SDCKA is the clock, SDCKB the data
+    jmp !x z0a
+    set pins, 3                  ; SDCKB = 1 (rises or holds), SDCKA high
+    set pins, 2                  ; SDCKA falls: bit 1
+    jmp p0b
+z0a:
+    set pins, 1                  ; SDCKB = 0 (holds; may fall only as a byte's first event), SDCKA high
+    set pins, 0                  ; SDCKA falls: bit 0
+p0b:
+    out x, 1                     ; even bit: SDCKB is the clock, SDCKA the data
+    jmp !x z0b
+    set pins, 3                  ; SDCKA = 1, SDCKB high
+    set pins, 1                  ; SDCKB falls: bit 1
+    jmp p1a
+z0b:
+    set pins, 2                  ; SDCKA = 0, SDCKB high
+    set pins, 0                  ; SDCKB falls: bit 0
+p1a:
+    out x, 1                     ; odd bit: SDCKA is the clock, SDCKB the data
+    jmp !x z1a
+    set pins, 3                  ; SDCKB = 1 (rises or holds), SDCKA high
+    set pins, 2                  ; SDCKA falls: bit 1
+    jmp p1b
+z1a:
+    set pins, 1                  ; SDCKB = 0 (holds; may fall only as a byte's first event), SDCKA high
+    set pins, 0                  ; SDCKA falls: bit 0
+p1b:
+    out x, 1                     ; even bit: SDCKB is the clock, SDCKA the data
+    jmp !x z1b
+    set pins, 3                  ; SDCKA = 1, SDCKB high
+    set pins, 1                  ; SDCKB falls: bit 1
+    jmp p2a
+z1b:
+    set pins, 2                  ; SDCKA = 0, SDCKB high
+    set pins, 0                  ; SDCKB falls: bit 0
+p2a:
+    out x, 1                     ; odd bit: SDCKA is the clock, SDCKB the data
+    jmp !x z2a
+    set pins, 3                  ; SDCKB = 1 (rises or holds), SDCKA high
+    set pins, 2                  ; SDCKA falls: bit 1
+    jmp p2b
+z2a:
+    set pins, 1                  ; SDCKB = 0 (holds; may fall only as a byte's first event), SDCKA high
+    set pins, 0                  ; SDCKA falls: bit 0
+p2b:
+    out x, 1                     ; even bit: SDCKB is the clock, SDCKA the data
+    jmp !x z2b
+    set pins, 3                  ; SDCKA = 1, SDCKB high
+    set pins, 1                  ; SDCKB falls: bit 1
+    jmp p3a
+z2b:
+    set pins, 2                  ; SDCKA = 0, SDCKB high
+    set pins, 0                  ; SDCKB falls: bit 0
+p3a:
+    out x, 1                     ; odd bit: SDCKA is the clock, SDCKB the data
+    jmp !x z3a
+    set pins, 3                  ; SDCKB = 1 (rises or holds), SDCKA high
+    set pins, 2                  ; SDCKA falls: bit 1
+    jmp p3b
+z3a:
+    set pins, 1                  ; SDCKB = 0 (holds; may fall only as a byte's first event), SDCKA high
+    set pins, 0                  ; SDCKA falls: bit 0
+p3b:
+    out x, 1                     ; even bit: SDCKB is the clock, SDCKA the data
+    jmp !x z3b
+    set pins, 3                  ; SDCKA = 1, SDCKB high
+    set pins, 1                  ; SDCKB falls: bit 1
+    jmp nb
+z3b:
+    set pins, 2                  ; SDCKA = 0, SDCKB high
+    set pins, 0                  ; SDCKB falls: bit 0
+nb:
+    jmp y-- byte
+    set pins, 1                  ; end: SDCKB low, two SDCKA pulses
+    set pins, 0
+    set pins, 1
+    set pins, 0
+    set pins, 3                  ; both high: end pattern
+.wrap
