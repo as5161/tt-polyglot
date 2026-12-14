@@ -1,4 +1,4 @@
-![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/verify/badge.svg) ![](../../actions/workflows/hardcaml_equiv.yaml/badge.svg)
+﻿![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/verify/badge.svg) ![](../../actions/workflows/hardcaml_equiv.yaml/badge.svg)
 
 # Polyglot: a chip that learns protocols after it is made
 
@@ -12,18 +12,18 @@ Every protocol is a program, so the chip can be taught protocols nobody
 planned for.
 
 ```
-              ┌───────────────── Host SPI Port ───────────────────┐
- RP2350 ─SPI─►│ load SRAMs / start / step / inject / FIFOs / dbg  │
-              └──┬────────────┬────────────┬────────────┬─────────┘
-           ┌─────▼────┐ ┌─────▼────┐ ┌─────▼────┐ ┌─────▼────┐  each core:
-           │  core 0  │ │  core 1  │ │  core 2  │ │  core 3  │  256x24 SRAM bank,
-           │ 256w RAM │ │ 256w RAM │ │ 256w RAM │ │ 256w RAM │  X, Y, ISR, OSR,
-           │ div  CRC │ │ div  CRC │ │ div  CRC │ │ div  CRC │  16.8 fractional
-           │ TX⇅RX    │ │ TX⇅RX    │ │ TX⇅RX    │ │ TX⇅RX    │  divider + DPLL,
-           └─────┬────┘ └─────┬────┘ └─────┬────┘ └─────┬────┘  joinable FIFOs, CRC-16/32,
-                 │            │            │            │       LCU (NRZ/NRZI/Manch/BMC),
+              â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Host SPI Port â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+ RP2350 â”€SPIâ”€â–ºâ”‚ load SRAMs / start / step / inject / FIFOs / dbg  â”‚
+              â””â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+           â”Œâ”€â”€â”€â”€â”€â–¼â”€â”€â”€â”€â” â”Œâ”€â”€â”€â”€â”€â–¼â”€â”€â”€â”€â” â”Œâ”€â”€â”€â”€â”€â–¼â”€â”€â”€â”€â” â”Œâ”€â”€â”€â”€â”€â–¼â”€â”€â”€â”€â”  each core:
+           â”‚  core 0  â”‚ â”‚  core 1  â”‚ â”‚  core 2  â”‚ â”‚  core 3  â”‚  256x24 SRAM bank,
+           â”‚ 256w RAM â”‚ â”‚ 256w RAM â”‚ â”‚ 256w RAM â”‚ â”‚ 256w RAM â”‚  X, Y, ISR, OSR,
+           â”‚ div  CRC â”‚ â”‚ div  CRC â”‚ â”‚ div  CRC â”‚ â”‚ div  CRC â”‚  16.8 fractional
+           â”‚ TXâ‡…RX    â”‚ â”‚ TXâ‡…RX    â”‚ â”‚ TXâ‡…RX    â”‚ â”‚ TXâ‡…RX    â”‚  divider + DPLL,
+           â””â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”˜ â””â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”˜ â””â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”˜ â””â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”˜  joinable FIFOs, CRC-16/32,
+                 â”‚            â”‚            â”‚            â”‚       LCU (NRZ/NRZI/Manch/BMC),
                  ?            ?            ?            ?       side-set, open-drain
-                 └──────── 8 flags ── timer ── pin arbitration
+                 â””â”€â”€â”€â”€â”€â”€â”€â”€ 8 flags â”€â”€ timer â”€â”€ pin arbitration
                        ui[4:0]  uo[6:0]  uio[7:0] (bidirectional)
 ```
 
@@ -98,6 +98,7 @@ in a single core's bank, and the test suite runs all four cores simultaneously
 | Hardcaml (HC-1) vs Verilog RTL formal equivalence (Yosys `equiv_induct`) | **7/7** sequential equivalence proofs passing on CI (`hardcaml_equiv.yaml`) across core, cluster, FIFO, SPI, and top-level hierarchy |
 | 100 programs vs sigrok-cli decoders, independent decoders and device models (`test/sigrok`) | **100/100** on CI (`protocols.yaml`); mutation: **81 %** of 746 semantic mutants killed (65 % of 1,098 with one-tick delay mutants, most of which stay within protocol tolerance); the bench's idle fast-forward is cross-checked bit-exact against single-stepping |
 | Verilator `-Wall` lint | clean |
+| Basys 3 FPGA hardware-in-the-loop (`fpga/basys3`) | **20/20** automated multi-core jobs passing over ESP32 SPI bridge (`runall_results.txt`), plus live `fx2lafw` logic-analyzer captures on Pmod `JC` decoded by `sigrok-cli` (`ws2812`, `usb_ls_tx` w/ CRC-16, `ir_nec_tx`, `ir_rc5_tx`, `ir_rc6_tx`, `dali_tx`) |
 
 ## Physical (closed GDS, LibreLane + IHP SG13CMOS5L, 8x4 tiles)
 
@@ -188,7 +189,7 @@ On the demo board: `firmware/polyglot_mp.py` (MicroPython, RP2350).
 | `formal/` | SymbiYosys property proofs and Yosys Hardcaml HC-1 sequential equivalence (`hc_equiv.ys`) |
 | `synth/`, `tools/gl/` | area / netlist / timing estimation, gate-level model helper, RTL-vs-netlist random lock-step (`lockstep.py`) |
 | `firmware/` | RP2350 MicroPython host driver |
-| `docs/` | [ISA](docs/isa.md), [registers & SPI](docs/registers.md), [writing a new protocol](docs/programming.md), [verification write-up](docs/verification.md), [datasheet](docs/info.md) |
+| `docs/` | [ISA](docs/isa.md), [registers & SPI](docs/registers.md), [writing a new protocol](docs/programming.md), [competition write-up](docs/writeup.md), [verification write-up](docs/verification.md), [datasheet](docs/info.md) |
 
 ## Pinout
 
