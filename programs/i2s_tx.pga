@@ -9,8 +9,8 @@
 .out    uio2 1
 .set    uio0 3
 .shift  out left autopull 16
-.timing period lb 2
-.timing period rb 2
+.timing after lb lb 2 2
+.timing after rb rb 2 2
     set pindirs, 7  side 2
     set x, 14       side 3
     nop             side 0       ; one dummy bit with WS already low, so that

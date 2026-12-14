@@ -43,7 +43,6 @@ MUTANTS = [
     ("pg_cluster.v", ".wdata({bank_wpd, hwdata})", ".wdata({8'h0, hwdata})",
      "bank stores no predecode"),
     ("pg_core.v", "2'd2: movv = rev16(srcv);", "2'd2: movv = srcv;", "MOV bit-reverse missing"),
-    ("pg_core.v", "fb = t[0] ^ s[i];", "fb = t[0] ^ s[i];", "(placeholder)"),
     ("pg_core.v", "fb = c[0] ^ b;\n          crc_step = {16'h0, (c[15:0] >> 1)", "fb = c[1] ^ b;\n          crc_step = {16'h0, (c[15:0] >> 1)", "reflected CRC taps wrong bit"),
     ("pg_core.v", "assign pv_val  = (s_vv & s_vm) | (m_vv & m_vm & ~s_vm);",
      "assign pv_val  = (m_vv & m_vm) | (s_vv & s_vm & ~m_vm);", "side-set priority swapped"),
@@ -95,6 +94,7 @@ def main():
     seeds = int(sys.argv[1]) if len(sys.argv) > 1 else 30
     survived = 0
     tested = 0
+    stale = 0
     for fname, old, new, desc in MUTANTS:
         if old == new:
             continue
@@ -105,7 +105,9 @@ def main():
         p = os.path.join(tmp, fname)
         s = open(p).read()
         if old not in s:
-            print(f"  [skip] pattern not found: {desc}")
+            # a stale pattern silently shrinks the mutant set: that is a failure, not a skip
+            print(f"  [STALE] pattern not found: {desc}")
+            stale += 1
             continue
         open(p, "w").write(s.replace(old, new, 1))
         r = subprocess.run([sys.executable, os.path.join(HERE, "run_cosim.py"), "--seeds", str(seeds),
@@ -117,8 +119,8 @@ def main():
         first = next((ln for ln in r.stdout.splitlines() if "MISMATCH" in ln), "")
         print(f"  [{'KILLED' if killed else 'SURVIVED'}] {desc:36s} {first[:70]}")
         shutil.rmtree(tmp)
-    print(f"mutation score: {tested - survived}/{tested} mutants killed")
-    sys.exit(1 if survived else 0)
+    print(f"mutation score: {tested - survived}/{tested} mutants killed, {stale} stale")
+    sys.exit(1 if (survived or stale) else 0)
 
 
 if __name__ == "__main__":

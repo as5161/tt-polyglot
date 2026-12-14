@@ -10,6 +10,8 @@
 .shift  in right autopush 8
 .fifo_join rx
 .linecode nrzi pol 0 stuff 6
+.timing exact bit smp 3 !eop          ; D+ sampled 3 ticks into the bit ...
+.timing after smp bit 2 2             ; ... 5 ticks a bit = 12 Mbit/s
     set y, 3                    ; mask {D-, D+} = 2'b11
     set x, 1                    ; Full-Speed idle J = {D-=0, D+=1}
     wait 1 match                ; wait for idle J before arming
@@ -22,6 +24,7 @@ bit:
     mov osr, pins               ; 0: sample {D-, D+}
     out x, 2                    ; 1: x = {D-, D+}
     jmp !x eop                  ; 2: SE0 -> end of packet
+smp:
     in pins, 1                  ; 3: LCU NRZI decode + unstuff + autopush
     jmp bit                     ; 4 -> tick 5 at bit (12 Mbit/s)
 eop:

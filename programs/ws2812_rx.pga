@@ -5,9 +5,12 @@
 .clkdiv 6                        ; tick = 100 ns
 .in      ui0
 .shift   in left autopush 8
+.timing after rise smp 6 6              ; sampled 600 ns after the rising edge is seen (T0H 400 ns, T1H 800 ns)
 .wrap_target
+rise:
     wait 1 pin 0
     nop             [4]
+smp:
     in pins, 1
     wait 0 pin 0
 .wrap

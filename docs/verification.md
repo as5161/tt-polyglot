@@ -379,6 +379,47 @@ differently. The lock-step above, which starts from reset, never sees that
 state: we read the counterexample as an artefact of the incomplete register
 pairing, not as a netlist difference.
 
+## 7. Timing contracts on every program, cross-checked on the model
+
+All 100 programs state their timing in `.timing` contracts (225 in all) and
+`pgasm --check-timing --require-pass --require-contract` proves every one
+(PASS; CI fails on UNKNOWN and on a program without a contract). While the
+100 protocol cases run, `PG_TIMING_XCHECK=1` records every core and compares
+every interval the model produces with the static result: 204 of the 205
+contracts of the 94 programs on the shared bench are observed, 646,796
+intervals, 0 disagreements. Details, and the three comment errors the
+exercise found: [timing.md](timing.md#contracts-in-the-program-library).
+
+## 8. Held-out round
+
+To test "protocols it was not built for" without choosing them ourselves, a
+pool of 16 protocols not in `programs/` and a draw rule were committed first
+([`heldout/POOL.md`](../heldout/POOL.md), commit `402375a`, 19:12:19 UTC);
+drand mainnet round 6728181 (19:27:30 UTC) then drew SAE J2716 SENT, Atmel
+PDI, Sega Maple Bus and the Commodore IEC bus. All four were written from
+their specifications on the frozen RTL, with no tool change, and pass:
+sigrok (`avr_pdi`, `maple_bus`, `iec`) or an independent J2716 decoder, plus
+device models for the PDI target and an IEC listener, each case with a
+negative control. The round found two bugs in sigrok's `avr_pdi` decoder and
+none in Polyglot. [Results](../heldout/RESULTS.md); `python3 heldout/run.py`.
+
+## Open items
+
+- **No formal proof that the post-PnR netlist equals the RTL.** The evidence
+  is the random lock-step above (6.4 M cycles from reset, 1,430 named register
+  bits and all pins every cycle) and the gate-level cocotb suite. A fresh
+  attempt for v3.3 (Yosys miter of the RTL and the tapeout netlist with the
+  SRAMs cut out, initial state from a simulated reset, ABC `&scorr` and
+  `dprove`) found 2,329 registers on each side, but ABC's register
+  correspondence proved only 766 pairs and `dprove` did not finish;
+  exhaustive BMC found no difference in the first 40 cycles after reset,
+  which is too short to reach a programmed core. Rivals that claim
+  netlist equivalence (Escapement, Wirelingo, Nuntius) do have it.
+- The FPGA run-all log (`fpga/basys3/runall_results.txt`) is a cleaned copy
+  of the console output; the next bench session should commit the raw log and
+  the logic-analyser captures with the bitstream hash.
+- Nothing has been fabricated: every result is simulation, proof or analysis.
+
 ## Physical evolution and closed-GDS results
 
 ### Area-driven RTL decisions (v1 pre-layout)
@@ -466,6 +507,8 @@ python3 test/cosim/run_cosim.py --seeds 200 --cov   # lock-step co-simulation
 python3 test/cosim/mutate.py                     # mutation score
 python3 test/sigrok/runner.py --mutants 12       # 100 programs vs sigrok + device models, with mutants
 python3 test/sigrok/xcheck_fast.py               # fast-forward bit-exact vs single-step
+PG_TIMING_XCHECK=1 python3 test/sigrok/runner.py # 100 programs + every .timing contract against the model
+python3 heldout/run.py                           # the 4 held-out protocols
 python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_can_rx, test_swd, test_dshot, test_dmx512, test_lin, test_ir_nec, test_midi, test_edge_capture, test_usb_fs_enum, test_learn_replay, test_mil1553, test_can_ext_fd, test_eth_10baset, test_usb_pd_bmc, test_spdif, test_fpga_i2c_bench, test_fpga_uart_bench, test_fpga_spi_bench, test_timing_proof
 python3 tools/gl/lockstep.py --netlist tt_um_polyglot.v --pdk $PDK_ROOT/ihp-sg13cmos5l --seeds 8 --cycles 200000  # RTL vs gate level, lock-step
 cd formal && sby -f pg_core.sby                  # proofs (also pg_fifo, pg_fifo_pair, pg_host_spi, pg_pinmerge_retime)

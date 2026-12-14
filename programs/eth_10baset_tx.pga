@@ -14,6 +14,10 @@
 .fifo_join tx
 .crc    0xEDB88320 reflect out
 .linecode manchester ieee diff
+.timing after pre_loop pre_h1 3 3     ; preamble: 3 ticks a half bit
+.timing after pre_h1 pre_loop 3 3 !pre_x
+.timing after pay_h0 pay_h1 3 3       ; payload: 3 ticks a half bit = 10 Mbit/s
+.timing after pay_h1 pay_h0 3 3 !pay_x
     set pins, 0                 ; idle (0V differential)
 .wrap_target
 idle:
@@ -23,8 +27,10 @@ idle:
     set x, 63                   ; 64 bits of preamble + SFD
 pre_loop:
     out pins, 1     [2]         ; 0..2: half 0
+pre_h1:
     out pins, 1                 ; 3:    half 1
     jmp x-- pre_pad             ; 4:    more preamble/SFD bits?
+pre_x:
     mov crc, !null              ; 5:    init CRC-32 = 0xFFFFFFFF
     out pins, 1                 ; 0:    payload bit 0 half 0
     mov x, y                    ; 1:    load payload bit count
@@ -34,6 +40,7 @@ pay_h0:
 pay_h1:
     out pins, 1                 ; 3:    half 1 (shifts OSR, feeds CRC-32)
     jmp x-- pay_pad             ; 4:    more payload bits?
+pay_x:
     mov osr, !crc               ; 5:    load inverted CRC[15:0] into OSR
     out pins, 1                 ; 0:    FCS bit 0 half 0 (does not feed CRC)
     mov y, !crc_hi              ; 1:    snapshot inverted CRC[31:16]

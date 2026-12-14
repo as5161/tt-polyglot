@@ -11,6 +11,8 @@
 .jmp_pin uio2            ; CS_n
 .shift  out left         ; MSB first
 .shift  in left          ; MSB first
+.timing after srise smp 1 1           ; MOSI sampled 1 cycle after SCK is seen rising
+.timing after sfall bit 2 2           ; MISO changes 2 cycles after SCK is seen falling
     set y, 6             ; wait match mask: {CS_n (bit 2), SCK (bit 1)}
 .wrap_target
 idle:
@@ -35,8 +37,11 @@ ready:
     wait 0 gpio 1        ; wait for SCK falling edge
 bit:
     out pins, 1          ; put next bit on MISO while SCK is low
+srise:
     wait 1 gpio 1        ; wait for SCK rising edge
+smp:
     in pins, 1           ; sample MOSI on SCK rising edge
+sfall:
     wait 0 gpio 1        ; wait for SCK falling edge
     jmp x-- bit          ; loop for bits 6..0
     push noblock         ; push received byte to RX FIFO

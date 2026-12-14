@@ -126,3 +126,120 @@ def react_latency(prog, wait_label, phases=None, limit=600, warm=80):
                 lats.append(t)
                 break
     return min(lats), max(lats)
+
+
+# ---------------------------------------------------------------------------
+# Library-wide cross-check: record every core of every Bench (tools/polyglot/
+# bench.py) while the protocol cases of test/sigrok run, then compare every
+# interval the model produced with the static verdict of every `.timing`
+# contract of the program that core was running.  Enabled with
+# PG_TIMING_XCHECK=1.  Time is counted in each core's own ticks, so the check
+# is exact whatever the divider does (integer, fractional, or re-phased by the
+# edge-sync DPLL), and the bench's idle fast-forward (no ticks) changes nothing.
+# ---------------------------------------------------------------------------
+CAP = 400_000          # presentations recorded per core (enough to see every contract many times)
+
+
+class Recorder:
+    def __init__(self):
+        self.bench = None      # the Bench whose cycle count is the time base
+        self.obs = {}          # id(core) -> dict(pres, done, stall, fresh)
+        self.runs = []         # (core, prog, origin, obs)
+        self.installed = False
+
+    def install(self):
+        if self.installed:
+            return
+        self.installed = True
+        orig_commit = Core.commit
+        rec = self
+
+        def commit(self, s, pc_we, pc_wdata, restart):
+            st = rec.obs.get(id(self))
+            if st is not None:
+                now = st["ticks"]
+                if s.get("tick"):
+                    st["ticks"] += 1
+                if restart or pc_we:
+                    st["fresh"] = True
+                    st["pres"].append((now, -1))     # a break: no interval spans a restart
+                elif s["go"] and not s["ev"] and len(st["pres"]) < CAP:
+                    if st["fresh"]:
+                        st["pres"].append((now, self.pc))
+                        st["fresh"] = False
+                    if s["active"]:
+                        st["done"].append((now, self.pc))
+                        st["fresh"] = True
+                    else:
+                        st["stall"].append(now)
+            return orig_commit(self, s, pc_we, pc_wdata, restart)
+
+        Core.commit = commit
+
+    def attach(self, core, prog, origin, bench):
+        st = dict(pres=[], done=[], stall=[], fresh=True, bench=bench, ticks=0)
+        self.obs[id(core)] = st
+        self.runs.append((core, prog, origin, st))      # keeps `core` alive: ids stay unique
+
+    def report(self, out=print):
+        """Returns (contracts, observed, problems)."""
+        from .timing import blocking_pcs, check_directives
+        per = {}               # (program, spec) -> [static result, n observed, bad list]
+        for core, prog, origin, st in self.runs:
+            if not getattr(prog, "timing", None):
+                continue
+            n = len(prog.words)
+            obs = dict(pres=[(t, pc - origin if pc >= 0 else -1) for t, pc in st["pres"]],
+                       done=[(t, pc - origin) for t, pc in st["done"]], stall=st["stall"])
+            blocking = blocking_pcs(prog)
+            for res, (kind, args, excl) in zip(check_directives(prog), prog.timing):
+                key = (prog.name, res["spec"])
+                ent = per.setdefault(key, [res, 0, []])
+                if kind == "react" or res["status"] != "PASS":
+                    continue
+                a = prog.labels[args[0]]
+                ends = {prog.labels[x] for x in (args[0] if kind == "period" else args[1]).split("|")}
+                skip = {prog.labels[x] for x in excl}
+                got = _intervals_multi(obs, a, ends, kind == "after", blocking | skip, n)
+                for d in got:
+                    ent[1] += 1
+                    if d not in res["ticks"]:
+                        ent[2].append(d)
+        problems = []
+        for (pname, spec), (res, nobs, bad) in sorted(per.items()):
+            if bad:
+                problems.append(f"{pname}: .timing {spec}: model measured {sorted(set(bad))[:6]} ticks, "
+                                f"static analysis allows {res['ticks']} ticks")
+        observed = sum(1 for v in per.values() if v[1])
+        return len(per), observed, problems, per
+
+
+def _intervals_multi(obs, a, ends, from_done, barrier, n):
+    """Like _intervals, with several end pcs and `barrier` pcs (blocking or excluded)
+    whose presentation in between drops the interval."""
+    starts = obs["done"] if from_done else obs["pres"]
+    pres = obs["pres"]
+    stalls = obs["stall"]
+    import bisect
+    pt = [t for t, _ in pres]
+    out = []
+    for t0, pc in starts:
+        if pc != a:
+            continue
+        i = bisect.bisect_right(pt, t0)
+        while i < len(pres):
+            t1, pc1 = pres[i]
+            if pc1 < 0 or pc1 >= n:
+                break
+            if pc1 in ends:
+                j = bisect.bisect_right(stalls, t0)
+                if not (j < len(stalls) and stalls[j] < t1):
+                    out.append(t1 - t0)
+                break
+            if pc1 in barrier or (pc1 == a and a not in ends):
+                break
+            i += 1
+    return out
+
+
+RECORDER = Recorder()

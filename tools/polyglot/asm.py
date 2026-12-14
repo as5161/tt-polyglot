@@ -471,10 +471,14 @@ def main(argv=None):
     ap.add_argument("--hex", action="store_true", help="print hex words")
     ap.add_argument("--check-timing", action="store_true",
                     help="run static branch cycle-count and loop timing analysis")
-    ap.add_argument("--clock", type=float, default=50e6,
-                    help="system clock in Hz for timing report (default: 50e6)")
+    ap.add_argument("--clock", type=float, default=60e6,
+                    help="system clock in Hz for timing report (default: 60e6, the chip clock)")
     ap.add_argument("--strict", action="store_true",
                     help="exit non-zero on timing warnings/errors")
+    ap.add_argument("--require-pass", action="store_true",
+                    help="exit non-zero unless every .timing contract is PASS (no UNKNOWN)")
+    ap.add_argument("--require-contract", action="store_true",
+                    help="with --require-pass: also fail if the program states no .timing contract")
     ns = ap.parse_args(argv)
     try:
         p = load_file(ns.src)
@@ -489,6 +493,16 @@ def main(argv=None):
         print(format_report(rep))
         if rep["errors"] or (ns.strict and rep["warnings"]):
             return 1
+        if ns.require_pass:
+            from polyglot.timing import check_directives
+            res = check_directives(p)
+            bad = [r for r in res if r["status"] != "PASS"]
+            for r in bad:
+                print(f"error: contract not proven: .timing {r['spec']}: {r['status']} {r['detail']}", file=sys.stderr)
+            if bad or (ns.require_contract and not res):
+                if not res:
+                    print("error: no .timing contract", file=sys.stderr)
+                return 1
         if not ns.hex and not ns.output:
             return 0
     if ns.hex or not ns.output:

@@ -15,7 +15,8 @@
 .in      uio3
 .shift   out right autopull 16
 .shift   in right autopush 16
-.timing period body 4
+.timing after body tdo 2 2        ; TDI out -> TCK rise
+.timing after tdo body 2 2        ; TDO in -> next bit: TCK = 4 ticks = 1 MHz with no FIFO stall
     set pindirs, 7  side 0
 .wrap_target
     pull            side 0       ; Run-Test/Idle (TMS 0)
@@ -40,6 +41,7 @@ dr:
     jmp lastb       side 0
 body:
     out pins, 1     side 0 [1]
+tdo:
     in pins, 1      side 1
     jmp x-- body    side 1
 lastb:

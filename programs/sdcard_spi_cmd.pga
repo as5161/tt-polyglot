@@ -24,7 +24,7 @@
 .shift   out left autopull 16
 .shift   in left
 .crc     0x1200 out
-.timing period bit 4
+.timing after bit bit 4 4
     set pindirs, 7  side 2
     mov osr, !null  side 2
     out pins, 1     side 2       ; MOSI high

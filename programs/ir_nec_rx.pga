@@ -11,6 +11,8 @@
 .in      ui0
 .jmp_pin ui0
 .shift   in right autopush 16
+.timing period ll 2                  ; leader checked every 2 ticks = 200 us
+.timing after bit smp 7 7            ; sample 0.7 ms after the burst ends
     wait 1 pin 0                 ; idle
 .wrap_target
 lead:
@@ -25,6 +27,7 @@ ll:
 bit:
     wait 1 pin 0                 ; burst over
     nop             [5]          ; 0.7 ms later ...
+smp:
     in pins, 1                   ; ... high = 1, low = 0
     wait 0 pin 0                 ; next burst (or already in it)
     jmp x-- bit

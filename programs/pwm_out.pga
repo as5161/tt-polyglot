@@ -7,11 +7,13 @@
 .program pwm_out
 .clkdiv 1
 .side   uo3 1
+.timing period count 3 !top           ; 3 cycles a count: 20 MHz
     pull            side 0       ; period
     mov isr, osr    side 0       ; ISR keeps the period
     pull            side 0       ; first duty value
     mov x, osr      side 0
 .wrap_target
+top:
     pull noblock    side 0       ; new duty if pushed, else keep X
     mov x, osr      side 0
     mov y, isr      side 0       ; count = period

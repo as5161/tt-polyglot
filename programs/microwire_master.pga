@@ -16,7 +16,7 @@
 .in      uio3
 .shift   out left
 .shift   in left
-.timing period cmd 4
+.timing period cmd 4 !cmdx        ; loop exit is not a pass
     set pindirs, 7  side 0
 .wrap_target
     pull            side 0       ; idle: CS low
@@ -24,6 +24,7 @@
 cmd:
     out pins, 1     side 2 [1]   ; DI changes while SK is low
     jmp x-- cmd     side 3 [1]   ; the EEPROM samples on the rising edge
+cmdx:
     out y, 1        side 2       ; READ?
     jmp !y nord     side 2
     set x, 15       side 2       ; the dummy 0 is on DO now

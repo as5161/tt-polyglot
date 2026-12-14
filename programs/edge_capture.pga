@@ -16,6 +16,8 @@
 .in      ui0
 .shift   in left
 .fifo_join rx
+.timing period sample 4 !edge         ; one sample every 4 ticks while the pins are steady
+.timing range sample sample 4 9      ; dead time after an edge: 9 ticks
     mov x, !null                 ; impossible pin state: the first sample is pushed
 .wrap_target
 sample:

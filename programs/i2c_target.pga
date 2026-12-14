@@ -16,6 +16,8 @@
 .jmp_pin uio5           ; SDA
 .shift  out left        ; MSB first
 .shift  in left         ; MSB first
+.timing exact tx_bit txr 1           ; SDA is set 1 tick before SCL is released
+.timing after txl tx_bit 1 2 !txa     ; next bit on SDA within 2 ticks of SCL falling
 .wrap_target
 idle:
     set pins, 1     side 1   ; release SDA and SCL
@@ -104,10 +106,13 @@ tx_byte:
     set x, 7        side 0   ; 8 bits to send
 tx_bit:
     out pins, 1     side 0   ; put next bit on SDA while SCL low
+txr:
     nop             side 1   ; release SCL
     wait 1 gpio SCL side 1
+txl:
     wait 0 gpio SCL side 1
     jmp x-- tx_bit  side 0
+txa:
     set pins, 1     side 0   ; release SDA for master's ACK/NACK
     nop             side 1   ; release SCL
     wait 1 gpio SCL side 1

@@ -8,6 +8,10 @@
 .in      ui0
 .jmp_pin ui0
 .shift   in right autopush 9
+.timing period blow 8                ; BREAK checked every 8 ticks = 4 us
+.timing after slot sbit 12 12          ; start edge -> middle of bit 0: 1.5 bits = 6 us
+.timing after sbit sb2 1 1             ; with sb2 -> sbit: 8 ticks = 4 us a bit = 250 kbit/s
+.timing exact sb2 sbit 7 !sx
 idle:
     wait 1 pin 0                 ; mark
     wait 0 pin 0                 ; falling edge: BREAK?
@@ -24,7 +28,9 @@ slot:
     set x, 7        [10]         ; 11 ticks -> middle of bit 0
 sbit:
     in pins, 1                   ; data bit
+sb2:
     jmp x-- sbit    [6]
+sx:
     jmp !pin brk0                ; first stop bit low: a BREAK has begun
     in y, 1                      ; bit 8 marks the start code; autopush
     set y, 0

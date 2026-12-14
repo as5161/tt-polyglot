@@ -10,6 +10,9 @@
 .in      ui0
 .jmp_pin ui0
 .shift   in left autopush 16
+.timing exact mid smp 14              ; line sampled 3/4 bit (15 ticks) after the mid edge
+.timing period w1 2                   ; the next mid edge is polled every 2 ticks
+.timing period w0 2
     mov osr, !null               ; a source of 1 bits
 .wrap_target
 sync:
@@ -19,6 +22,7 @@ sync:
 mid:
     nop             [12]         ; 3/4 bit after the mid edge
     set x, 31
+smp:
     jmp pin nxt0                 ; L = 1: the next bit is 0
     in osr, 1                    ; L = 0: the next bit is 1
 w1:

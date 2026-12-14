@@ -42,7 +42,7 @@ world. The report says how many such paths there were.
 | ERROR | the directive itself is wrong (unknown label, wrong argument count) |
 
 FAIL and ERROR make `pgasm --check-timing` exit 1; UNKNOWN is a warning
-(an error with `--strict`).
+(an error with `--strict`, and with `--require-pass`, which CI uses).
 
 ## Reaction latency
 
@@ -55,15 +55,50 @@ It is not claimed for `wait ... pin/flag/match` or for fractional dividers.
 
 ## Contracts in the program library
 
-61 of the 100 programs in `programs/` carry 100 contracts between them. Each
-one states the protocol's own timing at 60 MHz (a UART bit of 520 clocks, a
-1.5-bit start-to-sample delay, a CAN FD data bit of 30 clocks, a 100 us
-quadrature step, an SD-card clock at 400 kHz...) as ticks x `.clkdiv`, with the
-reason in a comment. CI (`verify.yaml`, job `asm`) assembles every program
-with `--check-timing` and fails on any FAIL. Programs whose bit loops pass
-through a blocking instruction (autopull, `wait`) have no stall-free path to
-measure and are checked against decoders and device models instead
-(`test/sigrok`).
+**All 100 programs in `programs/` carry contracts: 225 in all, every one
+PASS.** Each states the protocol's own timing at 60 MHz (a UART bit of 520
+clocks, a 1.5-bit start-to-sample delay, a CAN FD data bit of 30 clocks, the
+1 us E pulse of an HD44780, a 40-tick USB low-speed bit and the 80-tick bit
+after a stuffed one...) as ticks x `.clkdiv`, with the reason in a comment.
+CI (`verify.yaml`, job `asm`) runs every program (and the held-out ones in
+`heldout/`) through
+
+```
+pgasm prog.pga --check-timing --require-pass --require-contract
+```
+
+which fails on FAIL, on **UNKNOWN**, and on a program with no contract.
+
+Loops through blocking instructions are split at the blocking point instead of
+being left unmeasured: a bit loop whose `out` autopulls is stated as two
+contracts, `exact`/`after` from the bit to the `out` and from the `out`'s
+completion back to the bit (`jtag_master`, `usb_ls_rx`, `spdif_tx`...). A
+loop exit that is not a pass round the loop is excluded with `!label`
+(`.timing period pre 4 !hdr`); every exclusion names the instruction where the
+loop is left.
+
+Writing the remaining contracts found three comment errors (no program bug):
+`am2302_rx`'s start pulse is 32 x 32 us = 1.02 ms, not 1.06 ms; the HD44780
+long wait is 256 x 32 ticks = 4.1 ms (plus the 40 us that follows, so the
+4.1 ms minimum still holds), not 33 ticks; `apa102` holds CLK low for 4 ticks
+at an LED boundary instead of 2 (harmless for APA102, now stated in the
+contract).
+
+### Cross-check against the model, for the whole library
+
+`PG_TIMING_XCHECK=1 python3 test/sigrok/runner.py` records every core of every
+bench while the 100 protocol cases run (`tools/polyglot/timing_xcheck.py`,
+`Recorder`), counting time in the core's own ticks, so it is exact under
+fractional dividers and the edge-sync DPLL. Every interval the model produces
+between a contract's end points (on stall-free stretches, outside excluded
+exits) must be one the static analysis allows. Result: **204 of the 205**
+contracts of the 94 programs run on the shared bench are observed (646,796
+intervals), **0 disagree**. The one not observed is the `hl1` CAN header entry
+of `can_rx`; the 6 programs run by their own suites (`swd`, `dshot600`,
+`edge_capture`, `eth_10baset_tx`, `usb_fs_rx`, `usb_ls_rx`) have their contracts
+proven statically and their behaviour checked by their own device-model suites.
+Negative control: adding one tick to every static result makes every observed
+contract disagree.
 
 ## What this does not prove
 

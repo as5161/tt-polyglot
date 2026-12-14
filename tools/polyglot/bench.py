@@ -28,6 +28,7 @@ from .asm import assemble
 from .sim import Cluster
 
 FAST = os.environ.get("PG_BENCH_SLOW", "") == ""   # idle fast-forward (exact)
+XCHECK = os.environ.get("PG_TIMING_XCHECK", "") != ""   # record for the .timing cross-check
 LOG = [] if os.environ.get("PG_BENCH_LOG") else None   # (t, sha1 of the trace so far, rx) per run, for cross-checks
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -81,6 +82,10 @@ class Bench:
         self.prog = prog
         from .run import load as _load      # pgrun's loader: bank words + registers
         _load(_Shim(self), prog, core, origin)
+        if XCHECK:
+            from .timing_xcheck import RECORDER
+            RECORDER.install()
+            RECORDER.attach(self.m.cores[core], prog, origin, self)
         self.mask |= 1 << core
         return prog
 

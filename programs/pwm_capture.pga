@@ -7,6 +7,8 @@
 .in      ui0
 .jmp_pin ui0
 .shift   in left
+.timing period hi 2 !hix             ; high phase counted every 2 cycles
+.timing period lo 2 !lox
     wait 0 pin 0
     wait 1 pin 0                 ; first rising edge
 .wrap_target
@@ -15,6 +17,7 @@ hi:
     jmp x-- hi1
 hi1:
     jmp pin hi
+hix:
     mov x, !x                    ; iterations
     in x, 16
     push noblock
@@ -23,6 +26,7 @@ lo:
     jmp x-- lo1
 lo1:
     jmp !pin lo
+lox:
     mov x, !x
     in x, 16
     push noblock

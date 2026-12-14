@@ -15,6 +15,9 @@
 .in      uio5
 .shift   out left
 .shift   in left autopush 9
+.timing exact bit rel 6               ; SDA set up 6 ticks before SCL is released
+.timing after sclh smp 1 1
+.timing after smp bit 6 6             ; SCL low 7 ticks, high 7 (with the 1-tick release): 14 ticks = 100 kHz
 .wrap_target
 top:
     pull                         ; no side-set: SCL stays where it is
@@ -29,8 +32,11 @@ byte:
     set x, 8        side 0       ; 9 bits
 bit:
     out pins, 1     side 0 [5]   ; SDA changes one tick after SCL fell
+rel:
     nop             side 1       ; release SCL
+sclh:
     wait 1 gpio SCL              ; clock stretching
+smp:
     in pins, 1             [4]   ; sample SDA while SCL high
     jmp x-- bit     side 0       ; SCL low
     jmp !y top      side 0 [3]   ; no STOP: hold SCL low between bytes

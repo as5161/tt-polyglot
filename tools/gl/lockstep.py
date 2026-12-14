@@ -393,6 +393,15 @@ def run(seed, ns, top):
     pm = re.search(r"PUSHES (\d+) (\d+) (\d+) (\d+)", out)
     v["push"] = list(map(int, pm.groups()))
     ok = v["mism"] == 0 and v["xg"] == 0 and v["xr"] == 0 and st["mism"] == 0 and st["xg"] == 0
+    # a seed that compared nothing is not a pass: require activity, and the state floor after exclusions
+    vacuous = [k for k in ("pc", "changes", "hw") if v[k] == 0]
+    if vacuous:
+        print(f"seed {seed}: no activity ({', '.join(vacuous)} = 0): counted as a failure")
+        ok = False
+    if st["bits"] - st["excl"] < ns.min_state_bits:
+        print(f"seed {seed}: only {st['bits'] - st['excl']} state bits compared after exclusions "
+              f"(--min-state-bits {ns.min_state_bits}): counted as a failure")
+        ok = False
     print(f"seed {seed}{' (FIFO stress)' if fifo else ''}: {'ok' if ok else 'FAIL'}  {v['cycles']} cycles, mismatching bits {v['mism']}, "
           f"X only on gate side {v['xg']}, X only on RTL side {v['xr']}, output changes {v['changes']}, "
           f"host writes {v['hw']}, FIFO pops {v['hr']}, cycles with a core running {v['run']}, "

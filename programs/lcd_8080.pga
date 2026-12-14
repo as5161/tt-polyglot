@@ -10,6 +10,9 @@
 .side    uio0 3                  ; bit0 = WR, bit1 = D/C, bit2 = CS
 .set     uio0 3
 .shift   out right
+.timing exact loop wrl 4              ; byte and D/C set up 4 cycles before WR falls
+.timing exact wrl wrh 1               ; WR low 1 cycle = 16.7 ns (ILI9341 tWRL >= 15 ns)
+.timing exact cmd cmdh 1
     set pindirs, 7  side 5       ; WR high, CS high
 .wrap_target
 idle:
@@ -19,12 +22,15 @@ loop:
     out y, 1        side 1       ; D/C
     jmp !y cmd      side 1
     nop             side 3       ; D/C = 1, set up
+wrl:
     nop             side 2       ; WR low
+wrh:
     out y, 1        side 3       ; WR high: latched (y = end)
     jmp !y more     side 3
 .wrap
 cmd:
     nop             side 0       ; WR low, D/C = 0
+cmdh:
     out y, 1        side 1       ; WR high
     jmp !y more     side 1
     jmp idle        side 1

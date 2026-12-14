@@ -11,13 +11,18 @@
 .out     uo0 4
 .side    uo4 2                   ; bit0 = RS, bit1 = E
 .shift   out left
+.timing exact eh el 2                ; E high 2 ticks = 1 us (PW_EH >= 450 ns)
+.timing period sw 20                 ; 20 ticks = 10 us a pass, 4 passes = 40 us
+.timing period lw 32 !short          ; 32 ticks = 16 us a pass, 256 passes = 4.1 ms
 .wrap_target
     pull            side 0
     out x, 1        side 0       ; RS
     jmp !x ins      side 0
     out null, 2     side 1       ; data: RS = 1
     out pins, 4     side 1       ; high nibble
+eh:
     nop             side 3 [1]   ; E pulse
+el:
     nop             side 1 [1]
     out pins, 4     side 1       ; low nibble
     nop             side 3 [1]
@@ -35,7 +40,7 @@ ins:
     nop             side 0
 wait:
     jmp !y short    side 0
-    set x, 255      side 0       ; 256 x 33 ticks = 4.2 ms
+    set x, 255      side 0       ; 256 x 32 ticks = 4.1 ms, then the 40 us below
 lw:
     jmp x-- lw      side 0 [31]
 short:

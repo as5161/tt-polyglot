@@ -13,6 +13,8 @@
 .shift  out right autopull 16
 .fifo_join tx
 .linecode bmc
+.timing after bit_loop c1 2 2          ; BMC half bit: 2 ticks
+.timing after c1 bit_loop 2 2         ; 4 ticks a bit = 300 kbit/s
     set pins, 0                 ; CC idle low & arm TX LCU
 .wrap_target
 idle:
@@ -21,6 +23,7 @@ idle:
     out null, 16                ; empty OSR so next out autopulls word 1
 bit_loop:
     out pins, 1     [1]         ; ticks 0..1: half 0 (always toggles at bit boundary)
+c1:
     out pins, 1                 ; tick  2:    half 1 (toggles mid-bit iff bit == 1)
     jmp x-- bit_loop            ; tick  3 -> tick 4 (exact 300.000 kbit/s)
     mov pins, !pins [3]         ; trailing edge on the last bit's boundary: a
