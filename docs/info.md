@@ -1,4 +1,4 @@
-## How it works
+﻿## How it works
 
 Polyglot is a **programmable protocol emulator**: four tiny cycle-exact
 processors ("cores") whose instructions are all about pins, shift registers
@@ -18,7 +18,7 @@ protocols that did not exist when it was made.
   timer, 8 inter-core flags, and `LOOP` (`0xA7`) internal `uio[7:0]` core-to-core loopback
 - host debug: single-step, instruction injection, register and CRC read-back
 
-Example programs (28 in `programs/`): UART TX/RX, Modbus RX with hardware
+Example programs (100 in `programs/`, including): UART TX/RX, Modbus RX with hardware
 CRC-16, SPI master and reactive target, I2C master and reactive target
 (repeated START, hardware clock stretching), 1-Wire master, WS2812,
 10BASE-T-style differential Manchester TX (6 clocks/bit: 10 Mbit/s at 60 MHz,
@@ -64,3 +64,4 @@ a transistor driving an IR LED, and MIDI IN (`ui[1]`) the standard
 opto-isolator front end. The Manchester TX demo is logic-level; a real
 10BASE-T link would also need magnetics and link pulses, which are not
 implemented.
+
