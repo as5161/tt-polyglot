@@ -200,6 +200,44 @@ the pins and hands the capture to the same sigrok decoder the model case uses:
 python fpga/basys3/la_sweep.py --port <serial port> --bank JC [--only ws2812 ir_nec_tx]
 ```
 
-Clean decodes so far: `ws2812`, `usb_ls_tx` (CRC-16), `ir_nec_tx`,
-`ir_rc5_tx`, `ir_rc6_tx`, `dali_tx`. The captures are not committed yet; the
-next bench session should commit them with the bitstream hash.
+How a case runs on the board: the case's `run()` calls are recorded, then the
+whole case runs in one capture (reset and load once; the words of each `run()`
+pushed when that run starts, as on the model, where the chip keeps running
+between runs). The capture is resampled to the rate the case asked the model
+for (60 MHz / `every`), so the case's own checkers read it. Where a checker
+needs model-exact timing, the bench's limits are added explicitly and printed:
+
+- `uart_strict` tolerance + one analyzer sample;
+- `ax25_hdlc_tx`, `morse_tx`, `servo_pwm` (intervals checked as exact multiples
+  of the bit/unit time): an interval within one analyzer sample + 300 ppm of
+  the grid is rounded to it; anything further off is left and fails (a morse
+  unit 0.2% slow fails).
+
+Not measurable on this bench, reported as `SKIP` with the reason and not
+counted: `usb_fs_tx`, `manchester_tx` (edge rate past the analyzer),
+`usb_pd_bmc_tx` (the 115200-baud bridge cannot refill the FIFO in time),
+`seven_seg_mux` (11 pins, the analyzer has 8), `vga_sync` (exact 15 MHz tick
+counts), `pwm_out` (one analyzer sample is 2.5-5% of its period; the check
+needs ±1.5%). These are covered by the model and gate-level runs. `spdif_tx`
+needs `--rate 24000000` (6 MHz BMC cells: 2 samples per cell at 12 MHz).
+
+`--dry-run` runs the same harness without a board: the model plays the board,
+with a 1-3 ms bridge delay between runs and an analyzer at `--rate` with a
+random phase and a clock up to 100 ppm off (`--seed` to repeat one). JC: 14/14 at
+12 MHz with 7 skipped, 15/15 at 24 MHz with 6 skipped.
+
+Clean decodes on the board before this harness (15 Dec 2026, JC): `ws2812`,
+`usb_ls_tx` (CRC-16), `ir_nec_tx`, `ir_rc5_tx`, `ir_rc6_tx`, `dali_tx`.
+
+Every capture is kept as a sigrok session file in `fpga/basys3/captures/`
+(`<case>.sr`, all 8 pins of the bank, untrimmed), with `MANIFEST.txt` giving
+each file's case, result, sample rate, channel map (`chN` = bank pin N) and
+SHA-256, and the SHA-256 of `build/polyglot_basys3.bit` (`--bitstream` to point
+elsewhere, `--no-save` to skip). Re-decode one without the board:
+
+```sh
+sigrok-cli -i fpga/basys3/captures/<case>.sr -P <decoder>:<channel>=<N>   # N: the chN in MANIFEST.txt
+```
+
+Bitstream on the board for the 15 Dec 2026 re-runs: `polyglot_basys3.bit`,
+SHA-256 `2cdcad716dd05a9587cc13fcbc9bf97cbe9b15f94d92d2cac0a9c108fcc67106`.

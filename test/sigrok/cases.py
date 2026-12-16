@@ -395,7 +395,10 @@ def _(patch):
     b.run(30, record=["uo4"])
     b.push(0, *words)
     b.run(1000, record=["uo4"])
-    (sample, aux, raw), status = decode_spdif(list(b.trace))
+    res, status = decode_spdif(list(b.trace))
+    if res is None:
+        return False, f"S/PDIF decode: {status}"
+    sample = res[0]
     ok = sample == 0x5A3C96 and status == "ok"
     return ok, f"24-bit sample {sample:#08x}, preamble/parity {status}"
 
@@ -782,7 +785,10 @@ def _(patch):
     b.load(0, P + "wiegand_tx.pga", patch=patch)
     b.push(0, 25, v >> 16, v & 0xFFFF)
     b.run(3000 * 20 * 28, record=["uo0", "uo1"])
-    d = ann(b, [("D0", "uo0"), ("D1", "uo1")], "wiegand:d0=D0:d1=D1:active=low:bitwidth_ms=1", "wiegand")
+    # bitwidth_ms is the decoder's end-of-word timeout: with it equal to the
+    # 1 ms bit period, a word only decodes when every pulse is exactly on time
+    # by the analyzer's clock; 2 ms (it takes whole ms) ends it on the idle after.
+    d = ann(b, [("D0", "uo0"), ("D1", "uo1")], "wiegand:d0=D0:d1=D1:active=low:bitwidth_ms=2", "wiegand")
     want_bits = "".join(map(str, frame))
     ok = any(want_bits in x.replace(" ", "") for x in d)
     return ok, f"26-bit frame fac {fac} card {card}: {[x for x in d if len(x) > 20][:1]}"
