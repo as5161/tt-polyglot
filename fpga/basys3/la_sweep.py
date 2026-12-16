@@ -1,5 +1,12 @@
-﻿"""Run single-core test/sigrok cases on the real Basys 3 + fx2lafw logic analyzer."""
-import argparse, os, re, subprocess, sys, tempfile, time
+"""Run single-core test/sigrok cases on the real Basys 3 + fx2lafw logic analyzer.
+
+Every capture is also kept as a sigrok session file, fpga/basys3/captures/<case>.sr
+(<case>_2.sr, ... for a case that captures more than once), with MANIFEST.txt
+listing each file's case, sample rate, channel map, result and SHA-256, plus the
+SHA-256 of build/polyglot_basys3.bit (or --bitstream).  Open one with PulseView or
+`sigrok-cli -i <file>.sr -P <decoder>`.  --no-save turns this off.
+"""
+import argparse, hashlib, os, re, subprocess, sys, tempfile, time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -10,6 +17,32 @@ from polyglot.fpga_run import ESP32Bridge
 import runner, cases, cases_b, cases_c  # noqa: F401
 
 BANK_BASE = {"JB": 0, "JC": 8}
+CAP_DIR = os.path.join(ROOT, "fpga", "basys3", "captures")
+SAVE = {"dir": CAP_DIR, "case": None, "files": []}   # set by main(); files: (case, path, rate, chans)
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for blk in iter(lambda: f.read(1 << 20), b""):
+            h.update(blk)
+    return h.hexdigest()
+
+
+def save_capture(raw_path, rate, chans, base):
+    """Convert the raw fx2lafw capture (all 8 bank pins, untrimmed) into <case>.sr."""
+    if not SAVE["dir"] or not SAVE["case"]:
+        return
+    os.makedirs(SAVE["dir"], exist_ok=True)
+    name = re.sub(r"[^A-Za-z0-9_.-]", "_", SAVE["case"])
+    n = sum(1 for c, *_ in SAVE["files"] if c == SAVE["case"])
+    out = os.path.join(SAVE["dir"], f"{name}{'' if n == 0 else '_%d' % (n + 1)}.sr")
+    r = subprocess.run(["sigrok-cli", "-I", f"binary:numchannels=8:samplerate={rate}",
+                        "-i", raw_path, "-o", out], capture_output=True, text=True, timeout=300)
+    if r.returncode:
+        print(f"    (could not save {os.path.basename(out)}: {r.stderr.strip()})", flush=True)
+        return
+    SAVE["files"].append((SAVE["case"], out, rate, [f"ch{p - base}=pin {p}" for p in chans]))
 
 
 def discover_cases(bank, include_stream=False):
@@ -139,6 +172,7 @@ def make_hw_bench(pg, bank, rate):
                 if proc.returncode:
                     raise RuntimeError(f"fx2lafw capture failed: {err.strip()}")
                 raw = open(raw_path, "rb").read()
+                save_capture(raw_path, cap_rate, self.chans, base)
             except Exception:
                 if proc and proc.poll() is None:
                     proc.kill()
@@ -205,7 +239,12 @@ def main():
     ap.add_argument("--rate", type=int, default=12_000_000)
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--stream", action="store_true")
+    ap.add_argument("--no-save", action="store_true", help="do not keep the captures as .sr files")
+    ap.add_argument("--captures", default=CAP_DIR, help="where to keep them (default fpga/basys3/captures)")
+    ap.add_argument("--bitstream", default=os.path.join(ROOT, "fpga", "basys3", "build", "polyglot_basys3.bit"),
+                    help="bitstream on the board, hashed into the manifest")
     args = ap.parse_args()
+    SAVE["dir"] = None if args.no_save else os.path.abspath(args.captures)
 
     targets = discover_cases(args.bank, include_stream=args.stream)
     if args.only:
@@ -218,11 +257,13 @@ def main():
     hw_cls = make_hw_bench(pg, args.bank, args.rate)
 
     passed, failed = 0, 0
+    results = []
     try:
         bench.Bench = hw_cls
         cases.Bench = cases_b.Bench = cases_c.Bench = hw_cls
         for c, _, fits in targets:
             tag = "" if fits else " (stream)"
+            SAVE["case"] = c["name"]
             try:
                 ok, detail = c["fn"](None)
             except Exception as ex:
@@ -233,15 +274,30 @@ def main():
             else:
                 failed += 1
             print(f"  {status} {c['name']:24}{tag}  {detail}", flush=True)
+            results.append((c["name"], status))
     finally:
         bench.Bench = orig_bench
         cases.Bench = cases_b.Bench = cases_c.Bench = orig_bench
         pg.stop()
         bridge.close()
 
-    print(f"\n{passed}/{passed + failed} passed on Basys 3 + fx2lafw ({args.bank})")
+    summary = f"{passed}/{passed + failed} passed on Basys 3 + fx2lafw ({args.bank})"
+    print(f"\n{summary}")
+    if SAVE["dir"] and SAVE["files"]:
+        status = dict(results)
+        bit = args.bitstream
+        lines = [time.strftime("%Y-%m-%d %H:%M") + "  " + summary,
+                 f"bitstream {os.path.relpath(bit, ROOT) if os.path.exists(bit) else bit}: "
+                 + (sha256(bit) if os.path.exists(bit) else "not found"),
+                 "file | case | result | sample rate | channels | sha256"]
+        for case, path, rate, chans in SAVE["files"]:
+            lines.append(f"{os.path.basename(path)} | {case} | {status.get(case, '?')} | {rate} Hz | "
+                         f"{', '.join(chans)} | {sha256(path)}")
+        man = os.path.join(SAVE["dir"], "MANIFEST.txt")
+        with open(man, "w", newline="\n") as f:
+            f.write("\n".join(lines) + "\n")
+        print(f"{len(SAVE['files'])} capture(s) -> {os.path.relpath(SAVE['dir'], ROOT)} (MANIFEST.txt)")
 
 
 if __name__ == "__main__":
     main()
-
