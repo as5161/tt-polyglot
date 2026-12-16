@@ -1,0 +1,19 @@
+2026-12-16 17:08  8/15 passed on Basys 3 + fx2lafw (JC, 24 MHz); 6 not measurable on this bench
+bitstream fpga\basys3\build\polyglot_basys3.bit: 2cdcad716dd05a9587cc13fcbc9bf97cbe9b15f94d92d2cac0a9c108fcc67106
+file | case | result | sample rate | channels | sha256
+dmx512_tx.sr | dmx512_tx | FAIL | 24000000 Hz | ch0=pin 8 | 257f5454d075b6232f7a03dd0dc296f0e0bb301c3ceb2be116bf3a33287f8302
+ws2812.sr | ws2812 | PASS | 24000000 Hz | ch1=pin 9 | 154dcb37dd6a8c9dcb4e9f246d45fc93b5590535782462ac888528fef7f2ef9b
+spdif_tx.sr | spdif_tx | FAIL | 24000000 Hz | ch4=pin 12 | e33870d79e331104636427dbed910e280b45933e72bce90e32f33c1a7f7025af
+usb_ls_tx.sr | usb_ls_tx | PASS | 24000000 Hz | ch4=pin 12, ch5=pin 13 | 167cb94be91b48d9685e2c6c04cd65d7ba8fa56a5176eaf7334021d95d8783af
+ir_nec_tx.sr | ir_nec_tx | PASS | 24000000 Hz | ch2=pin 10 | e4bebd717966c0b14ad44e4263309bc849df1d1ac3f3307710c0535575b37fb1
+rs485_tx.sr | rs485_tx | FAIL | 24000000 Hz | ch0=pin 8, ch1=pin 9 | 83d2bca8190753faa083e4996fc2e78a15bb7b49572d854966db7ea23441187f
+modbus_tx.sr | modbus_tx | FAIL | 24000000 Hz | ch0=pin 8 | e5a4567d2e172fab1faf89efb4adc811cbc23f16700ff6fdde94a95eef1cc218
+wiegand_tx.sr | wiegand_tx | PASS | 24000000 Hz | ch0=pin 8, ch1=pin 9 | cff49216b8b228954eaf209a1a070f0eaa4d5c752b2f0b02106fdbe6585fcac9
+ir_rc5_tx.sr | ir_rc5_tx | PASS | 24000000 Hz | ch2=pin 10 | eada1d421dd6fa382e946358a7b2b143101eb2941adfaa4313c2936fe8387a67
+ir_rc5_tx_2.sr | ir_rc5_tx | PASS | 24000000 Hz | ch2=pin 10 | f20da26e86468d9e4c1d7f9adc503a155646e1ba95e3a12d9854c75d5265ece6
+ir_rc6_tx.sr | ir_rc6_tx | PASS | 24000000 Hz | ch2=pin 10 | a7072c48e4b60311399919748ec4c2a16c2f7ce73aea4dddc4e31ee4254cb686
+ir_sirc_tx.sr | ir_sirc_tx | FAIL | 24000000 Hz | ch2=pin 10 | 3094b602ea2f980d1e2652ffd9d962f6bfc30e9dc1e649496351bb6fce5e110b
+dali_tx.sr | dali_tx | PASS | 24000000 Hz | ch0=pin 8 | 2910d8aa6ba79f06fa1967fc88976eecbd0af5a01b6b06bbaec1dec806517812
+morse_tx.sr | morse_tx | FAIL | 24000000 Hz | ch0=pin 8 | 0a3426e4a79197d876ec18e6e8ca974730d0ec82f56a543118b49ea8049fe2c6
+ax25_hdlc_tx.sr | ax25_hdlc_tx | FAIL | 1000000 Hz | ch0=pin 8 | cd436173c9e35f98142a73d9e5e29492c46358314b8b19f0d63190eb631c7a0b
+servo_pwm.sr | servo_pwm | PASS | 24000000 Hz | ch0=pin 8 | 6b7fa609c821c21ecb36de2e6224829f998fc58bc3b69feed26d4001187cfce1
