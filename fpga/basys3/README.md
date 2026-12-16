@@ -218,13 +218,22 @@ counted: `usb_fs_tx`, `manchester_tx` (edge rate past the analyzer),
 `usb_pd_bmc_tx` (the 115200-baud bridge cannot refill the FIFO in time),
 `seven_seg_mux` (11 pins, the analyzer has 8), `vga_sync` (exact 15 MHz tick
 counts), `pwm_out` (one analyzer sample is 2.5-5% of its period; the check
-needs ±1.5%). These are covered by the model and gate-level runs. `spdif_tx`
+needs ±1.5%), `rs485_tx` and `modbus_tx` (their second burst is pushed while
+the chip runs, and the bridge streams words to the FPGA ~110 µs apart, slower
+than one 87 µs byte at 115200 baud, so the line goes idle mid-burst). These are covered by the model and gate-level runs. `spdif_tx`
 needs `--rate 24000000` (6 MHz BMC cells: 2 samples per cell at 12 MHz).
+
+Bench facts the harness handles, measured on the 16 Dec captures: fx2lafw
+returns ~22 junk samples past the count asked for (dropped); until enable the
+pins hold the previous case's levels (the trace starts where the program takes
+the line); one bridge round trip is ~3.5 ms (words are pushed as many per frame
+as the FIFO takes); the uart-stacked `dmx512` decoder's annotations are mapped
+to the older decoder's words.
 
 `--dry-run` runs the same harness without a board: the model plays the board,
 with a 1-3 ms bridge delay between runs and an analyzer at `--rate` with a
-random phase and a clock up to 100 ppm off (`--seed` to repeat one). JC: 14/14 at
-12 MHz with 7 skipped, 15/15 at 24 MHz with 6 skipped.
+random phase, a clock up to 100 ppm off and the pins holding a random level
+before enable (`--seed` to repeat one).
 
 Clean decodes on the board before this harness (15 Dec 2026, JC): `ws2812`,
 `usb_ls_tx` (CRC-16), `ir_nec_tx`, `ir_rc5_tx`, `ir_rc6_tx`, `dali_tx`.
