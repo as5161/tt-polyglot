@@ -187,8 +187,7 @@ The script compares every core's RX words and FLAGS with the model and writes
 `runall_results.txt`. The committed file is the 14 Dec 2026 run (20/20 match),
 cleaned up from the console output (the script's own summary line ends with
 "(N selected)", and it marks with "(cut)" every job whose payload was cut to
-what the TX FIFOs hold; the comparison with the model is still exact). The
-next bench session should commit the raw output.
+what the TX FIFOs hold; the comparison with the model is still exact).
 
 ## Logic-analyser sweep: `la_sweep.py`
 
@@ -246,8 +245,14 @@ with a 1-3 ms bridge delay between runs and an analyzer at `--rate` with a
 random phase, a clock up to 100 ppm off and the pins holding a random level
 before enable (`--seed` to repeat one).
 
-Clean decodes on the board before this harness (15 Dec 2026, JC): `ws2812`,
-`usb_ls_tx` (CRC-16), `ir_nec_tx`, `ir_rc5_tx`, `ir_rc6_tx`, `dali_tx`.
+Results (16-17 Dec 2026, bitstream SHA-256 `2cdcad71…cc67106`), each with its
+raw console log and its captures + `MANIFEST.txt`:
+
+| Bank | Result | Log | Captures |
+|---|---|---|---|
+| JC, 24 MHz | 13/13 | `la_sweep_raw.txt` | `captures/` |
+| JB, JB3-JB4 loopback | 5/5 (SPI master modes 1-3, 16-bit, LSB-first) | `la_sweep_jb_spi_raw.txt` | `captures_jb_spi/` |
+| JB | 2/2 (`tlc5620`, `ps2_device`) | `la_sweep_jb_raw.txt` | `captures_jb/` |
 
 Every capture is kept as a sigrok session file in `fpga/basys3/captures/`
 (`<case>.sr`, all 8 pins of the bank, untrimmed), with `MANIFEST.txt` giving
