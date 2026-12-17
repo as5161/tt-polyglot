@@ -1,4 +1,4 @@
-![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/verify/badge.svg) ![](../../actions/workflows/hardcaml_equiv.yaml/badge.svg)
+![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/verify/badge.svg) ![](../../actions/workflows/netlist_lec.yaml/badge.svg) ![](../../actions/workflows/protocols.yaml/badge.svg) ![](../../actions/workflows/hardcaml_equiv.yaml/badge.svg)
 
 # Polyglot: a chip that learns protocols after it is made
 
@@ -6,35 +6,54 @@ Polyglot is an open-source, general-purpose **protocol emulator ASIC** for the
 [Jane Street Protocol Emulator competition](https://tinytapeout.com/competitions/jane-street-tt-protocol-emulator/)
 on Tiny Tapeout (IHP 130 nm CMOS5L, 8x4 tiles).
 
-It contains **no UART, no SPI, no I2C**. It has four tiny cycle-exact
-processors whose instructions are all about pins, shift registers and time.
-Every protocol is a program, so the chip can be taught protocols nobody
-planned for.
+It contains **no UART, no SPI, no I2C**. It has four small cycle-exact
+processors whose instructions are about pins, shift registers and time, and
+every protocol is a program. The idea in one line:
+
+> **A protocol is a program with a proven clock.** Every pin change lands on
+> a cycle fixed by the program text, and that is a *proven property of the
+> hardware for every possible program*, not a property of the 100 programs we
+> happened to test. Programs are written once, checked statically before they
+> run, and judged by decoders that share no code with Polyglot.
 
 ```
               ┌───────────────── Host SPI Port ───────────────────┐
  RP2350 ─SPI─►│ load SRAMs / start / step / inject / FIFOs / dbg  │
               └──┬────────────┬────────────┬────────────┬─────────┘
            ┌─────▼────┐ ┌─────▼────┐ ┌─────▼────┐ ┌─────▼────┐  each core:
-           │  core 0  │ │  core 1  │ │  core 2  │ │  core 3  │  256x24 SRAM bank,
+           │  core 0  │ │  core 1  │ │  core 2  │ │  core 3  │  256-word SRAM bank,
            │ 256w RAM │ │ 256w RAM │ │ 256w RAM │ │ 256w RAM │  X, Y, ISR, OSR,
            │ div  CRC │ │ div  CRC │ │ div  CRC │ │ div  CRC │  16.8 fractional
            │ TX⇅RX    │ │ TX⇅RX    │ │ TX⇅RX    │ │ TX⇅RX    │  divider + DPLL,
            └─────┬────┘ └─────┬────┘ └─────┬────┘ └─────┬────┘  joinable FIFOs, CRC-16/32,
                  │            │            │            │       LCU (NRZ/NRZI/Manch/BMC),
-                 ?            ?            ?            ?       side-set, open-drain
-                 └──────── 8 flags ── timer ── pin arbitration
+                 └──────── 8 flags ── timer ── pin arbitration  side-set, open-drain
                        ui[4:0]  uo[6:0]  uio[7:0] (bidirectional)
 ```
 
-## What it speaks today: 100 programs, every one checked against an outside decoder
+## Claims and evidence
+
+Every claim below links to the thing that checks it. CI runs all of it on
+every push; the board results are committed raw logs and captures.
+
+| claim | result | evidence |
+|---|---|---|
+| **Never late, for any program**: an instruction takes exactly `1 + delay` ticks and can only be held up by a WAIT, a full RX FIFO or an empty TX FIFO | proved, unbounded k-induction, instruction memory a free input | [`formal/pg_core.sby`](formal/pg_core.sby), properties in [`src/pg_core.v`](src/pg_core.v) (`ifdef FORMAL`), CI [`verify`](../../actions/workflows/verify.yaml) |
+| **The tapeout netlist is the RTL** | **7,627 / 7,627** points proved equal (all 2,329 flops paired; outputs, SRAM inputs, next state, clock, reset); 13 / 13 planted netlist bugs caught | [`tools/gl/lec/`](tools/gl/lec), CI [`netlist_lec`](../../actions/workflows/netlist_lec.yaml) after every gds run, [details](docs/verification.md#formal-equivalence-the-rtl-vs-the-tapeout-netlist) |
+| **100 protocols, each judged from outside** | **100 / 100** against `sigrok-cli` decoders, decoders written from the specs, or reactive device models | [`test/sigrok`](test/sigrok), CI [`protocols`](../../actions/workflows/protocols.yaml), [list](docs/programs.md) |
+| **Protocols it was not built for** | **8 of 8 in two rounds** drawn by a public random beacon from sealed pools, written on the frozen hardware | [`heldout/RESULTS.md`](heldout/RESULTS.md) |
+| **Every program's timing checked before it runs** | 225 / 225 `.timing` contracts on all 100 programs proved statically; 204 / 205 observed on the model, 0 disagree | [`tools/polyglot/timing.py`](tools/polyglot/timing.py), [docs/timing.md](docs/timing.md), CI [`verify`](../../actions/workflows/verify.yaml) |
+| **Signed-off silicon** | **76.6 MHz** at the slow corner (1.08 V / 125 C), 3.60 ns margin at the declared 60 MHz, DRC / LVS / antenna 0 / 0 / 0 | gds run 48688253512 (tapeout netlist `147061b`), [physical](#physical-closed-gds-librelane--ihp-sg13cmos5l-8x4-tiles) |
+| **It runs on real hardware** | Basys 3 at 60 MHz: run-all **20 / 20** (14 Dec 2026); logic-analyser sweep with the model's own decoders on the captured pins, **JC 13 / 13, JB 7 / 7** (16-17 Dec 2026) | [`fpga/basys3`](fpga/basys3), raw logs, `.sr` captures and the bitstream SHA-256 |
+| **An independent second implementation** | Hardcaml re-implementation proved equivalent to the Verilog, 7 / 7 | [`hardcaml/`](hardcaml), CI [`hardcaml_equiv`](../../actions/workflows/hardcaml_equiv.yaml) |
+
+Not claimed: any silicon measurement (nothing has been fabricated yet).
+
+## What it speaks today: 100 programs
 
 [`programs/`](programs) holds **100 protocol programs** (2,105 words in all,
-4 to 122 words each). Every one is run on the cycle-accurate model and checked
-by something that shares no code with it: a **sigrok-cli** decoder, an
-**independent decoder written from the spec**, or a **reactive device model**
-(EEPROM, PHY, SD card, JTAG TAP, PS/2 keyboard...) that answers on the pins and
-checks the timing. Full list with sizes and checkers: [docs/programs.md](docs/programs.md).
+4 to 122 words each), plus the held-out programs in [`heldout/`](heldout).
+Full list with sizes and checkers: [docs/programs.md](docs/programs.md).
 
 | family | programs |
 |---|---|
@@ -47,125 +66,74 @@ checks the timing. Full list with sizes and checkers: [docs/programs.md](docs/pr
 | infrared, remotes, time codes (10) | NEC TX/RX, RC-5 TX/RX (Manchester in the line-coding unit), RC-6, Sony SIRC TX/RX, PT2262 433 MHz, DCF77, Morse (computed-jump element table) |
 | motion, PWM, measurement (8) | PWM out, PWM capture (+-1 cycle), servo (20.000 ms exact), RC PPM, step/dir, quadrature encoder TX and **4x decoder (jump table)**, logic-analyser edge capture |
 
-Four cores run concurrently on independent 256-word SRAM banks (1,024 words
-total). Both `i2c_target` (79 words) and `usb_ls_rx` (49 words) fit comfortably
-in a single core's bank, and the test suite runs all four cores simultaneously
-(including a 256-word Page 0 <-> Page 1 crossing test).
+## The architecture, and how it differs
 
-## What makes the architecture different
+Four cores run at once, each from its own 256-word SRAM bank (1,024
+instructions in all). Each core has:
 
-- **A hard timing contract**: every instruction takes exactly `1 + delay`
-  ticks. Stalls change nothing but side-set pins. These properties are
-  **formally proven** (unbounded k-induction), not just simulated.
-- **Per-core SRAM banks**: 4 cores (`AW=8`), each with its own 256 x 24-bit
-  instruction bank in an IHP `256x32` SRAM macro (`0x400 + 0x100*core`).
-- **Free side-set**: up to 3 pins change in parallel with any instruction,
-  with a per-instruction enable bit so no delay bits are sacrificed.
-- **Open-drain mode**: I2C, SMBus and 1-Wire with no extra instructions.
-- **`wait match`**: wait for a multi-pin pattern (`(pins & Y) == X`), for
-  example USB SE0, I2C START/STOP, or SPI `{CS_n, SCK}`, in one instruction.
-- **Serial CRC-16/32 engine per core** with programmable 16- or 32-bit
-  polynomial (`POLY` + `POLY_HI`), fed for free by 1-bit shifts (Ethernet
-  CRC-32, USB-PD, Modbus, USB, CCITT, SMBus PEC, 1-Wire, CRC-5).
-- **Universal PHY Line Coding Unit (LCU)** per core: hardware NRZ, NRZI,
-  Manchester (Thomas / IEEE 802.3), and BMC (USB-PD / S/PDIF) on 1-bit
-  pin shifts, with programmable bit-stuffing/unstuffing (1..7) and
-  differential `{!b, b}` output.
-- **Fractional clock divider** (16.8): exact non-integer bit rates (`.clkdiv 12.5` for DShot600, `.clkdiv 4.5`).
-- **Edge-sync DPLL**: the divider re-phases on a `JMP_PIN` edge, so a receiver tracks the sender's clock.
-- **Joinable FIFOs**: 4+4, 8-deep TX or 8-deep RX from the same storage (a mode change empties them, never exposes stale words).
-- **Internal loopback** (`R_LOOP`): cores talk to each other over pins 0-7 without external wires (used by the self-tests).
-- **`pgasm --check-timing`**: static control-flow + cycle analysis of a program before it touches silicon.
-- **Right-justified pushes**: bytes arrive as bytes, whatever the shift direction.
-- **`mov pins, !pins`**: one-instruction NRZI / toggle encoding.
+- **A hard timing contract**: `1 + delay` ticks per instruction, stalls only
+  on the program's own synchronisation points (proved, see above).
+- **Free side-set** on up to 3 pins with any instruction, **open-drain mode**
+  (I2C, SMBus, 1-Wire with no extra instructions), and **`wait match`** on a
+  multi-pin pattern (`(pins & Y) == X`: USB SE0, I2C START/STOP, SPI
+  `{CS_n, SCK}`) in one instruction.
+- **Bit-level work in hardware**: a 16/32-bit serial CRC with programmable
+  polynomial, fed for free by the shifts (Ethernet CRC-32, USB, Modbus, CAN,
+  SMBus PEC, 1-Wire, CRC-5); a **line-coding unit** doing NRZ, NRZI,
+  Manchester and BMC, programmable bit-stuffing/unstuffing (1..7) and
+  differential drive.
+- **Clocking**: a 16.8 fractional divider (exact non-integer bit rates, e.g.
+  `.clkdiv 12.5` for DShot600) and an edge-sync DPLL so receivers track the
+  sender.
+- **FIFOs** joinable as 4+4, 8-deep TX or 8-deep RX; right-justified pushes;
+  internal core-to-core loopback; 8 inter-core flags and a shared timer.
 - **On-silicon debugger**: stop, single-step, inject any instruction, read
-  X/Y/CRC/PC.
-- **Glitch-free host FIFO reads**: a word is consumed only after it has been
-  completely clocked out.
+  X/Y/CRC/PC over the host SPI port.
+
+**Compared with the RP2040 PIO**, which inspired it: PIO's four state machines
+share 32 instructions; Polyglot's cores have 256 each. PIO has no CRC, no
+line coding, no fractional-rate DPLL and no multi-pin `wait match`, so USB,
+CAN, Ethernet, BMC and HDLC need a CPU beside it; on Polyglot each runs alone
+on one core. **Compared with the other multi-core entries**, Polyglot runs four
+cores (not three or a time-shared barrel), each with its own line-coding unit
+and 32-bit CRC, and closes at 76.6 MHz worst case.
 
 ## Verification (details: [docs/verification.md](docs/verification.md))
 
 | layer | result |
 |---|---|
-| lock-step co-simulation, RTL vs golden model, random programs + host traffic + pins, ~55 fields/cycle | **2.5 M cycles, 0 mismatches**, 55/55 opcode bins |
-| mutation testing of the checker (`test/cosim/mutate.py`, CI) | **42/42** injected RTL bugs caught; a mutant whose pattern no longer matches the RTL now fails the job instead of being skipped |
-| RTL-vs-RTL formal equivalence (yosys `equiv_*`, SymbiYosys) | every v2.2 timing rewrite of the core **proven equivalent** to the previous core (both fetch modes, all outputs and next-state functions); the v2.3 pin-state retiming **proven** cycle-exact against the shared pin register it replaces (k-induction) |
-| formal (SymbiYosys + Z3, unbounded) | timing contract, FIFO and SPI invariants **proven** (and found a latent SPI bug) |
-| protocol tests through the real SPI port (cocotb, RTL) | **19/19** (includes USB-LS TX->RX loopback, CAN TX, 4-core + 256w page crossing, fractional `clkdiv`, DPLL, FIFO join and FIFO-join-clears, `R_LOOP` UART showcase) |
-| protocol device-model suite (golden model) | **25/25** (1-Wire, SPI target, I2C target, USB-LS RX, USB 1.1 FS 12 Mbit/s enumeration, CAN 2.0A TX/RX, CAN 2.0B Extended & CAN FD BRS, 4-core simultaneous, SWD vs ADIv5 SW-DP, DShot600, DMX512, LIN, NEC IR, MIDI, edge capture, learn-and-replay synthesis, MIL-STD-1553B RT, 10BASE-T 10 Mbit/s TX + CRC-32, USB-PD 300 kbit/s BMC, S/PDIF 3 Mbit/s BMC, Basys 3 I2C, UART, SPI and four-core benches, `.timing` proofs; all new v3.0 suites include independent decoders and kill 100% of injected program mutants) |
-| same cocotb suite on the IHP gate-level netlist | passing on CI (`gl_test`) |
-| RTL vs the post-PnR netlist, random lock-step through the SPI port (24 pins + 1,430 named register bits every cycle) | **6.4 M cycles, 0 mismatches** on CI (`gl_lockstep.yaml`, 32 seeds incl. FIFO stress and mid-run resets); a seed with no activity, or fewer compared bits than the floor after exclusions, now fails. This is simulation, not a formal netlist proof (see [open items](docs/verification.md#open-items)) |
-| Hardcaml (HC-1) vs Verilog RTL formal equivalence (Yosys `equiv_induct`) | **7/7** sequential equivalence proofs passing on CI (`hardcaml_equiv.yaml`) across core, cluster, FIFO, SPI, and top-level hierarchy |
-| `.timing` contracts, static (`pgasm --check-timing --require-pass --require-contract`) | **all 100 programs** carry contracts: **225 / 225 proven** (PASS), none UNKNOWN; CI fails on any contract that is not proven or any program without one |
-| the same contracts against the cycle-accurate model under every protocol case (`PG_TIMING_XCHECK=1 test/sigrok/runner.py`) | **204 of the 205** contracts of the 94 programs run on the shared bench observed (646,796 intervals, counted in the core's own ticks), **0** disagreeing with the static analysis; a planted off-by-one in the analyser is caught |
-| held-out round: 4 protocols drawn by a public random beacon from a pool sealed beforehand ([`heldout/`](heldout/RESULTS.md)) | **4 / 4 fit** on the frozen hardware (SAE J2716 SENT, Atmel PDI with LDCS read-back, Sega Maple Bus, Commodore IEC with EOI), each judged by sigrok or an independent decoder plus a device model, each with a negative control; found two bugs in sigrok's `avr_pdi` decoder, none in Polyglot |
-| 100 programs vs sigrok-cli decoders, independent decoders and device models (`test/sigrok`) | **100/100** on CI (`protocols.yaml`); mutation: **81 %** of 746 semantic mutants killed (65 % of 1,098 with one-tick delay mutants, most of which stay within protocol tolerance); the bench's idle fast-forward is cross-checked bit-exact against single-stepping |
+| RTL vs the tapeout netlist, formal (`tools/gl/lec`, CI `netlist_lec` after every gds run) | **7,627 / 7,627** points proved equal, every one of the 2,329 flops paired; 13 / 13 planted netlist bugs caught |
+| formal properties (SymbiYosys + Z3, unbounded k-induction) | never-late timing contract for any program, FIFO, SPI and pin-retiming invariants **proved** (and found a latent SPI bug) |
+| RTL-vs-RTL formal equivalence (Yosys `equiv_*`) | every timing rewrite of the core **proved** equivalent to the core it replaced |
+| Hardcaml (HC-1) vs Verilog RTL | **7/7** sequential equivalence proofs |
+| 100 programs vs sigrok-cli, independent decoders and device models (`test/sigrok`) | **100/100** on CI; mutation: **81 %** of 746 semantic program mutants killed; the bench's idle fast-forward is cross-checked bit-exact against single-stepping |
+| `.timing` contracts, static (`--require-pass --require-contract`) | **225 / 225 proved**, none UNKNOWN; cross-checked on the model: 646,796 intervals, 0 disagree |
+| held-out protocols ([`heldout/`](heldout/RESULTS.md)) | **8 of 8 in two rounds**, each with a negative control; found two bugs in sigrok's `avr_pdi` decoder, none in Polyglot |
+| lock-step co-simulation, RTL vs golden model, random programs + host traffic + pins | **2.5 M cycles, 0 mismatches**, 55/55 opcode bins; **42/42** injected RTL bugs caught |
+| RTL vs the post-PnR netlist, random lock-step through the SPI port | **6.4 M cycles, 0 mismatches** (32 seeds incl. FIFO stress and mid-run resets) |
+| protocol tests through the real SPI port (cocotb) on the RTL and on the gate-level netlist | **19/19** on both; device-model suite **25/25** |
+| Basys 3 FPGA at 60 MHz (`fpga/basys3`) | run-all **20/20**; logic-analyser sweep **JC 13/13, JB 7/7** (raw logs, captures, bitstream hash); 13 cases not measurable on that bench, with reasons |
 | Verilator `-Wall` lint | clean |
-| Basys 3 FPGA hardware-in-the-loop (`fpga/basys3`) | **20/20** automated multi-core jobs passing over ESP32 SPI bridge (`runall_results.txt`), plus live `fx2lafw` logic-analyzer captures on Pmod `JC` decoded by `sigrok-cli` (`ws2812`, `usb_ls_tx` w/ CRC-16, `ir_nec_tx`, `ir_rc5_tx`, `ir_rc6_tx`, `dali_tx`) |
 
 ## Physical (closed GDS, LibreLane + IHP SG13CMOS5L, 8x4 tiles)
 
-Moving from a shared flop-based IMEM (v1) to four dedicated IHP `256x32` SRAM
-macros (v2) eliminated 768 instruction flops and their shared read muxes,
-allowing 4 cores with 1,024 total instruction words to close cleanly on an 8x4
-tile. The v2.1 features pushed routing over the edge (Metal3 72 %, 77 global-
-routing overflows); area-oriented synthesis (`SYNTH_STRATEGY "AREA 0"`, no ABC
-fanout buffering) plus a 6 ns post-CTS setup-repair margin brought it back to
-Metal3 50 % and 2 overflows, with 27 % less wire. Timing repair on the
-global-routing parasitics (`RUN_POST_GRT_RESIZER_TIMING`, off by default in
-LibreLane) then won back the ~3 ns that real wires cost after CTS: slow-corner
-setup slack +2.76 -> +5.63 ns and 50x more fast-corner hold margin, at +0.7 %
-area, in a 54 min flow.
+The tapeout netlist is main `147061b` (v3.3), gds run 48688253512. How it got
+from 51.6 to 76.6 MHz (SRAM banks, predecode stored in the SRAM, pin-path
+retiming, routing fixes) is in [docs/physical.md](docs/physical.md).
 
-v2.2 then went after the clock itself. Most worst paths start at an SRAM
-output (5.5 ns clock-to-output at the slow corner) and end in a register, so
-the decode that sat between them was moved *into the SRAM*: the spare bits
-[31:24] of every bank word now hold a predecode of the instruction (shift
-amount and one-hot opcode class), written by the host interface, and the core
-was restructured so that configuration-only terms (pin windows, autopush
-thresholds) are computed before the late instruction bits arrive. Each
-rewrite is proven formally equivalent to the core it replaces. With the flow
-then asked for the real target (`CLOCK_PERIOD` 14.29 ns, small repair
-margins), the worst case went from 19.37 ns to **14.20 ns: 51.6 -> 70.4 MHz
-at 1.08 V / 125 C**, for +5.7 % cells.
-
-v2.3 removed the next wall. At 75 MHz every failing path still ran from an
-SRAM output, through that core's OUT/SET logic, across the die into the one
-shared pin register that merges the four cores' pin writes (the SRAMs sit up
-to 1.3 mm apart). Each core's writes are now registered next to the core, and
-the pin state is formed from those registers and the previous state, so the
-pins change on exactly the same cycles as before (proven by k-induction, and
-checked against the golden model every cycle). On the same 75 MHz probe the
-post-routing slack went from -1.26 to -0.48 ns and the hold-fix buffers from
-2,133 to 15; the worst case is now **13.63 ns: 73.4 MHz at 1.08 V / 125 C**.
-
-v3.0 added the per-core **Universal PHY Line Coding Unit (LCU)** (NRZ, NRZI,
-Manchester, BMC, programmable bit-stuffing/unstuffing, and differential drive)
-plus **32-bit CRC** support (`CRC_WIDE`, `POLY_HI`, `CRC_HI`) while keeping
-timing closed at `13.70 ns`: slow-corner worst path **13.60 ns (73.5 MHz at
-1.08 V / 125 C)** with zero DRC, LVS, antenna, setup, hold, or max-cap
-violations.
-
-v3.2 (toolchain move to LibreLane 3.1.0.dev8) first cost 0.07 ns at 13.70 ns (-0.069 ns, 4 endpoints). Setting `MAX_TRANSITION_CONSTRAINT` to 0.75 ns forced the resizer to fix the 1.84 ns-slew nets on the SRAM-to-OUT-shifter path, and timing closed at 13.33 ns, but with only +0.009 ns of fast-corner hold. Raising `GRT_RESIZER_HOLD_SLACK_MARGIN` to 0.1 gave the v3.2 sign-off: worst path 13.255 ns (75.4 MHz at 1.08 V / 125 C), setup slack +0.075 ns (slow corner), hold slack +0.067 ns (fast corner), run 47967566155.
-
-The **tapeout netlist** is main `147061b` (v3.3: same constraints, LibreLane 3.1.0rc1 from the TT action, and a one-line declaration-order fix in `pg_cluster.v`), gds run 48688253512: worst path **13.063 ns (76.6 MHz at 1.08 V / 125 C)**, setup slack **+0.267 ns** (slow) / +5.193 ns (typ), hold slack **+0.069 ns** (fast) / +0.248 / +0.532 ns (typ / slow), 0 setup or hold violations in any corner, DRC / LVS / antenna **0 / 0 / 0**, 34,418 standard cells + 4 SRAM macros, 19.7 mW (typ), `gl_test`, `precheck` and the RTL-vs-netlist lock-step (`gl_lockstep`, run 48709498902) green.
-
-| metric | post-PnR result (v3.3 tapeout netlist, main `147061b`, gds run 48688253512, LibreLane 3.1.0rc1) |
+| metric | tapeout netlist (LibreLane 3.1.0rc1) |
 |---|---|
 | DRC / LVS / antenna violations | **0 / 0 / 0** (308 antenna cells, 82 diodes) |
-| standard cells + macros | 34,418 cells + 4 SRAM macros (`55.6%` utilization, `46.9%` stdcell, 2,329 sequential) |
-| setup slack @ 13.33 ns (slow 1.08 V / 125 C) | **+0.267 ns**: the worst path needs 13.063 ns (**76.6 MHz** worst case; typ 1.20 V / 25 C: **+5.193 ns**; fast: +8.022 ns) |
+| standard cells + macros | 34,418 cells + 4 SRAM macros (`55.6%` utilization, `46.9%` stdcell, 2,329 flops) |
+| setup slack at 13.33 ns (slow 1.08 V / 125 C) | **+0.267 ns**: the worst path needs 13.063 ns (**76.6 MHz** worst case; typ 1.20 V / 25 C: **+5.193 ns**; fast: +8.022 ns) |
 | hold slack (fast / typ / slow) | **+0.069** / **+0.248** / **+0.532 ns** (0 hold violations) |
-| max-cap / max-slew / max-fanout violations | **0** / **8** slow, 1 typ, 1 fast / **1** (a reported, not failing, check: Tiny Tapeout does not count them) |
-| total power (typ, at the 75 MHz sign-off clock) | **19.7 mW** |
-| waived checks, disclosed | 424 power-grid connectivity reports (276 VPWR, 148 VGND) from OpenROAD's PSM, which does not see the SRAM supply stripes added by `Project.ExtendPowerStripes` (`ERROR_ON_PDN_VIOLATIONS: 0`; the SRAM supplies are proven connected by LVS and the precheck); 188 Magic "illegal overlap" reports at the SRAM macro boundaries (`ERROR_ON_ILLEGAL_OVERLAPS: 0`; KLayout DRC is clean); 1 disconnected pin (not critical) |
+| max-cap / max-slew / max-fanout | **0** / **8** slow, 1 typ, 1 fast / **1** (reported, not failing, in Tiny Tapeout) |
+| total power (typ, 75 MHz sign-off clock) | **19.7 mW** |
+| waived, disclosed | 424 power-grid reports from OpenROAD's PSM, which does not see the SRAM supply stripes (LVS and the precheck prove them connected); 188 Magic "illegal overlap" reports at the SRAM edges (KLayout DRC is clean); 1 disconnected, non-critical pin |
 
-Clock: `info.yaml` declares **60 MHz**, the board clock Tiny Tapeout has
-confirmed, which leaves **3.60 ns** of setup margin at the slow corner (the
-tapeout netlist closes at 76.6 MHz). The example programs quote `clkdiv` values for 60 MHz.
-
-See [docs/verification.md](docs/verification.md) for the full routing and
-signal-integrity closure history.
+Clock: `info.yaml` declares **60 MHz**, the board clock, which leaves
+**3.60 ns** of setup margin at the slow corner. The example programs quote
+`clkdiv` values for 60 MHz.
 
 ## Quick start
 
@@ -173,27 +141,29 @@ signal-integrity closure history.
 pip install cocotb pytest                          # + iverilog
 cd tools
 python -m polyglot.asm ../programs/uart_tx.pga     # listing
+python -m polyglot.asm ../programs/uart_tx.pga --check-timing   # prove its .timing contracts
 python -m polyglot.run ../programs/uart_tx.pga --push 0x48,0x69 --vcd uart.vcd   # simulate, no hardware
 cd ../test && make                                 # 19 cocotb protocol tests on the RTL
-python3 cosim/run_cosim.py --seeds 50 --cov        # co-simulation
+python3 sigrok/runner.py                           # all 100 programs vs their outside judges
 ```
 
-On the demo board: `firmware/polyglot_mp.py` (MicroPython, RP2350).
+On the demo board: `firmware/polyglot_mp.py` (MicroPython, RP2350). Writing
+a new protocol: [docs/programming.md](docs/programming.md).
 
 ## Repository
 
 | path | contents |
 |---|---|
 | `src/` | RTL: `pg_core.v` (core), `pg_cluster.v` (banks, FIFOs, pins, registers), `pg_bank.v` (SRAM bank), `pg_host_spi.v`, `pg_fifo.v` (`pg_fifo` and the joinable `pg_fifo_pair`), `project.v` (top) |
-| `hardcaml/` | Independent Hardcaml (HC-1) RTL implementation proven cycle-for-cycle equivalent to `src/` |
+| `programs/`, `heldout/` | 100 protocol programs ([list](docs/programs.md)); held-out rounds (sealed pools, draws, programs, results) |
+| `tools/polyglot/` | assembler (`asm.py`), static timing checker (`timing.py`), cycle-accurate golden model (`sim.py`), simulator CLI (`run.py`), host driver (`host.py`), FPGA run-all |
+| `tools/gl/` | netlist equivalence (`lec/`), RTL-vs-netlist lock-step (`lockstep.py`), gate-level helpers |
+| `test/` | cocotb protocol tests, `sigrok/` outside-judge suite, `proto/` device models, `cosim/` co-simulation and mutation testing |
+| `formal/` | SymbiYosys property proofs, Hardcaml equivalence (`hc_equiv.ys`) |
+| `hardcaml/` | independent Hardcaml (HC-1) implementation, proved equivalent to `src/` |
+| `fpga/basys3/` | Basys 3 top, ESP32 bridge, logic-analyser sweep, committed board results |
 | `librelane_plugin_polyglot.py`, `flow/`, `src/pdn_cfg.tcl` | SRAM power-stripe and pin-diode flow steps, adapted (Apache-2.0) from kdp1965/ihp-um-janestreet-prism via josusanmartin/wirelingo |
-| `tools/polyglot/` | assembler (`asm.py`), static timing checker (`timing.py`, `--check-timing`), cycle-accurate golden model (`sim.py`), simulator CLI (`run.py`), host driver (`host.py`) |
-| `programs/` | 100 protocol programs ([list](docs/programs.md)) |
-| `test/` | cocotb protocol tests, `proto/` device-model tests, `cosim/` co-simulation and mutation testing |
-| `formal/` | SymbiYosys property proofs and Yosys Hardcaml HC-1 sequential equivalence (`hc_equiv.ys`) |
-| `synth/`, `tools/gl/` | area / netlist / timing estimation, gate-level model helper, RTL-vs-netlist random lock-step (`lockstep.py`) |
-| `firmware/` | RP2350 MicroPython host driver |
-| `docs/` | [ISA](docs/isa.md), [registers & SPI](docs/registers.md), [writing a new protocol](docs/programming.md), [competition write-up](docs/writeup.md), [verification write-up](docs/verification.md), [datasheet](docs/info.md) |
+| `docs/` | [ISA](docs/isa.md), [registers & SPI](docs/registers.md), [writing a protocol](docs/programming.md), [write-up](docs/writeup.md), [verification](docs/verification.md), [timing contracts](docs/timing.md), [physical](docs/physical.md), [datasheet](docs/info.md) |
 
 ## Pinout
 
