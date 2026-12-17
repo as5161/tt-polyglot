@@ -403,6 +403,15 @@ device models for the PDI target and an IEC listener, each case with a
 negative control. The round found two bugs in sigrok's `avr_pdi` decoder and
 none in Polyglot. [Results](../heldout/RESULTS.md); `python3 heldout/run.py`.
 
+## 9. On the FPGA (Basys 3, 60 MHz)
+
+- **Run-all, 14 Dec 2026: 20/20** board jobs match the golden model
+  (`fpga/basys3/runall_results.txt`).
+- **Logic-analyser sweep, 16-17 Dec 2026** (fx2lafw, 24 MHz, the model's own
+  sigrok decoders and checkers on the captured pins): Pmod JC 13/13, Pmod JB
+  7/7, with raw logs, `.sr` captures and the bitstream SHA-256 in
+  `fpga/basys3/` ([details](../fpga/basys3/README.md)).
+
 ## Open items
 
 - **No formal proof that the post-PnR netlist equals the RTL.** The evidence
@@ -415,9 +424,6 @@ none in Polyglot. [Results](../heldout/RESULTS.md); `python3 heldout/run.py`.
   exhaustive BMC found no difference in the first 40 cycles after reset,
   which is too short to reach a programmed core. Rivals that claim
   netlist equivalence (Escapement, Wirelingo, Nuntius) do have it.
-- The FPGA run-all log (`fpga/basys3/runall_results.txt`) is a cleaned copy
-  of the console output; the next bench session should commit the raw log and
-  the logic-analyser captures with the bitstream hash.
 - Nothing has been fabricated: every result is simulation, proof or analysis.
 
 ## Physical evolution and closed-GDS results
