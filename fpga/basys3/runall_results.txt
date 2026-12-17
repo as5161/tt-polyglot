@@ -1,21 +1,46 @@
-﻿2026-12-14 02:05  20/20 board jobs match the golden model
-PASS ps2_host#1
-PASS uart_rx
-PASS modbus_rx
-PASS uart_rx_parity#1
-PASS uart_rx_parity#2
-PASS uart_rx_autobaud#1
-PASS uart_rx_autobaud#2
-PASS uart_rx_autobaud#3
-PASS dmx512_rx
-PASS dali_rx
-PASS sbus_rx#1
-PASS uart_rx_9bit
-PASS midi_rx (cut)
-PASS i2c_master
-PASS i2c_target
-PASS mil1553_bc (cut)
-PASS i2s_tx (cut)
-PASS i2s_rx (cut)
-PASS spi_master
-PASS spi_target
+2026-12-15 23:45  0/20 board jobs match the golden model (20 selected)
+FAIL ps2_host#1
+    !! core 1 RX got [] want ['0x1c', '0xf0', '0x1c', '0x5a']
+FAIL uart_rx (cut)
+    !! core 1 RX got [] want ['0x48', '0x69', '0x0', '0xff']
+FAIL modbus_rx (cut)
+    !! core 1 RX got [] want ['0x11', '0x3', '0x0', '0x6b']
+FAIL uart_rx_parity#1 (cut)
+    !! core 1 RX got [] want ['0x48', '0x69', '0x0', '0xff']
+FAIL uart_rx_parity#2 (cut)
+    !! core 1 RX got [] want ['0x48', '0x69', '0x0', '0xff']
+    !! FLAGS got 0x00 want 0x02
+FAIL uart_rx_autobaud#1 (cut)
+    !! core 1 RX got [] want ['0x103', '0x48', '0x69', '0x0']
+FAIL uart_rx_autobaud#2 (cut)
+    !! core 1 RX got [] want ['0x207', '0x48', '0x69', '0x0']
+FAIL uart_rx_autobaud#3 (cut)
+    !! core 1 RX got [] want ['0xc33', '0x48', '0x69', '0x0']
+FAIL dmx512_rx (cut)
+    !! core 1 RX got [] want ['0x100', '0x11', '0x80', '0xff']
+FAIL dali_rx
+    !! core 1 RX got [] want ['0xfe80', '0x105', '0xa3c7']
+FAIL sbus_rx#1 (cut)
+    !! core 1 RX got [] want ['0xf', '0xac', '0x0', '0xdf']
+FAIL uart_rx_9bit (cut)
+    !! core 1 RX got [] want ['0x22']
+FAIL midi_rx (cut)
+    !! core 1 RX got [] want ['0x90', '0x3c', '0x64', '0xb0']
+FAIL i2c_master
+    !! core 0 RX got [] want ['0x108', '0x1bc', '0x10a', '0xb5']
+    !! core 1 RX got [] want ['0xde']
+FAIL i2c_target
+    !! core 0 RX got ['0x0'] want ['0x108', '0x1bc', '0x10a', '0xb5']
+    !! core 1 RX got [] want ['0xde']
+FAIL mil1553_bc (cut)
+    !! core 0 RX got [] want ['0xffff', '0x2']
+FAIL i2s_tx (cut)
+    !! core 1 RX got [] want ['0x1234', '0xabcd', '0x7fff', '0x8000']
+FAIL i2s_rx (cut)
+    !! core 1 RX got [] want ['0x1234', '0xabcd', '0x7fff', '0x8000']
+FAIL spi_master
+    !! core 0 RX got ['0x0', '0x0', '0x0'] want ['0x5a', '0xc3', '0x81']
+    !! core 1 RX got [] want ['0xa5', '0xf', '0x3c']
+FAIL spi_target
+    !! core 0 RX got ['0xff', '0xff'] want ['0x5a', '0x3c']
+    !! core 1 RX got [] want ['0xa5', '0xf']

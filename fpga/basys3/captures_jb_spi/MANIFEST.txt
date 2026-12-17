@@ -1,0 +1,8 @@
+2026-12-16 21:52  0/5 passed on Basys 3 + fx2lafw (JB, 24 MHz); 0 not measurable on this bench
+bitstream fpga\basys3\build\polyglot_basys3.bit: 2cdcad716dd05a9587cc13fcbc9bf97cbe9b15f94d92d2cac0a9c108fcc67106
+file | case | result | sample rate | channels | sha256
+spi_master_mode1.sr | spi_master_mode1 | FAIL | 24000000 Hz | ch0=pin 0, ch1=pin 1, ch2=pin 2, ch3=pin 3 | 314e54e4d53d751ce502c5b9911b0f79a4bdd652ffe633dc392511a45d944cc5
+spi_master_mode2.sr | spi_master_mode2 | FAIL | 24000000 Hz | ch0=pin 0, ch1=pin 1, ch2=pin 2, ch3=pin 3 | b55f650ee02e672820f571c90f55269cb00a740bfa9e815e995eb6901afc379d
+spi_master_mode3.sr | spi_master_mode3 | FAIL | 24000000 Hz | ch0=pin 0, ch1=pin 1, ch2=pin 2, ch3=pin 3 | c4aec626bacdd269db341f6c7d95f47f60b7848f3a5fc086fa64bb0a6e6dacaa
+spi_master_16.sr | spi_master_16 | FAIL | 24000000 Hz | ch0=pin 0, ch1=pin 1, ch2=pin 2, ch3=pin 3 | 8314bc02bee7f30792b3ef61514f92909a5433b4d45c1c78c74e2c2c65274c80
+spi_master_lsb.sr | spi_master_lsb | FAIL | 24000000 Hz | ch0=pin 0, ch1=pin 1, ch2=pin 2, ch3=pin 3 | ec2a7467c438c5f552cacf85a1be77490a51271516de7f13693864b50d9a3375
