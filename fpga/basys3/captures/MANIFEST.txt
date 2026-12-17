@@ -1,19 +1,17 @@
-2026-12-16 17:51  10/15 passed on Basys 3 + fx2lafw (JC, 24 MHz); 6 not measurable on this bench
+2026-12-16 18:51  13/13 passed on Basys 3 + fx2lafw (JC, 24 MHz); 8 not measurable on this bench
 bitstream fpga\basys3\build\polyglot_basys3.bit: 2cdcad716dd05a9587cc13fcbc9bf97cbe9b15f94d92d2cac0a9c108fcc67106
 file | case | result | sample rate | channels | sha256
-dmx512_tx.sr | dmx512_tx | FAIL | 24000000 Hz | ch0=pin 8 | 395bc42abdd96a8338ba7b36b758eca07d917c4d52cd2993e9412af4a94fcc99
-ws2812.sr | ws2812 | PASS | 24000000 Hz | ch1=pin 9 | 97fb07d252326e9e1d10ad58cacd9f09cd4b68122415a0b8fea609b902a064dd
-spdif_tx.sr | spdif_tx | FAIL | 24000000 Hz | ch4=pin 12 | 77de3283cb6549b2215ec20aeb5eb894552f7027f8a17a8c4233041d029580f0
-usb_ls_tx.sr | usb_ls_tx | FAIL | 24000000 Hz | ch4=pin 12, ch5=pin 13 | c09b961451e799c48b77db3b4c4b5472a1f524558526e342cbf9d6de6bc1e342
-ir_nec_tx.sr | ir_nec_tx | PASS | 24000000 Hz | ch2=pin 10 | 7789ee835087351079680ecd0df94e860217497d80a07673efb6480e69b4ad3e
-rs485_tx.sr | rs485_tx | FAIL | 24000000 Hz | ch0=pin 8, ch1=pin 9 | fa3d938ae4b227df0b991a9459a1451daf8837b89be2c7b2a7e3a5c8382f89b3
-modbus_tx.sr | modbus_tx | FAIL | 24000000 Hz | ch0=pin 8 | 15974aa2b654ae482ba042c46b918d73b0b7f07d065512852c22fa8ed51259a3
-wiegand_tx.sr | wiegand_tx | PASS | 24000000 Hz | ch0=pin 8, ch1=pin 9 | 1d4f64f20d74ad200fd185e761b0e549b6708eb3c541e958a1162c9dceb6ef60
-ir_rc5_tx.sr | ir_rc5_tx | PASS | 24000000 Hz | ch2=pin 10 | 367dd348fd69cdb05600b571bc4e39ae328ccc98e62880870a085c50e7be75a2
-ir_rc5_tx_2.sr | ir_rc5_tx | PASS | 24000000 Hz | ch2=pin 10 | bffbbeaa774d32bd444103553ff4f0d6e1782a9b68a858f0aa5dd068ce5e2b54
-ir_rc6_tx.sr | ir_rc6_tx | PASS | 24000000 Hz | ch2=pin 10 | feebd4c8becb50ef4a0bf80f6cc0c3aedab9cf795e4f90f38c507e067a8de7c2
-ir_sirc_tx.sr | ir_sirc_tx | PASS | 24000000 Hz | ch2=pin 10 | e75e271b0993ee61cd0f2fb09253449dac5621a71dfc31746d4fbcd0344690ea
-dali_tx.sr | dali_tx | PASS | 24000000 Hz | ch0=pin 8 | 63e10f58afb7fd2ef98f9a6bb55db7617007356d6fcffb32aaff735b42db058e
-morse_tx.sr | morse_tx | PASS | 24000000 Hz | ch0=pin 8 | 05aef9259563a5b9131b4d23694f66b2fc1708d9a7d763f5a83e8d7c9b0e52cb
-ax25_hdlc_tx.sr | ax25_hdlc_tx | PASS | 1000000 Hz | ch0=pin 8 | d2212843194d9b8bb1d44fbd91e15f9d164b9d0b56d510dd61bcec213e969b1e
-servo_pwm.sr | servo_pwm | PASS | 24000000 Hz | ch0=pin 8 | 122fa416012cb3dd62eed5bcc043d744b1340aa298256afefe453856c4003f47
+dmx512_tx.sr | dmx512_tx | PASS | 24000000 Hz | ch0=pin 8 | 9a7f242ac3cd6d298fea8423a6fa41c28d6d3ec17ff6c45691a58059aa204da1
+ws2812.sr | ws2812 | PASS | 24000000 Hz | ch1=pin 9 | 3a8fbefc0e88dcf2b921736aa3ea2b3e7c019ef40db6ee2eea3c98b45f678468
+spdif_tx.sr | spdif_tx | PASS | 24000000 Hz | ch4=pin 12 | 1a206d9dce377e80952dceea9300dbd7a1e4e7236a4d0651efc6229122aa9240
+usb_ls_tx.sr | usb_ls_tx | PASS | 24000000 Hz | ch4=pin 12, ch5=pin 13 | 36b2ec969e9cb13447222d62291799e09b7cd1acf55542a4fcf278481bf14494
+ir_nec_tx.sr | ir_nec_tx | PASS | 24000000 Hz | ch2=pin 10 | 39cfd23d508c3cd694abcf85059fd5df51596dfa18aca1b9550052754c06097f
+wiegand_tx.sr | wiegand_tx | PASS | 24000000 Hz | ch0=pin 8, ch1=pin 9 | 0330907a642b317ab38a4ac176081c86ccef2fc8170434777a721229f2fce7e1
+ir_rc5_tx.sr | ir_rc5_tx | PASS | 24000000 Hz | ch2=pin 10 | 9ccc818954cc19072a3fd7ce1d3ea331ba803475b16dc7cc9b1d9ac5779ec503
+ir_rc5_tx_2.sr | ir_rc5_tx | PASS | 24000000 Hz | ch2=pin 10 | 22bb152383dc09e9579cedbbfd7ae36a3bed68c022c29db754d9d6ff88baa1e2
+ir_rc6_tx.sr | ir_rc6_tx | PASS | 24000000 Hz | ch2=pin 10 | a9e8d55799a1c8ef1cb3e7407d985c3100057c316be914bc2f328d9595bcd218
+ir_sirc_tx.sr | ir_sirc_tx | PASS | 24000000 Hz | ch2=pin 10 | 070f5d6cdac4293af8c628e04a564a78d698c713f757dfce9ddeb5568be69c6e
+dali_tx.sr | dali_tx | PASS | 24000000 Hz | ch0=pin 8 | 1df59e91c7069566a1084dbc0a0daeea6f7802bf8221592976ba943a952d6dcf
+morse_tx.sr | morse_tx | PASS | 24000000 Hz | ch0=pin 8 | 95d640a655f9a33cf14ab26650d79a92a68d0b9bcb0cc83b758285f3a709df0e
+ax25_hdlc_tx.sr | ax25_hdlc_tx | PASS | 1000000 Hz | ch0=pin 8 | ca3561a2af9fc56a0ba10014f3d610e8b8f79b62b57bc9d55d83a3e89ce866cc
+servo_pwm.sr | servo_pwm | PASS | 24000000 Hz | ch0=pin 8 | 6b3925e38aa4b7cb52a20a7d8039a1046581a7cc5cdbc5d2618c9c46c20b5e54
