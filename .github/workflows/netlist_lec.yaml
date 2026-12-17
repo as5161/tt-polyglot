@@ -1,0 +1,69 @@
+name: netlist_lec
+
+# Formal equivalence of the RTL and the tapeout netlist of a gds run
+# (tools/gl/lec, docs/verification.md#formal-equivalence-the-rtl-vs-the-tapeout-netlist).
+# Runs after every gds run, on that run's commit and its tt_submission netlist.
+
+on:
+  workflow_run:
+    workflows: [gds]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      gds_run:
+        description: 'gds workflow run id whose tt_submission netlist to check'
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  lec:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ github.event.workflow_run.id || inputs.gds_run }}
+    steps:
+      - name: Find the gds run's commit
+        id: run
+        run: |
+          sha=$(gh api repos/${{ github.repository }}/actions/runs/$RUN_ID --jq .head_sha)
+          echo "sha=$sha" >> $GITHUB_OUTPUT
+          echo "gds run $RUN_ID at $sha"
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.run.outputs.sha }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Tools (Yosys 0.71 = the version LibreLane synthesised with; ABC)
+        run: |
+          pip install yowasp-yosys==0.71.0.0.post1285
+          sudo apt-get update -q && sudo apt-get install -y -q yosys
+      - name: The tapeout netlist and the PDK liberty it was built with
+        run: |
+          gh run download $RUN_ID -R ${{ github.repository }} -n tt_submission -D sub
+          mkdir -p lec_in
+          cp sub/tt_submission/tt_um_polyglot.v lec_in/
+          pdk=$(python3 -c "import json; print(json.load(open('sub/tt_submission/pdk.json'))['PDK_VERSION'])")
+          echo "PDK commit $pdk"
+          git clone -q --filter=blob:none --no-checkout https://github.com/IHP-GmbH/IHP-Open-PDK.git pdk
+          lib=ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib
+          git -C pdk checkout -q $pdk -- $lib
+          cp pdk/$lib lec_in/cells.lib
+      - name: Prove the netlist equal to the RTL
+        run: |
+          set -o pipefail
+          YOSYS=yowasp-yosys ABC=yosys-abc bash tools/gl/lec/run.sh lec_in/tt_um_polyglot.v lec_in/cells.lib lec_work 2>&1 | tee lec.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: netlist_lec
+          path: |
+            lec.log
+            lec_work/*.log
+            lec_work/labels.json
+            lec_work/inverted_pairs.json

@@ -1,0 +1,387 @@
+diff --git a/heldout/run.py b/heldout/run.py
+index c196e35..32fe2ff 100644
+--- a/heldout/run.py
++++ b/heldout/run.py
+@@ -403,6 +403,382 @@ def iec():
+                               f"sigrok {sig[:20]}; inverted-bit mutant caught {neg}")
+ 
+ 
++# ==================================================================== round 2 ==
++# Drawn by drand round 6735409 from POOL2.md: #0 SWIM, #3 DSI, #12 GPIB, #9 SDI-12.
++
++# ------------------------------------------------------------------ STM8 SWIM (#0) --
++SWCLK = 7.5                                                 # cycles per SWIM clock (8 MHz)
++
++
++class SwimTarget:
++    """STM8 SWIM target side, written from ST UM0470 (low speed): after the
++    entry sequence (>= 8 host pulses longer than 100 us, then the line idle
++    for 300 us) it sends a 128-clock synchronisation low; it decodes host
++    bits by the low time (< 11 clocks = 1), frames of start + 3 command bits
++    or 8 data bits + parity, and answers each with ACK (2 low, 20 high) or,
++    on a parity error, NACK (20 low, 2 high) 22 clocks after the parity bit
++    starts.  SRST / ROTF / WOTF on a 24-bit address space; ROTF data frames
++    start with a 1 and wait for the host's ACK."""
++
++    def __init__(s, b, mem):
++        s.b, s.mem = b, dict(mem)
++        s.e = Edges(b, ["uio0"])
++        s.lows = []               # (start, end) cycles the target pulls the line low
++        s.state = "off"
++        s.long = 0
++        s.last_rise = None
++        s.fall = None
++        s.bits, s.bit_t = [], []
++        s.proto = "CMD"
++        s.acks = []               # what the target answered: (frame bits, ack)
++        s.writes = {}
++        s.host_acks = []
++        s.tx = []                 # bytes still to send (ROTF)
++        s.wait_host_ack = False
++
++    def drv(s, t):
++        return 0 if any(a <= t < b for a, b in s.lows) else 1
++
++    def next_change(s, t):
++        c = [x for a, b in s.lows for x in (a, b) if x > t]
++        if s.state == "entry" and s.last_rise is not None:
++            c.append(s.last_rise + 300 * US)
++        return min(c) if c else t + 10 ** 9
++
++    def send_bit(s, t0, bit):
++        n = 2 if bit else 20
++        s.lows.append((int(round(t0)), int(round(t0 + n * SWCLK))))
++
++    def send_frame(s, t0, v):
++        bits = [1] + [(v >> (7 - i)) & 1 for i in range(8)]
++        bits.append(sum(bits[1:]) & 1)
++        for i, bt in enumerate(bits):
++            s.send_bit(t0 + i * 22 * SWCLK, bt)
++        s.wait_host_ack = True
++
++    def __call__(s, t):
++        s.e.poll(t, lambda p, lvl, t0, cur: s.edge(lvl, t0))
++        if s.state == "entry" and s.last_rise is not None and t >= s.last_rise + 300 * US and s.e.last == [1]:
++            s.lows.append((t, int(t + 128 * SWCLK)))           # synchronisation frame
++            s.state, s.bits = "active", []
++        return {pin_n("uio0"): s.drv(t)}
++
++    def edge(s, lvl, t):
++        if lvl == 0:
++            s.fall = t
++            if s.state == "entry":
++                s.last_rise = None                             # still in the entry sequence
++            return
++        if s.fall is None:
++            return
++        dur = t - s.fall
++        if s.state in ("off", "entry"):
++            if dur > 100 * US:
++                s.long += 1
++                if s.long >= 8:
++                    s.state, s.last_rise = "entry", t
++            return
++        bit = 1 if dur < 11 * SWCLK else 0
++        if s.wait_host_ack:                                    # host ACK of our data frame
++            s.host_acks.append(bit)
++            s.wait_host_ack = False
++            if s.tx:
++                s.send_frame(s.fall + 30 * SWCLK, s.tx.pop(0))
++            else:
++                s.proto = "CMD"
++            return
++        s.bits.append(bit)
++        s.bit_t.append(s.fall)
++        n = 5 if s.proto == "CMD" else 10
++        if len(s.bits) < n:
++            return
++        bits, s.bits = s.bits, []
++        data = bits[1:-1]
++        ok = bits[0] == 0 and (sum(data) & 1) == bits[-1]
++        s.acks.append((bits, ok))
++        s.send_bit(s.bit_t[-1] + 22 * SWCLK, 1 if ok else 0)
++        s.bit_t = []
++        if not ok:
++            return
++        v = 0
++        for bt in data:
++            v = v << 1 | bt
++        if s.proto == "CMD":
++            s.cmd = v
++            s.proto = "N" if v in (1, 2) else "CMD"
++        elif s.proto == "N":
++            s.n, s.addr, s.proto = v, 0, "A1"
++        elif s.proto in ("A1", "A2", "A3"):
++            s.addr = s.addr << 8 | v
++            s.proto = {"A1": "A2", "A2": "A3", "A3": "D"}[s.proto]
++            if s.proto == "D" and s.cmd == 1:                  # ROTF: the target sends N bytes
++                s.tx = [s.mem.get(s.addr + i, 0) for i in range(s.n)]
++                s.proto = "R"
++                s.send_frame(t + 30 * SWCLK, s.tx.pop(0))
++        elif s.proto == "D":                                   # WOTF data
++            s.writes[s.addr] = v
++            s.mem[s.addr] = v
++            s.addr += 1
++            s.n -= 1
++            if s.n == 0:
++                s.proto = "CMD"
++
++
++def swim_word(entry=0, recv=0, nbits=8, v=0):
++    return entry << 12 | recv << 11 | (nbits - 1) << 8 | v
++
++
++def swim_run(patch=None):
++    b = Bench(nets=[("uio0",)])
++    tg = SwimTarget(b, {0x7F80: 0x00, 0x4800: 0x00, 0x4801: 0xFF})
++    b.stim = tg
++    b.load(0, H("swim_host.pga"), patch=patch)
++    words = [swim_word(entry=1)]
++    # WOTF 2 bytes to 0x000100: 0x5A 0xC3
++    words += [swim_word(nbits=3, v=2 << 5), swim_word(v=2), swim_word(v=0x00), swim_word(v=0x01), swim_word(v=0x00),
++              swim_word(v=0x5A), swim_word(v=0xC3)]
++    # ROTF 2 bytes from 0x000100, then ROTF 2 bytes from 0x004800 (option bytes)
++    for a in (0x000100, 0x004800):
++        words += [swim_word(nbits=3, v=1 << 5), swim_word(v=2), swim_word(v=a >> 16), swim_word(v=a >> 8 & 0xFF),
++                  swim_word(v=a & 0xFF), swim_word(recv=1), swim_word(recv=1)]
++    b.push(0, *words)
++    b.run(8 * 1000 * US, record=["uio0"], every=4)
++    ann = b.decode([("swim", "uio0")], "swim:swim=swim", "swim", srzip=True)
++    return tg, b.rx[0], ann
++
++
++@case
++def swim():
++    tg, rx, ann = swim_run()
++    rx = [r & 0xFFFF for r in rx]
++    sent = [r for r in rx if r < 2]                         # ACK bits of the host's frames
++    got = [(r >> 1) & 0xFF for r in rx if r >= 2]           # start | data | parity of the target's frames
++    ok = (tg.writes == {0x100: 0x5A, 0x101: 0xC3} and got == [0x5A, 0xC3, 0x00, 0xFF]
++          and all(a for _, a in tg.acks) and len(tg.acks) == 17 and tg.host_acks == [1] * 4
++          and all(v == 1 for v in sent) and len(sent) == 17
++          and "enter sequence" in ann and "synchronization frame" in ann
++          and ann.count("write on-the-fly") == 1 and ann.count("read on-the-fly") == 2
++          and "address 0x000100" in ann and "address 0x004800" in ann
++          and all(f"0x{v:02x}" in ann for v in (0x5A, 0xC3, 0xFF))
++          and "nack" not in ann)
++    # negative control: odd parity; the target must NACK and sigrok must show it
++    tg2, rx2, ann2 = swim_run(patch=lambda src: src.replace("mov pins, crc   [17]", "mov pins, !crc  [17]"))
++    neg = any(not a for _, a in tg2.acks) and "nack" in ann2 and 0 in [r & 0xFFFF for r in rx2]
++    return bool(ok and neg), (f"target wrote {{{', '.join(f'{k:#x}: {v:#04x}' for k, v in tg.writes.items())}}}, "
++                              f"host read {[hex(v) for v in got]}, {len(tg.acks)} host frames all ACKed {all(a for _, a in tg.acks)}, "
++                              f"sigrok: enter/sync {'enter sequence' in ann}/{'synchronization frame' in ann}, "
++                              f"WOTF {ann.count('write on-the-fly')} ROTF {ann.count('read on-the-fly')}, nack {'nack' in ann}; "
++                              f"odd-parity mutant NACKed {neg}")
++
++
++# ------------------------------------------------------------------ DSI (#3) --
++# Judged by sigrok `dsi` and by a check written from the Tridonic DSI v2.0
++# specification: idle low, one start transmission bit high (833.3 us +-10 %),
++# 8 Manchester information bits (two transmission bits, the second the inverse
++# of the first, MSB first), >= 4 stop transmission bits low, > 5 ms between frames.
++DSI_TE = 833.3e-6
++
++
++def dsi_spec(trace, sample_s):
++    """Returns (levels, errors) from the line, by the spec alone."""
++    te = DSI_TE / sample_s
++    edges = [i for i in range(1, len(trace)) if (trace[i] ^ trace[i - 1]) & 1]
++    runs = []
++    for a, b in zip([0] + edges, edges + [len(trace)]):
++        runs.append((trace[a] & 1, (b - a) / te))
++    out, errs = [], []
++    halves = []
++    for r, (lvl, n) in enumerate(runs):
++        k = round(n)
++        if lvl == 0 and (n > 4 + 6 or r == 0):                 # stop bits + pause (the trace starts idle)
++            if len(halves) == 16:                               # the last half was low: it is in this run
++                halves.append(0)
++                n -= 1
++            if halves:
++                if len(halves) != 17 or halves[0] != 1:
++                    errs.append(f"frame of {len(halves)} transmission bits")
++                else:
++                    info = halves[1:]
++                    if any(info[2 * i] == info[2 * i + 1] for i in range(8)):
++                        errs.append("Manchester violation")
++                    out.append(sum(info[2 * i] << (7 - i) for i in range(8)))
++                if (n - 4) * DSI_TE < 5e-3:
++                    errs.append("pause < 5 ms")
++            halves = []
++            continue
++        if abs(n - k) > 0.1 * k or k == 0:
++            errs.append(f"run of {n:.2f} TE")
++        halves += [lvl] * k
++    return out, errs
++
++
++def dsi_run(levels, patch=None):
++    b = Bench()
++    b.load(0, H("dsi_tx.pga"), patch=patch)
++    b.push(0, *levels)
++    b.run((len(levels) + 2) * 25 * 60 * 1000, record=["uo0"], every=600)
++    ann = b.decode([("dsi", "uo0")], "dsi:dsi=dsi", "dsi")
++    return dsi_spec(b.trace, 600 / 60e6), [int(a.split(": ")[1], 16) for a in ann if a.startswith("Data: ")]
++
++
++@case
++def dsi():
++    levels = [0x00, 0xA5, 0xFF, 0x3C, 0x80]
++    (spec, errs), sig = dsi_run(levels)
++    ok = spec == levels and not errs and sig == levels
++    # negative control: the other Manchester convention (first transmission bit = inverse)
++    (spec2, _), sig2 = dsi_run(levels, patch=lambda src: src.replace("manchester thomas", "manchester ieee"))
++    neg = spec2 != levels and sig2 != levels
++    return bool(ok and neg), (f"spec check {[hex(v) for v in spec]} errors {errs[:3]}; sigrok dsi {[hex(v) for v in sig]}; "
++                              f"inverted-Manchester mutant caught {neg}")
++
++
++# ------------------------------------------------------------------ IEEE-488 (#12) --
++class GpibListener:
++    """IEEE 488.1 acceptor handshake (AH) of one listener: NRFD on ui0, NDAC on
++    ui1 (active low).  It holds NDAC low, releases NRFD when ready; on DAV
++    asserted it pulls NRFD low, latches DIO (inverted), EOI and ATN, and
++    releases NDAC 2 us later; on DAV released it pulls NDAC low and is ready
++    again 3 us later.  It logs every handshake violation by the source:
++    DAV asserted while NRFD is low, or released while NDAC is still low."""
++
++    def __init__(s, b):
++        s.b = b
++        s.e = Edges(b, ["uo2"])
++        s.nrfd, s.ndac = 0, 0
++        s.ev = [(5 * US, "rfd")]
++        s.got, s.bad = [], []
++
++    def next_change(s, t):
++        c = [a for a, _ in s.ev if a > t]
++        return min(c) if c else t + 10 ** 9
++
++    def __call__(s, t):
++        s.e.poll(t, lambda p, lvl, t0, cur: s.dav(lvl, t0))
++        for ev in sorted(e for e in s.ev if e[0] <= t):
++            s.ev.remove(ev)
++            if ev[1] == "rfd":
++                s.nrfd = 1
++            elif ev[1] == "dac":
++                s.ndac = 1
++        return {pin_n("ui0"): s.nrfd, pin_n("ui1"): s.ndac}
++
++    def dav(s, lvl, t):
++        if lvl == 0:                                    # DAV asserted
++            if not s.nrfd:
++                s.bad.append(("DAV while NRFD", t))
++            p = s.b.pins
++            s.got.append((~p & 0xFF, not (p >> pin_n("uo0")) & 1, not (p >> pin_n("uo1")) & 1))
++            s.nrfd = 0
++            s.ev.append((t + 2 * US, "dac"))
++        else:                                           # DAV released
++            if not s.ndac and s.got:
++                s.bad.append(("DAV released before NDAC", t))
++            s.ndac = 0
++            s.ev = [e for e in s.ev if e[1] != "dac"]
++            s.ev.append((t + 3 * US, "rfd"))
++
++
++GPIB_CH = [("dio%d" % (i + 1), "uio%d" % i) for i in range(8)] + \
++    [("eoi", "uo0"), ("atn", "uo1"), ("dav", "uo2"), ("nrfd", "ui0"), ("ndac", "ui1")]
++
++
++def gpib_run(items, patch=None):
++    """items: (byte, eoi, atn)"""
++    b = Bench()
++    lis = GpibListener(b)
++    b.stim = lis
++    b.load(0, H("gpib_talker.pga"), patch=patch)
++    b.push(0, *[v | e << 8 | a << 9 for v, e, a in items])
++    b.run(4 * US)                                       # the program releases every line (out of reset all are 0)
++    b.run(len(items) * 40 * US + 50 * US, record=[p for _, p in GPIB_CH], every=6)
++    dec = "ieee488:" + ":".join(f"{n}={n}" for n, _ in GPIB_CH)
++    ann = b.decode(GPIB_CH, dec, "ieee488")
++    return lis, ann
++
++
++@case
++def gpib():
++    items = [(0x3F, 0, 1), (0x25, 0, 1), (0x40, 0, 1)]          # UNL, LAD 5, TAD 0
++    items += [(c, int(i == 2), 0) for i, c in enumerate(b"HI\n")]
++    items += [(0x5F, 0, 1)]                                       # UNT
++    lis, ann = gpib_run(items)
++    want = [(v, bool(e), bool(a)) for v, e, a in items]
++    sig = [a for a in ann if a.strip()]
++    ok = lis.got == want and not lis.bad and all(w in sig for w in ("Unlisten", "Listen 5", "Talk 0", "H", "I", "[LF]", "EOI")) \
++        and not any("nknown" in a for a in sig)
++    # negative control: DAV released without waiting for NDAC (handshake violated)
++    lis2, _ = gpib_run(items, patch=lambda src: src.replace("wait 1 pin 1     side 0", "nop              side 0 [1]"))
++    neg = bool(lis2.bad)
++    return bool(ok and neg), (f"listener got {[(hex(v), 'EOI' if e else '', 'ATN' if a else '') for v, e, a in lis.got]}, "
++                              f"violations {lis.bad[:2]}; sigrok {sig[:20]}; "
++                              f"no-NDAC-wait mutant flagged {neg}")
++
++
++# ------------------------------------------------------------------ SDI-12 (#9) --
++# Independent decoder written from SDI-12 v1.4 (sections 4.2, 7.0, 7.1):
++# negative logic, 1200 baud 7E1, break = spacing (high) >= 12 ms, then
++# marking (low) >= 8.33 ms before the first character.
++def sdi12_decode(trace, sample_s):
++    bit = (1 / 1200) / sample_s
++    v = [x & 1 for x in trace]
++    out, errs = [], []
++    i, n = 0, len(v)
++    while i < n:
++        if not v[i]:
++            i += 1
++            continue
++        j = i
++        while j < n and v[j]:
++            j += 1
++        if (j - i) * sample_s >= 12e-3:                           # break
++            k = j
++            while k < n and not v[k]:
++                k += 1
++            if (k - j) * sample_s < 8.33e-3:
++                errs.append("marking after break < 8.33 ms")
++            out.append("<break>")
++            i = k
++            continue
++        # a character: i = start bit edge (spacing = high = logic 0)
++        bits = [1 - v[min(n - 1, int(i + (m + 0.5) * bit))] for m in range(10)]
++        if bits[0] != 0:
++            errs.append("bad start")
++        data = bits[1:8]
++        c = sum(b << m for m, b in enumerate(data))
++        if (sum(data) + bits[8]) & 1:
++            errs.append(f"parity error on {chr(c)!r}")
++        if bits[9] != 1:
++            errs.append("bad stop")
++        out.append(chr(c))
++        i = int(i + 9.5 * bit)
++        while i < n and v[i]:
++            i += 1
++    return out, errs
++
++
++def sdi12_run(cmds, patch=None):
++    b = Bench()
++    b.load(0, H("sdi12_tx.pga"), patch=patch)
++    words = []
++    for cmd in cmds:
++        words += [(ord(c) << 1) | (k == 0) for k, c in enumerate(cmd)]
++    b.push(0, *words)
++    b.run(len(cmds) * 70 * 1000 * US, record=["uo0"], every=60)
++    return sdi12_decode(b.trace, 1e-6)
++
++
++@case
++def sdi12():
++    cmds = ["?!", "0I!", "0M!"]
++    out, errs = sdi12_run(cmds)
++    want = [x for c in cmds for x in ["<break>"] + list(c)]
++    ok = out == want and not errs
++    out2, errs2 = sdi12_run(cmds[:1], patch=lambda src: src.replace("mov pins, !crc", "mov pins, crc "))
++    neg = any("parity" in e for e in errs2)                          # negative control: odd parity
++    return bool(ok and neg), f"decoded {''.join(out)!r}, errors {errs[:3]}; odd-parity mutant flagged {neg}"
++
++
+ def main(argv):
+     sel = [c for c in CASES if not argv or c.__name__ in argv]
+     fails = 0
