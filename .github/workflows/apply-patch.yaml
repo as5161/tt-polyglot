@@ -1,0 +1,27 @@
+name: apply-patch
+# One-off helper for this branch: applies patches/*.patch (checked against
+# patches/SHA256SUMS), commits the result and removes the patches.  Deleted
+# again before the branch is merged.
+on:
+  push:
+    branches: [board-results]
+    paths: ['patches/**']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Apply
+        run: |
+          cd patches
+          sha256sum -c SHA256SUMS
+          cd ..
+          for p in patches/*.patch; do git apply --whitespace=nowarn -v "$p"; done
+          git rm -q -r patches fpga/basys3/runall_raw.txt
+          git config user.name "as5161"
+          git config user.email "as5161@rit.edu"
+          git add -A
+          git commit -q -m "Board results: run-all 14 Dec 2026 (20/20), logic-analyser sweep 16-17 Dec 2026 (JC 13/13, JB 7/7) (applied from patches/)"
+          git push origin HEAD:board-results

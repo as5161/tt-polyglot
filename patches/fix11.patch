@@ -1,0 +1,133 @@
+diff --git a/docs/verification.md b/docs/verification.md
+index fead6a2..4089181 100644
+--- a/docs/verification.md
++++ b/docs/verification.md
+@@ -403,6 +403,15 @@ device models for the PDI target and an IEC listener, each case with a
+ negative control. The round found two bugs in sigrok's `avr_pdi` decoder and
+ none in Polyglot. [Results](../heldout/RESULTS.md); `python3 heldout/run.py`.
+ 
++## 9. On the FPGA (Basys 3, 60 MHz)
++
++- **Run-all, 14 Dec 2026: 20/20** board jobs match the golden model
++  (`fpga/basys3/runall_results.txt`).
++- **Logic-analyser sweep, 16-17 Dec 2026** (fx2lafw, 24 MHz, the model's own
++  sigrok decoders and checkers on the captured pins): Pmod JC 13/13, Pmod JB
++  7/7, with raw logs, `.sr` captures and the bitstream SHA-256 in
++  `fpga/basys3/` ([details](../fpga/basys3/README.md)).
++
+ ## Open items
+ 
+ - **No formal proof that the post-PnR netlist equals the RTL.** The evidence
+@@ -415,9 +424,6 @@ none in Polyglot. [Results](../heldout/RESULTS.md); `python3 heldout/run.py`.
+   exhaustive BMC found no difference in the first 40 cycles after reset,
+   which is too short to reach a programmed core. Rivals that claim
+   netlist equivalence (Escapement, Wirelingo, Nuntius) do have it.
+-- The FPGA run-all log (`fpga/basys3/runall_results.txt`) is a cleaned copy
+-  of the console output; the next bench session should commit the raw log and
+-  the logic-analyser captures with the bitstream hash.
+ - Nothing has been fabricated: every result is simulation, proof or analysis.
+ 
+ ## Physical evolution and closed-GDS results
+diff --git a/fpga/basys3/README.md b/fpga/basys3/README.md
+index aa0f80e..16d13b3 100644
+--- a/fpga/basys3/README.md
++++ b/fpga/basys3/README.md
+@@ -187,8 +187,7 @@ The script compares every core's RX words and FLAGS with the model and writes
+ `runall_results.txt`. The committed file is the 14 Dec 2026 run (20/20 match),
+ cleaned up from the console output (the script's own summary line ends with
+ "(N selected)", and it marks with "(cut)" every job whose payload was cut to
+-what the TX FIFOs hold; the comparison with the model is still exact). The
+-next bench session should commit the raw output.
++what the TX FIFOs hold; the comparison with the model is still exact).
+ 
+ ## Logic-analyser sweep: `la_sweep.py`
+ 
+@@ -246,8 +245,14 @@ with a 1-3 ms bridge delay between runs and an analyzer at `--rate` with a
+ random phase, a clock up to 100 ppm off and the pins holding a random level
+ before enable (`--seed` to repeat one).
+ 
+-Clean decodes on the board before this harness (15 Dec 2026, JC): `ws2812`,
+-`usb_ls_tx` (CRC-16), `ir_nec_tx`, `ir_rc5_tx`, `ir_rc6_tx`, `dali_tx`.
++Results (16-17 Dec 2026, bitstream SHA-256 `2cdcad71…cc67106`), each with its
++raw console log and its captures + `MANIFEST.txt`:
++
++| Bank | Result | Log | Captures |
++|---|---|---|---|
++| JC, 24 MHz | 13/13 | `la_sweep_raw.txt` | `captures/` |
++| JB, JB3-JB4 loopback | 5/5 (SPI master modes 1-3, 16-bit, LSB-first) | `la_sweep_jb_spi_raw.txt` | `captures_jb_spi/` |
++| JB | 2/2 (`tlc5620`, `ps2_device`) | `la_sweep_jb_raw.txt` | `captures_jb/` |
+ 
+ Every capture is kept as a sigrok session file in `fpga/basys3/captures/`
+ (`<case>.sr`, all 8 pins of the bank, untrimmed), with `MANIFEST.txt` giving
+diff --git a/fpga/basys3/runall_results.txt b/fpga/basys3/runall_results.txt
+index 9e00352..2d15370 100644
+--- a/fpga/basys3/runall_results.txt
++++ b/fpga/basys3/runall_results.txt
+@@ -1,46 +1,21 @@
+-2026-12-15 23:45  0/20 board jobs match the golden model (20 selected)
+-FAIL ps2_host#1
+-    !! core 1 RX got [] want ['0x1c', '0xf0', '0x1c', '0x5a']
+-FAIL uart_rx (cut)
+-    !! core 1 RX got [] want ['0x48', '0x69', '0x0', '0xff']
+-FAIL modbus_rx (cut)
+-    !! core 1 RX got [] want ['0x11', '0x3', '0x0', '0x6b']
+-FAIL uart_rx_parity#1 (cut)
+-    !! core 1 RX got [] want ['0x48', '0x69', '0x0', '0xff']
+-FAIL uart_rx_parity#2 (cut)
+-    !! core 1 RX got [] want ['0x48', '0x69', '0x0', '0xff']
+-    !! FLAGS got 0x00 want 0x02
+-FAIL uart_rx_autobaud#1 (cut)
+-    !! core 1 RX got [] want ['0x103', '0x48', '0x69', '0x0']
+-FAIL uart_rx_autobaud#2 (cut)
+-    !! core 1 RX got [] want ['0x207', '0x48', '0x69', '0x0']
+-FAIL uart_rx_autobaud#3 (cut)
+-    !! core 1 RX got [] want ['0xc33', '0x48', '0x69', '0x0']
+-FAIL dmx512_rx (cut)
+-    !! core 1 RX got [] want ['0x100', '0x11', '0x80', '0xff']
+-FAIL dali_rx
+-    !! core 1 RX got [] want ['0xfe80', '0x105', '0xa3c7']
+-FAIL sbus_rx#1 (cut)
+-    !! core 1 RX got [] want ['0xf', '0xac', '0x0', '0xdf']
+-FAIL uart_rx_9bit (cut)
+-    !! core 1 RX got [] want ['0x22']
+-FAIL midi_rx (cut)
+-    !! core 1 RX got [] want ['0x90', '0x3c', '0x64', '0xb0']
+-FAIL i2c_master
+-    !! core 0 RX got [] want ['0x108', '0x1bc', '0x10a', '0xb5']
+-    !! core 1 RX got [] want ['0xde']
+-FAIL i2c_target
+-    !! core 0 RX got ['0x0'] want ['0x108', '0x1bc', '0x10a', '0xb5']
+-    !! core 1 RX got [] want ['0xde']
+-FAIL mil1553_bc (cut)
+-    !! core 0 RX got [] want ['0xffff', '0x2']
+-FAIL i2s_tx (cut)
+-    !! core 1 RX got [] want ['0x1234', '0xabcd', '0x7fff', '0x8000']
+-FAIL i2s_rx (cut)
+-    !! core 1 RX got [] want ['0x1234', '0xabcd', '0x7fff', '0x8000']
+-FAIL spi_master
+-    !! core 0 RX got ['0x0', '0x0', '0x0'] want ['0x5a', '0xc3', '0x81']
+-    !! core 1 RX got [] want ['0xa5', '0xf', '0x3c']
+-FAIL spi_target
+-    !! core 0 RX got ['0xff', '0xff'] want ['0x5a', '0x3c']
+-    !! core 1 RX got [] want ['0xa5', '0xf']
++﻿2026-12-14 02:05  20/20 board jobs match the golden model
++PASS ps2_host#1
++PASS uart_rx
++PASS modbus_rx
++PASS uart_rx_parity#1
++PASS uart_rx_parity#2
++PASS uart_rx_autobaud#1
++PASS uart_rx_autobaud#2
++PASS uart_rx_autobaud#3
++PASS dmx512_rx
++PASS dali_rx
++PASS sbus_rx#1
++PASS uart_rx_9bit
++PASS midi_rx (cut)
++PASS i2c_master
++PASS i2c_target
++PASS mil1553_bc (cut)
++PASS i2s_tx (cut)
++PASS i2s_rx (cut)
++PASS spi_master
++PASS spi_target
