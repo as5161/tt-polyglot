@@ -1,0 +1,19 @@
+2026-12-16 19:25  0/12 passed on Basys 3 + fx2lafw (JB, 24 MHz); 0 not measurable on this bench
+bitstream fpga\basys3\build\polyglot_basys3.bit: 2cdcad716dd05a9587cc13fcbc9bf97cbe9b15f94d92d2cac0a9c108fcc67106
+file | case | result | sample rate | channels | sha256
+can_fd_tx.sr | can_fd_tx | FAIL | 24000000 Hz | ch7=pin 7 | ac1da4a07c346fb94997eabd933742d212e95c44a4af52a2b180acc615b2f90b
+spi_master_mode1.sr | spi_master_mode1 | FAIL | 24000000 Hz | ch0=pin 0, ch1=pin 1, ch2=pin 2, ch3=pin 3 | 3147fc092801570fcbfd14b14e76588c02a5fccf0887b339fe3cb6191c3a99bb
+spi_master_mode2.sr | spi_master_mode2 | FAIL | 24000000 Hz | ch0=pin 0, ch1=pin 1, ch2=pin 2, ch3=pin 3 | 528a40b3e1fadfcf442c1126d482a5567c762cf94241458346e36674c7dfa684
+spi_master_mode3.sr | spi_master_mode3 | FAIL | 24000000 Hz | ch0=pin 0, ch1=pin 1, ch2=pin 2, ch3=pin 3 | 460974cf47671334faceaf1bfa88ccd37c1b1f6b0a20009a116791c3fe5fa724
+spi_master_16.sr | spi_master_16 | FAIL | 24000000 Hz | ch0=pin 0, ch1=pin 1, ch2=pin 2, ch3=pin 3 | 5c034fecfe0607fe3bc8c7c3ecd762bd08d83f5402e5090bb199478152cb69b5
+spi_master_lsb.sr | spi_master_lsb | FAIL | 24000000 Hz | ch0=pin 0, ch1=pin 1, ch2=pin 2, ch3=pin 3 | 432e9d9be96b3c723630d6b63cc2cfb285313d3c3b48382a69722e0ab4c1875a
+ps2_device.sr | ps2_device | FAIL | 24000000 Hz | ch0=pin 0, ch1=pin 1 | 79ad53c63b9cad3e913cbad89c12f31ec4da7016b73fa17d83dd0bc2749b313b
+ps2_device_2.sr | ps2_device | FAIL | 24000000 Hz | ch0=pin 0, ch1=pin 1 | 883a897c0d0b17681c4de466bbb051800065a1f38abf1a2f5a674befc4234374
+ps2_device_3.sr | ps2_device | FAIL | 24000000 Hz | ch0=pin 0, ch1=pin 1 | b062783b46897b9a0eb2784cb194b18359bae3bc34e7bc4919326302d5fe667b
+ps2_device_4.sr | ps2_device | FAIL | 24000000 Hz | ch0=pin 0, ch1=pin 1 | f645bd18e0a5bcd06b8d783f5e3c6b33369aafa0aa8f6ca183584d6def7c52b3
+ps2_device_5.sr | ps2_device | FAIL | 24000000 Hz | ch0=pin 0, ch1=pin 1 | 07339fd12c907be2727841d89116e17e919de39e46484ce87c59ca407b3e4171
+cec_tx.sr | cec_tx | FAIL | 24000000 Hz | ch0=pin 0 | 4559961c98e28f8079f4ab3361f37ae74485490eb8eea6f68576d460b7984da7
+tlc5620.sr | tlc5620 | FAIL | 24000000 Hz | ch0=pin 0, ch2=pin 2, ch1=pin 1, ch3=pin 3 | a571236a17c16f85b41e43d22ab5b2e34fa64b2b3b3df3d8893fa8d022cae9e5
+am2302_rx.sr | am2302_rx | FAIL | 24000000 Hz | ch4=pin 4 | 6aeda97308b7f6a3058bf9a665e956e47ba1b27ab077f14b9ce7aef1d2432e39
+hc595.sr | hc595 | FAIL | 24000000 Hz | ch0=pin 0, ch1=pin 1, ch2=pin 2 | 6912af78545af67e339fe50e0e6af5aa33b4f99c9ab976a211983acdc67b3aa8
+onewire_od.sr | onewire_od | FAIL | 24000000 Hz | ch6=pin 6 | 40f5b0afde60ab40127f0ffc96105c73035233676994e895d8c4eb41222adab4
