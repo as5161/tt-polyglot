@@ -100,6 +100,14 @@ SymbiYosys with Z3, `prove` mode (k-induction, so the results are
   - a completed instruction loads exactly its delay field;
   - every delay tick decrements by exactly one and executes nothing;
   - no tick and no EXEC means the core is frozen;
+  - **never late, for any program**: an issued instruction can be held up
+    only by a WAIT whose condition is not met yet, a full RX FIFO or an empty
+    TX FIFO (the program's own synchronisation points); every other
+    instruction completes in its issue cycle, so together with the delay
+    properties the cycle of every pin change is fixed by the program text
+    alone. Proved with the instruction memory a free input, i.e. for every
+    possible program, in both fetch modes; weakening it (dropping the TX-FIFO
+    case) makes the proof fail;
   - shift counts never exceed 16; the core never pushes into a full FIFO
     or pops an empty one; nothing has side effects unless issued.
 - **pg_fifo**: occupancy bounds and pointer consistency.
@@ -365,19 +373,64 @@ as `x == y`) shows up at the pins, and a CRC shift error fails 3 of 6 seeds of
 40,000 cycles at the first wrong CRC step (internal state), 2 of them later at
 the pins too.
 
-**Formal netlist equivalence, for the record.** Yosys' `equiv_*` flow (cell
-functions from the IHP liberty, SRAMs cut out, registers paired by name, the
-39 inverted reset-to-1 registers paired structurally) proved 1,906 of 2,970
-equivalence points by induction: the host interface, every configuration
-register, the program counters and the dividers. The core datapath and the
-FIFOs stayed unproven, with an induction counterexample in which core 3
-pushes into its RX FIFO on one side only. Its start state agrees on every
-paired register; what it most likely leaves free is the real (unnamed, inverted)
-synchroniser flops of the SPI pins, whose names in the netlist are undriven
-aliases, and a core that waits on or samples those pins then behaves
-differently. The lock-step above, which starts from reset, never sees that
-state: we read the counterexample as an artefact of the incomplete register
-pairing, not as a netlist difference.
+### Formal equivalence: the RTL vs the tapeout netlist
+
+[`tools/gl/lec/run.sh`](../tools/gl/lec/run.sh) proves the post-PnR
+`tt_submission` netlist of a gds run equal to the RTL in `src/`, for all inputs,
+all SRAM contents and all time from reset. It runs in CI after every gds run
+([`netlist_lec.yaml`](../.github/workflows/netlist_lec.yaml)), on Yosys 0.71,
+the version LibreLane used to synthesise the chip.
+
+1. **Both sides as and-inverter graphs.** The RTL is read as synthesis reads
+   it (`-DPG_SRAM_MACRO`); the netlist gets each cell's function from the IHP
+   `sg13cmos5l` liberty of the PDK commit the flow used. Both are flattened.
+   The four SRAM macros are cut out: their outputs become inputs shared by
+   both sides and their inputs (address, data, mask, enables, clock) become
+   compared outputs, so the result holds whatever the SRAMs contain.
+2. **Every flop paired.** 2,290 of the 2,329 netlist flops still carry their
+   RTL register name on one of the names of their Q net (OpenROAD's buffer and
+   hold-fix names are aliases of it). The other 39 are the registers that reset
+   to 1, which the flow stores inverted because IHP has only reset-to-0 flops;
+   they are paired as inverted through a named inverter output or by their
+   next-state functions under random simulation. Pairing only proposes: every
+   pair is then proved.
+3. **Every point proved.** With each pair's current state as one shared input
+   (inverted where stored inverted), ABC proves equal all **7,627 compared
+   points**: the 640 outputs (24 pins and every SRAM macro input) and, for each
+   of the 2,329 flops, its next state, its clock pin and its reset pin. Reset
+   values are checked to agree. By induction over cycles from reset, equal
+   next-state functions, equal resets and equal outputs make the two designs
+   equal at every cycle. `iprove`: **UNSATISFIABLE** (no input, state or SRAM
+   word on which they differ); 5,301 points are structurally identical after
+   hashing, the rest are proved by SAT sweeping.
+4. **RTL don't-cares are don't-cares.** Where the RTL itself leaves a value
+   undefined, a point is only required to match where the RTL is defined (the
+   RTL side is dual-rail encoded, 0/1/x). There are two sources: `x` from
+   `proc` and out-of-range `$shiftx`, and the core's main decode, a
+   `case (1'b1)` marked `(* parallel_case *)`: Yosys defines a `$pmux` with
+   two selects active as undefined. That case is reached only by a bank word
+   whose stored predecode (bits 31:24) disagrees with its instruction, which
+   the host write path never stores. The check's first counterexample was
+   exactly such a word (an OUT predecode on a JMP), resolved by modelling the
+   `$pmux` as Yosys defines it, not by any assumption about the SRAM.
+
+It catches planted netlist bugs (`tools/gl/lec/plant.py`, one bug per copy
+of the netlist, 14 runs): every functional change is caught, 13 of 13 (a
+NAND2 made NOR2 twice, an A21OI made O21AI, a buffer made an inverter twice,
+mux inputs swapped twice, a tie cell flipped, an XOR2 made XNOR2, two flops'
+D inputs swapped, two SRAM data bits swapped, and the reset disconnected on
+two flops that have a reset in the RTL). The 14th disconnected the reset of a
+FIFO storage flop whose reset pin is already tied high (the RTL gives it no
+reset): it is proved equal, correctly.
+
+As a second, independent check, both designs are run side by side from reset
+for 60 cycles in 1,024 random runs with every pair compared each cycle (0
+divergent flops), and the random lock-step below runs the netlist for 6.4 M
+cycles through the real SPI port.
+
+The first attempt at this proof, before v3.4 (Yosys `equiv_*`, induction),
+proved 1,906 of 2,970 points; it could not pair the inverted registers and
+took the RTL's undefined `parallel_case` corner as a difference.
 
 ## 7. Timing contracts on every program, cross-checked on the model
 
@@ -390,7 +443,7 @@ contracts of the 94 programs on the shared bench are observed, 646,796
 intervals, 0 disagreements. Details, and the three comment errors the
 exercise found: [timing.md](timing.md#contracts-in-the-program-library).
 
-## 8. Held-out round
+## 8. Held-out rounds
 
 To test "protocols it was not built for" without choosing them ourselves, a
 pool of 16 protocols not in `programs/` and a draw rule were committed first
@@ -401,7 +454,15 @@ their specifications on the frozen RTL, with no tool change, and pass:
 sigrok (`avr_pdi`, `maple_bus`, `iec`) or an independent J2716 decoder, plus
 device models for the PDI target and an IEC listener, each case with a
 negative control. The round found two bugs in sigrok's `avr_pdi` decoder and
-none in Polyglot. [Results](../heldout/RESULTS.md); `python3 heldout/run.py`.
+none in Polyglot.
+
+Round 2 (17 Dec 2026): a new pool of 24 ([`POOL2.md`](../heldout/POOL2.md),
+commit `755b284`, 07:26:06 UTC); drand round 6735409 (07:41:30 UTC) drew STM8
+SWIM, Tridonic DSI, IEEE-488 GPIB and SDI-12. All four pass: sigrok (`swim`,
+`dsi`, `ieee488`) or an independent SDI-12 decoder, plus an STM8 SWIM target
+model and an IEEE 488.1 listener model, each with a negative control.
+**8 of 8** over the two rounds. [Results](../heldout/RESULTS.md);
+`python3 heldout/run.py`.
 
 ## 9. On the FPGA (Basys 3, 60 MHz)
 
@@ -414,17 +475,8 @@ none in Polyglot. [Results](../heldout/RESULTS.md); `python3 heldout/run.py`.
 
 ## Open items
 
-- **No formal proof that the post-PnR netlist equals the RTL.** The evidence
-  is the random lock-step above (6.4 M cycles from reset, 1,430 named register
-  bits and all pins every cycle) and the gate-level cocotb suite. A fresh
-  attempt for v3.3 (Yosys miter of the RTL and the tapeout netlist with the
-  SRAMs cut out, initial state from a simulated reset, ABC `&scorr` and
-  `dprove`) found 2,329 registers on each side, but ABC's register
-  correspondence proved only 766 pairs and `dprove` did not finish;
-  exhaustive BMC found no difference in the first 40 cycles after reset,
-  which is too short to reach a programmed core. Rivals that claim
-  netlist equivalence (Escapement, Wirelingo, Nuntius) do have it.
-- Nothing has been fabricated: every result is simulation, proof or analysis.
+- Nothing has been fabricated: every result is simulation, proof, analysis or
+  the FPGA.
 
 ## Physical evolution and closed-GDS results
 
@@ -514,7 +566,7 @@ python3 test/cosim/mutate.py                     # mutation score
 python3 test/sigrok/runner.py --mutants 12       # 100 programs vs sigrok + device models, with mutants
 python3 test/sigrok/xcheck_fast.py               # fast-forward bit-exact vs single-step
 PG_TIMING_XCHECK=1 python3 test/sigrok/runner.py # 100 programs + every .timing contract against the model
-python3 heldout/run.py                           # the 4 held-out protocols
+python3 heldout/run.py                           # the 8 held-out protocols
 python3 test/proto/test_onewire.py               # + test_spi_target, test_i2c_target, test_usb_ls_rx, test_four_cores, test_can, test_can_rx, test_swd, test_dshot, test_dmx512, test_lin, test_ir_nec, test_midi, test_edge_capture, test_usb_fs_enum, test_learn_replay, test_mil1553, test_can_ext_fd, test_eth_10baset, test_usb_pd_bmc, test_spdif, test_fpga_i2c_bench, test_fpga_uart_bench, test_fpga_spi_bench, test_timing_proof
 python3 tools/gl/lockstep.py --netlist tt_um_polyglot.v --pdk $PDK_ROOT/ihp-sg13cmos5l --seeds 8 --cycles 200000  # RTL vs gate level, lock-step
 cd formal && sby -f pg_core.sby                  # proofs (also pg_fifo, pg_fifo_pair, pg_host_spi, pg_pinmerge_retime)

@@ -55,3 +55,55 @@ master only reads one byte per LDCS/LD (REPEAT reads are a loop on the host);
 the Maple Bus program transmits only; the IEC program is a controller and
 talker, not a listener. All four are simulation results: none has run on the
 FPGA or on silicon yet.
+
+# Held-out round 2: results
+
+**The draw.** The 24-protocol pool (`POOL2.md`) and `draw.py --pool` were
+committed on main as `755b284` at 2026-12-17 07:26:06 UTC. The first drand
+mainnet round at least 15 minutes later is **6735409** (07:41:30 UTC):
+
+```
+randomness 3ef2eb553ee33043014099b471d4d535dfe04f3c9fc5181c84af00243fc2cffd
+signature  97e23ae72277ff2ad8bfecc1b23ea2c61a1107484a629c8bed76b1955b4d5c887fbe2a6b820abcf47a004ca9f797c07e140df604ea2b3c51de3cd60fd09ba9dfa72e43338fe0e4633f1e2701d7e24a3c92a6e343375542ee5d17e1386781b2c2
+```
+
+(`sha256(signature) == randomness`; `https://drand.cloudflare.com/public/6735409`.)
+`python3 heldout/draw.py 6735409 3ef2eb...cffd --pool 24` prints **[0, 3, 12, 9]**:
+
+| # | drawn protocol | program | words | judge | negative control | result |
+|---|---|---|---|---|---|---|
+| 0 | STM8 SWIM host: entry sequence, WOTF, ROTF with the target's data frames | `swim_host.pga` | 62 | sigrok `swim` + an STM8 SWIM target model written from ST UM0470 (sync frame, per-frame ACK/NACK by parity, ROTF/WOTF on a memory) | odd parity: the target NACKs and sigrok shows `nack` | **PASS** |
+| 3 | DSI lighting controller transmitter | `dsi_tx.pga` | 10 | sigrok `dsi` + a check written from the Tridonic DSI v2.0 specification (start bit, Manchester pairs, 4 stop bits, pause > 5 ms) | the other Manchester convention: both judges read the wrong levels | **PASS** |
+| 12 | IEEE-488 / GPIB talker and controller (UNL, LAD, TAD, data with EOI, UNT) | `gpib_talker.pga` | 9 | sigrok `ieee488` + an IEEE 488.1 acceptor-handshake listener model that logs every source handshake violation | DAV released without waiting for NDAC: the listener flags it | **PASS** |
+| 9 | SDI-12 data recorder: break, marking, `?!`, `0I!`, `0M!` | `sdi12_tx.pga` | 14 | independent decoder written from SDI-12 v1.4 (negative logic, 1200 baud 7E1, break >= 12 ms, marking >= 8.33 ms) | odd parity is flagged | **PASS** |
+
+`python3 heldout/run.py` runs all eight held-out protocols (both rounds) on the
+cycle-accurate model (CI: `protocols.yaml`); every round-2 program states its
+timing in `.timing` contracts, all PASS under `--require-pass`.
+
+**4 of 4 fit** on the frozen hardware, with no change to the RTL, the
+assembler or the model. Round 1 and round 2 together: **8 of 8**.
+
+* **SWIM** runs at one SWIM clock per tick (fractional divider 7.5, 125 ns):
+  each bit is `set pins, 0` / `out pins, 1` / `set pins, 1` for 2 + 18 + 2
+  clocks, the parity bit comes from the CRC unit (polynomial 1), and the host
+  turns the line around for the target's ACK and data frames with `wait`.
+  The entry sequence (500 us low, 4 cycles at 1 kHz, 4 at 2 kHz) is
+  delay loops on the same program.
+* **DSI** uses the line-coding unit in Manchester mode: each information bit
+  is two transmission bits of 833.3 us, the start bit one uncoded
+  transmission bit.
+* **GPIB** puts DIO1-8, EOI and ATN on one 10-bit `OUT` (uio0-7, uo0-1, all
+  active low through `mov pins, !osr`), DAV on a side-set pin, and the three-wire
+  handshake is two `wait`s on NRFD and NDAC.
+* **SDI-12** is a 7E1 UART with inverted data (`mov pins, !y` per bit), the
+  parity bit from the CRC unit, and the break and marking as delay loops
+  selected by a flag in the pushed word.
+
+**Notes.** The pool's "1200 bit/s" for DSI is the transmission-bit rate; the
+information rate is 600 bit/s. Two harness changes were needed, both in the
+bench (`tools/polyglot/bench.py`), not in the chip, the assembler or the model:
+GPIB has 13 signals, so a recording may now hold up to 16 channels; sigrok's
+`swim` decoder reads the sample rate when it starts, so `decode(...,
+srzip=True)` hands sigrok a session file that carries it (with raw binary
+input the decoder fails before decoding). All four are simulation results.
