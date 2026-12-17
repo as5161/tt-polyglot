@@ -224,11 +224,12 @@ than one 87 µs byte at 115200 baud, so the line goes idle mid-burst). These are
 needs `--rate 24000000` (6 MHz BMC cells: 2 samples per cell at 12 MHz).
 
 JB (`--bank JB`): analyzer CH1-CH4 on JB1-JB4 (uio0-3), CH5-CH8 on JB7-JB10
-(uio4-7), GND on JB5/JB11; 4.7k-10k pull-ups to 3.3 V on JB1, JB2 (`ps2_device`)
-and JB10 (`can_fd_tx`). The SPI-master cases need MOSI looped to MISO, a jumper
+(uio4-7), GND on JB5/JB11; 4.7k-10k pull-ups to 3.3 V on JB1, JB2 (`ps2_device`). The SPI-master cases need MOSI looped to MISO, a jumper
 JB3-JB4, which must come off for `tlc5620` (it drives both), so JB is two runs:
-`--only spi_master` with the jumper, `--only tlc5620 can_fd_tx ps2_device`
-without. `cec_tx`, `am2302_rx`, `onewire_od` and `hc595` check against a
+`--only spi_master` with the jumper, `--only tlc5620 ps2_device` without
+(the analyzer clips only watch; the loopback needs its own wire, checked by the
+chip reading JB4 back). `can_fd_tx` is SKIP: its 12-word frame is more than the
+8-deep FIFO, and the bridge cannot stream the rest at the 2 Mbit/s data phase. `cec_tx`, `am2302_rx`, `onewire_od` and `hc595` check against a
 device the model plays (follower, sensor, 1-Wire slave, '595 chain): SKIP.
 What the cores received (`b.rx`) is read back from the RX FIFOs after each
 capture.

@@ -116,6 +116,7 @@ BENCH_LIMITS = {
     "pwm_out": "100-cycle (600 kHz) PWM: an analyzer sample is 5% (12 MHz) or 2.5% (24 MHz) of a period; the check needs +-1.5%",
     "rs485_tx": "its 2nd burst: the bridge streams words ~110 us apart, a 115200-baud byte takes 87 us, so DE drops between bytes",
     "modbus_tx": "its 2nd frame: the bridge streams words ~110 us apart, slower than the 87 us bytes; the hole splits the RTU frame",
+    "can_fd_tx": "a 12-word frame, the 8-deep FIFO holds 8; the bridge streams the rest ~110 us apart, the 2 Mbit/s data phase takes one every 8 us",
     "cec_tx": "the check needs a CEC follower driving the ACK bits; nothing on this bench answers",
     "am2302_rx": "the check needs an AM2302 sensor answering the start pulse; the model plays it, the bench has none",
     "onewire_od": "the check needs a 1-Wire device (presence pulse, read bits); the model plays it, the bench has none",
