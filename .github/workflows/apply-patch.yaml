@@ -1,0 +1,27 @@
+name: apply-patch
+# One-off helper for this branch: applies patches/*.patch (checked against
+# patches/SHA256SUMS), commits the result and removes the patches.  Deleted
+# again before the branch is merged.
+on:
+  push:
+    branches: [la-sweep-fix6]
+    paths: ['patches/**']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Apply
+        run: |
+          cd patches
+          sha256sum -c SHA256SUMS
+          cd ..
+          for p in patches/*.patch; do git apply --whitespace=nowarn -v "$p"; done
+          git rm -q -r patches
+          git config user.name "as5161"
+          git config user.email "as5161@rit.edu"
+          git add -A
+          git commit -q -m "la_sweep: fx2lafw warm-up capture (applied from patches/)"
+          git push origin HEAD:la-sweep-fix6
