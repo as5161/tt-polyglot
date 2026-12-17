@@ -535,6 +535,15 @@ def main():
     else:
         bridge = ESP32Bridge(args.port)
         pg = host.Host(bridge.xfer)
+        # The first fx2lafw open after plug-in loads its firmware and can take
+        # over a second; a throw-away capture keeps that out of the first case
+        # (which otherwise starts after the program has already run).
+        warm = os.path.join(tempfile.gettempdir(), "la_sweep_warmup.bin")
+        subprocess.run(["sigrok-cli", "-d", "fx2lafw", "--config", f"samplerate={args.rate}",
+                        "--samples", "1000", "-O", "binary", "-o", warm],
+                       capture_output=True, timeout=60)
+        if os.path.exists(warm):
+            os.unlink(warm)
     orig_bench = bench.Bench
     hw_cls = make_hw_bench(pg, args.bank, args.rate, dry=args.dry_run)
     orig_strict = widen_strict_checkers()
