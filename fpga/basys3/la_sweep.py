@@ -271,10 +271,11 @@ def make_hw_bench(pg, bank, rate, dry=False):
             # idle after the last symbol (morse, ir) need the same tail
             end = max(trail + pad, lead - pad + total // self.every)
             n0, idle, lvl0 = self._setup_edge()
-            if tr[0] != idle:
+            if tr[0] != idle and tr[lead] == idle:
                 # before enable the pins held something other than this program's
                 # idle level (reset, or the previous case): the first edge is the
-                # program taking the line, n0 cycles after enable on the model.
+                # program taking the line (it lands on the idle level), n0 cycles
+                # after enable on the model.
                 # Those n0 cycles get the model's level at enable, not the held one.
                 self._trace = bytearray([lvl0]) * ((n0 or 0) // self.every) + tr[lead:min(len(tr), end)]
             else:
