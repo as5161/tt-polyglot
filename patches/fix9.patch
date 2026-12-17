@@ -1,0 +1,25 @@
+diff --git a/tools/polyglot/fpga_runall.py b/tools/polyglot/fpga_runall.py
+index 134ecd4..7e80333 100644
+--- a/tools/polyglot/fpga_runall.py
++++ b/tools/polyglot/fpga_runall.py
+@@ -49,9 +49,20 @@ def show_wiring(key):
+         print(f"    pull-up 4.7k-10k from {p} to 3.3 V (Pmod pin 6 or 12)")
+ 
+ 
++CLEAR_PINDIRS = [asm.assemble(".program clr_a\n.set uio0 5\n    set pindirs, 0\n", "clr_a"),
++                 asm.assemble(".program clr_b\n.set uio5 3\n    set pindirs, 0\n", "clr_b")]
++
++
+ def run_job(pg, j, verbose):
+     pg.stop()
+     pg.write(host.R_CTRL, 0xF000)          # clear every FIFO
++    # Pin directions outlive stop/load and a program's `set pindirs` only
++    # touches its own pins: start every job with every uio pin an input on
++    # every core, as the golden model does.
++    for core in range(4):
++        for clr in CLEAR_PINDIRS:
++            pg.load(clr, core, 0)
++            pg.exec(core, clr.relocated(0)[0])
+     pg.write(host.R_LOOP, j["loop"])
+     pg.write(host.R_FLAGS, 0)
+     mask = 0
