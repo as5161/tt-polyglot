@@ -1,0 +1,37 @@
+; SDI-12 data recorder transmitter on uo0 (to a line driver; inverted logic).
+; Held-out round 2, protocol #9, drawn by drand round 6735409 (POOL2.md).
+;
+; From SDI-12 v1.4: 1200 baud, 7 data bits LSB first, even parity, 1 stop
+; bit, negative logic (marking = logic 1 = low, spacing = logic 0 = high).
+; A command starts with a break (spacing >= 12 ms) and marking >= 8.33 ms.
+; Push (char << 1) | brk: brk = 1 sends the break and marking before char.
+; "?!" (address query) = push 0x7F, 0x42.  Parity from the CRC engine.
+.program sdi12_tx
+.clkdiv 6250                     ; tick = 104.17 us: 8 ticks = one 1200-baud bit
+.side   uo0 1
+.out    uo0 1
+.set    uo0 1
+.shift  out right
+.crc    0x0001 reflect out
+.timing period bit 8
+.wrap_target
+getb:
+    pull            side 0 [7]   ; stop bit / marking (low), wait for a char
+    out x, 1        side 0
+    jmp !x start    side 0
+    set y, 4        side 1       ; break: spacing (high) 161 ticks = 16.8 ms
+brk:
+    jmp y-- brk     side 1 [31]
+    set y, 2        side 0       ; marking (low) 97 ticks = 10.1 ms
+mrk:
+    jmp y-- mrk     side 0 [31]
+start:
+    set crc, 0      side 1       ; start bit (spacing, high), tick 0
+    set x, 6        side 1       ; tick 1
+    out y, 1        side 1 [5]   ; ticks 2-7: fetch data bit 0 (feeds parity)
+bit:
+    mov pins, !y           [5]   ; the data bit, inverted on the line
+    out y, 1                     ; fetch the next bit (the 8th is 0: parity unchanged)
+    jmp x-- bit
+    mov pins, !crc         [7]   ; even parity bit, inverted on the line
+.wrap
