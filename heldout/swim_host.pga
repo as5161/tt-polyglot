@@ -1,0 +1,101 @@
+; STM8 SWIM (single wire interface module) host, low-speed mode, on uio0
+; (open drain, with the bus pull-up).
+; Held-out round 2, protocol #0, drawn by drand round 6735409 (POOL2.md).
+;
+; From ST UM0470: SWIM clock 8 MHz (HSI/2), one low-speed bit = 22 SWIM
+; clocks (2.75 us): 0 = 20 low + 2 high, 1 = 2 low + 20 high, MSB first.
+; Host frame: start bit 0, 3 command bits or 8 data bits, even parity, then
+; the target's ACK bit.  Target frame: start bit 1, 8 data bits, parity, then
+; the host's ACK.  Entry sequence: low 500 us, 4 cycles at 1 kHz, 4 at 2 kHz;
+; the target answers with a 16 us synchronisation low.
+; TX word (13 bits): entry << 12 | recv << 11 | (nbits - 1) << 8 | value
+; (MSB first: a 3-bit command goes in bits 7:5).  Entry waits for the
+; target's sync; a sent frame pushes the ACK bit; a received frame pushes
+; start | data | parity (10 bits) after the host has acknowledged it.
+.program swim_host
+.clkdiv 7.5                      ; tick = 125 ns = one SWIM clock
+.opendrain
+.set    uio0 1
+.out    uio0 1
+.in     uio0
+.shift  out left
+.shift  in left
+.crc    0x0001 reflect out       ; crc[0] = even parity of the sent bits
+.timing period sbit 22
+    set pins, 1
+.wrap_target
+top:
+    pull
+    out null, 3
+    out x, 1
+    jmp x-- entry
+    out x, 1
+    out y, 3
+    jmp x-- recv
+send:
+    set crc, 0
+    set pins, 0     [19]         ; start bit 0
+    set pins, 1     [1]
+sbit:
+    set pins, 0     [1]
+    out pins, 1     [17]
+    set pins, 1
+    jmp y-- sbit
+    set pins, 0     [1]          ; parity bit
+    mov pins, crc   [17]
+    set pins, 1     [1]          ; release: the target drives its ACK now
+    wait 0 pin 0    [9]
+    in pins, 1                   ; ACK (1) or NACK (0)
+    wait 1 pin 0
+    push
+    jmp top
+recv:
+    set y, 8                     ; start bit + 8 data bits
+rbit:
+    wait 0 pin 0    [9]
+    in pins, 1
+    wait 1 pin 0
+    jmp y-- rbit
+    wait 0 pin 0    [9]          ; parity bit
+    in pins, 1
+    nop             [8]
+    set pins, 0     [1]          ; ACK: 2 low, 20 high
+    set pins, 1     [19]
+    push
+    jmp top
+entry:
+    set x, 3
+    set pins, 0                  ; 500 us low
+    set y, 123
+el0:
+    jmp y-- el0     [31]
+    nop             [29]
+k1:
+    set pins, 1                  ; 4 cycles at 1 kHz
+    set y, 123
+eh1:
+    jmp y-- eh1     [31]
+    nop             [29]
+    set pins, 0
+    set y, 123
+el1:
+    jmp y-- el1     [31]
+    nop             [28]
+    jmp x-- k1
+    set x, 3
+k2:
+    set pins, 1                  ; 4 cycles at 2 kHz
+    set y, 61
+eh2:
+    jmp y-- eh2     [31]
+    nop             [13]
+    set pins, 0
+    set y, 61
+el2:
+    jmp y-- el2     [31]
+    nop             [12]
+    jmp x-- k2
+    set pins, 1
+    wait 0 pin 0                 ; the target's synchronisation frame
+    wait 1 pin 0
+.wrap

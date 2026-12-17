@@ -1,0 +1,32 @@
+; IEEE-488 (GPIB) talker / controller-in-charge source handshake.
+; Held-out round 2, protocol #12, drawn by drand round 6735409 (POOL2.md).
+;
+; IEEE 488.1 three-wire handshake, all lines active low: DIO1-8 on uio0-7,
+; EOI on uo0, ATN on uo1 (one OUT of 10 bits), DAV on uo2 (side-set);
+; NRFD on ui0 and NDAC on ui1 come from the listeners.  Source: put the
+; byte on DIO, wait until NRFD is released (all listeners ready), let the
+; data settle >= 2 us (T1), assert DAV, wait until NDAC is released (all
+; accepted), release DAV and the bus.
+; Push byte | EOI << 8 | ATN << 9 (ATN = 1: an interface command such as
+; LAD/TAD/UNL; EOI = 1: last data byte).
+.program gpib_talker
+.clkdiv 30                       ; tick = 0.5 us
+.out    uio0 10                  ; DIO1-8, EOI, ATN
+.set    uio0 8
+.side   uo2 1                    ; DAV
+.in     ui0                      ; pin 0 = NRFD, pin 1 = NDAC
+.shift  out right
+.timing after rfd dav 5 5        ; NRFD released -> DAV asserted: 2.5 us >= T1 (2 us)
+    set pindirs, 255 side 1
+    mov pins, !null  side 1      ; every line released
+.wrap_target
+    pull             side 1
+    mov pins, !osr   side 1      ; byte, EOI and ATN on the bus (active low)
+rfd:
+    wait 1 pin 0     side 1      ; NRFD released: every listener is ready
+    nop              side 1 [3]  ; T1 settle
+dav:
+    wait 1 pin 1     side 0      ; DAV asserted until NDAC is released
+    mov pins, !null  side 1      ; DAV released, bus released
+    wait 0 pin 1     side 1      ; the listeners re-assert NDAC
+.wrap

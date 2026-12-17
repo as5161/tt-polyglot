@@ -1,0 +1,31 @@
+; DSI (Tridonic Digital Serial Interface) controller transmitter on uo0.
+; Held-out round 2, protocol #3, drawn by drand round 6735409 (POOL2.md).
+;
+; From the Tridonic DSI specification v2.0: 1200 transmission bits/s
+; (833.3 us each), idle low.  Frame: one uncoded start bit at 1 (high), the
+; level byte D7..D0 as 8 information bits of two transmission bits each
+; (the second is the inverse of the first: 600 information bits/s), four
+; uncoded stop bits at 0 (low), then > 5 ms before the next frame.
+; Push the dimming level (0-255).
+.program dsi_tx
+.clkdiv 25000                    ; tick = 416.7 us: one transmission bit = 2 ticks
+.out    uo0 1
+.set    uo0 1
+.shift  out left
+.linecode manchester thomas      ; first transmission bit = the bit, second = its inverse
+.timing exact start bit 2        ; start bit: one transmission bit
+.timing period bit 4
+    set pins, 0     [31]         ; idle low
+.wrap_target
+    set pins, 0                  ; idle, re-arm the coder
+    pull
+    out null, 8                  ; the level is in bits 7:0
+start:
+    set pins, 1                  ; start bit (1): one transmission bit high
+    set x, 7
+bit:
+    out pins, 1     [1]          ; first transmission bit: the bit
+    out pins, 1                  ; second: its inverse
+    jmp x-- bit
+    set pins, 0     [31]         ; 4 stop bits low + > 5 ms pause (13.3 ms)
+.wrap

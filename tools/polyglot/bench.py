@@ -132,12 +132,14 @@ class Bench:
         return {p for n in self.nets for p in n}
 
     def run(self, cycles, record=(), pop=True, every=1):
-        """Run; record = pins (up to 8) captured for sigrok every `every`
+        """Run; record = pins (up to 16) captured for sigrok every `every`
         cycles (decimation for slow protocols; decode() scales the rate)."""
         if not self.t or not getattr(self, "_started", False):
             self.start()
             self._started = True
         self.chans = [pin(p) for p in record]
+        assert len(self.chans) <= 16
+        self._w = 1 if len(self.chans) <= 8 else 2       # bytes per sample
         self.every = every
         end = self.t + cycles
         while self.t < end:
@@ -151,7 +153,7 @@ class Bench:
                 b = 0
                 for i, p in enumerate(self.chans):
                     b |= ((self.pins >> p) & 1) << i
-                self.trace.append(b)
+                self.trace += b.to_bytes(self._w, "little")
             popped = False
             for c in range(4):
                 if self.q[c] and not self.m.cores[c].tx.full:
@@ -226,7 +228,7 @@ class Bench:
                 b |= ((pins >> p) & 1) << i
             e = self.every
             k = (self.t + n + e - 1) // e - (self.t + e - 1) // e
-            self.trace.extend(bytes((b,)) * k)
+            self.trace.extend(b.to_bytes(self._w, "little") * k)
         for i, core in enumerate(m.cores):
             core.jmp_pin_prev = (epins >> core.cfg.jmp_pin) & 1
             if (m.en >> i) & 1:
@@ -241,20 +243,34 @@ class Bench:
         return self.m.flags
 
     # --- sigrok ------------------------------------------------------------
-    def decode(self, channels, decoder, annotations, extra=()):
+    def decode(self, channels, decoder, annotations, extra=(), srzip=False):
         """channels: [(name, pin)] in the order recorded (must match run(record=)).
-        Returns sigrok's annotation lines for `annotations` (e.g. 'uart=rx-data')."""
+        Returns sigrok's annotation lines for `annotations` (e.g. 'uart=rx-data').
+        srzip=True hands sigrok a session file instead of raw binary, so the
+        sample rate is known before the decoder starts (decoders such as
+        `swim` read it in start())."""
         assert [pin(p) for _, p in channels] == self.chans, "record= must match channels"
         dec = decoder
         for i, (name, _) in enumerate(channels):
             dec = re.sub(rf"=({re.escape(name)})(?=:|$)", f"={i}", dec)
-        with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as f:
-            f.write(bytes(self.trace))
+        rate = F_CLK // getattr(self, "every", 1)
+        w = getattr(self, "_w", 1)
+        with tempfile.NamedTemporaryFile(suffix=".sr" if srzip else ".bin", delete=False) as f:
             path = f.name
+            if srzip:
+                import zipfile
+                meta = (f"[global]\nsigrok version=0.5.2\n\n[device 1]\ncapturefile=logic-1\n"
+                        f"total probes={8 * w}\nsamplerate={rate} Hz\ntotal analog=0\n"
+                        + "".join(f"probe{i + 1}={i}\n" for i in range(8 * w)) + f"unitsize={w}\n")
+                with zipfile.ZipFile(f, "w") as z:
+                    z.writestr("version", "2")
+                    z.writestr("metadata", meta)
+                    z.writestr("logic-1-1", bytes(self.trace))
+            else:
+                f.write(bytes(self.trace))
         try:
-            rate = F_CLK // getattr(self, "every", 1)
-            cmd = ["sigrok-cli", "-I", f"binary:numchannels=8:samplerate={rate}",
-                   "-i", path]
+            cmd = ["sigrok-cli", "-i", path] if srzip else \
+                  ["sigrok-cli", "-I", f"binary:numchannels={8 * w}:samplerate={rate}", "-i", path]
             for d in ([dec] + list(extra)):
                 cmd += ["-P", d]
             cmd += ["-A", annotations]

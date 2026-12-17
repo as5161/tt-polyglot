@@ -1,0 +1,16 @@
+# Netlist side: the tapeout netlist with the PDK's standard-cell functions.
+read_verilog -lib src/macros/RM_IHPSG13_1P_256x32_c2_bm_bist.v
+read_liberty -ignore_miss_func LIBERTY
+read_verilog NETLIST
+hierarchy -top tt_um_polyglot
+flatten
+opt_clean
+expose -evert c:*sram*
+setundef -zero
+techmap
+opt -fast -nodffe -nosdff
+dffunmap
+aigmap
+opt_clean
+stat
+write_json LEC_DIR/gate.json

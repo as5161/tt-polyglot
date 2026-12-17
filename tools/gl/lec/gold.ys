@@ -1,0 +1,22 @@
+# RTL side of the netlist equivalence check (tools/gl/lec/run.sh).
+# x (proc's unassigned branches, $shiftx out of range) stays x; a $pmux with
+# more than one select set is x (Yosys semantics; `parallel_case`).
+read_verilog -lib src/macros/RM_IHPSG13_1P_256x32_c2_bm_bist.v
+read_verilog -DPG_SRAM_MACRO src/project.v src/pg_host_spi.v src/pg_cluster.v src/pg_core.v src/pg_fifo.v src/pg_bank.v
+hierarchy -top tt_um_polyglot
+proc
+flatten
+opt_clean
+memory -nomap
+memory_map
+opt_clean
+expose -evert c:*sram*
+opt_clean
+techmap -autoproc -map tools/gl/lec/pmux_x.v
+techmap
+opt -fast -nodffe -nosdff
+dffunmap
+aigmap
+opt_clean
+stat
+write_json LEC_DIR/gold.json

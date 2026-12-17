@@ -773,6 +773,12 @@ module pg_core #(
     if (tx_pop)  assert (!tx_empty);           // never pop an empty FIFO
     if (exec_done) assert (exec_valid);
     if (!go) assert (!rx_push && !tx_pop && flag_set == 8'h0 && flag_clr == 8'h0 && pv_mask == 32'h0 && pd_mask == 32'h0);
+    // never late, for any program: an issued instruction can only be held up
+    // by a WAIT whose condition is not met yet or by the FIFO it needs (RX
+    // full, TX empty), which are the program's own stated synchronisation
+    // points; every other instruction completes in its issue cycle, and the
+    // delay properties below then fix the cycle of the next issue exactly.
+    if (go && stall) assert (is_wait || rx_full || tx_empty);
   end
 
   always @(posedge clk) if (f_past && rst_n && $past(rst_n) && !$past(f_host)) begin
