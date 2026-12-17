@@ -1,0 +1,28 @@
+diff --git a/fpga/basys3/la_sweep.py b/fpga/basys3/la_sweep.py
+index fd7f414..c6e489f 100644
+--- a/fpga/basys3/la_sweep.py
++++ b/fpga/basys3/la_sweep.py
+@@ -18,6 +18,12 @@ import runner, cases, cases_b, cases_c  # noqa: F401
+ 
+ BANK_BASE = {"JB": 0, "JC": 8}
+ ORIG_BENCH = bench.Bench
++# A core's `set pindirs` only touches its own pins, and pin directions outlive
++# stop/load: tlc5620 leaves uio3 an output driving 0, and the next case's MISO
++# then fights it.  Each capture starts with every uio pin an input on every
++# core, as every model Bench does.
++CLEAR_PINDIRS = [asm.assemble(".program clr_a\n.set uio0 5\n    set pindirs, 0\n", "clr_a"),
++                 asm.assemble(".program clr_b\n.set uio5 3\n    set pindirs, 0\n", "clr_b")]
+ CAP_DIR = os.path.join(ROOT, "fpga", "basys3", "captures")
+ SAVE = {"dir": CAP_DIR, "case": None, "files": []}   # set by main(); files: (case, path, rate, chans)
+ 
+@@ -308,6 +314,10 @@ def make_hw_bench(pg, bank, rate, dry=False):
+         def _capture(self, cap_rate, cap_s):
+             pg.stop()
+             pg.write(host.R_CTRL, 0xF000)
++            for core in range(4):
++                for clr in CLEAR_PINDIRS:
++                    pg.load(clr, core, 0)
++                    pg.exec(core, clr.relocated(0)[0])
+             pg.write(host.R_LOOP, self.loop)
+             pg.write(host.R_FLAGS, 0)
+             mask = 0
