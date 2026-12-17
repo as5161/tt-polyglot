@@ -116,6 +116,10 @@ BENCH_LIMITS = {
     "pwm_out": "100-cycle (600 kHz) PWM: an analyzer sample is 5% (12 MHz) or 2.5% (24 MHz) of a period; the check needs +-1.5%",
     "rs485_tx": "its 2nd burst: the bridge streams words ~110 us apart, a 115200-baud byte takes 87 us, so DE drops between bytes",
     "modbus_tx": "its 2nd frame: the bridge streams words ~110 us apart, slower than the 87 us bytes; the hole splits the RTU frame",
+    "cec_tx": "the check needs a CEC follower driving the ACK bits; nothing on this bench answers",
+    "am2302_rx": "the check needs an AM2302 sensor answering the start pulse; the model plays it, the bench has none",
+    "onewire_od": "the check needs a 1-Wire device (presence pulse, read bits); the model plays it, the bench has none",
+    "hc595": "the check compares against its model of two chained 74HC595s fed from the live pins; the bench has no '595",
     "vga_sync": "checks exact tick counts at 15 MHz; an asynchronous 12-24 MHz analyzer adds +-1 tick",
 }
 # Cases this bench can judge only at a higher analyzer rate (--rate 24000000).
@@ -175,6 +179,7 @@ def make_hw_bench(pg, bank, rate, dry=False):
     class HWBench:
         def __init__(self, nets=(), stim=None, loop=0):
             self.loop = loop
+            self.nets = nets                         # the bench wires these on the board; the dry run models them
             self.loads = []
             self.q = [[] for _ in range(4)]          # words pushed since the last run()
             self.segs = []                           # (cycles, [words per core]) per run()
@@ -348,6 +353,14 @@ def make_hw_bench(pg, bank, rate, dry=False):
                     t_seg += cycles
                 _, err = proc.communicate(timeout=max(20, int(cap_s * 4) + 10))
                 pg.stop()
+                # what the cores received (b.rx on the model), read back once stopped
+                self._rx = [[] for _ in range(4)]
+                for core in {c for c, _, _ in self.loads}:
+                    for _ in range(64):
+                        w = pg.pop(core)
+                        if w is None:
+                            break
+                        self._rx[core].append(w)
                 if proc.returncode:
                     raise RuntimeError(f"fx2lafw capture failed: {err.strip()}")
                 # fx2lafw hands back a few junk samples past the count asked for
@@ -389,7 +402,7 @@ def make_hw_bench(pg, bank, rate, dry=False):
             run's words, and an analyzer at cap_rate with a random phase and a
             clock up to 100 ppm off the board's."""
             import random
-            m = ORIG_BENCH()
+            m = ORIG_BENCH(nets=self.nets)
             for core, prog, origin in self.loads:
                 m.load(core, prog, origin)
             pins = [base + i for i in range(8)]
@@ -401,6 +414,7 @@ def make_hw_bench(pg, bank, rate, dry=False):
                         m.push(core, *ws)
                 m.run(cycles, record=pins)
             m.run(120_000, record=pins)
+            self._rx = [list(x) for x in m.rx]
             # before enable the pins hold whatever the previous case left there
             sixty = bytes([random.choice((m.trace[0], random.randrange(256)))]) * 120_000 + bytes(m.trace)
             step = 60_000_000 / cap_rate * (1 + random.uniform(-100e-6, 100e-6))   # two crystals
