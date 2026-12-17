@@ -1,0 +1,33 @@
+diff --git a/fpga/basys3/README.md b/fpga/basys3/README.md
+index a071da3..aa0f80e 100644
+--- a/fpga/basys3/README.md
++++ b/fpga/basys3/README.md
+@@ -224,11 +224,12 @@ than one 87 µs byte at 115200 baud, so the line goes idle mid-burst). These are
+ needs `--rate 24000000` (6 MHz BMC cells: 2 samples per cell at 12 MHz).
+ 
+ JB (`--bank JB`): analyzer CH1-CH4 on JB1-JB4 (uio0-3), CH5-CH8 on JB7-JB10
+-(uio4-7), GND on JB5/JB11; 4.7k-10k pull-ups to 3.3 V on JB1, JB2 (`ps2_device`)
+-and JB10 (`can_fd_tx`). The SPI-master cases need MOSI looped to MISO, a jumper
++(uio4-7), GND on JB5/JB11; 4.7k-10k pull-ups to 3.3 V on JB1, JB2 (`ps2_device`). The SPI-master cases need MOSI looped to MISO, a jumper
+ JB3-JB4, which must come off for `tlc5620` (it drives both), so JB is two runs:
+-`--only spi_master` with the jumper, `--only tlc5620 can_fd_tx ps2_device`
+-without. `cec_tx`, `am2302_rx`, `onewire_od` and `hc595` check against a
++`--only spi_master` with the jumper, `--only tlc5620 ps2_device` without
++(the analyzer clips only watch; the loopback needs its own wire, checked by the
++chip reading JB4 back). `can_fd_tx` is SKIP: its 12-word frame is more than the
++8-deep FIFO, and the bridge cannot stream the rest at the 2 Mbit/s data phase. `cec_tx`, `am2302_rx`, `onewire_od` and `hc595` check against a
+ device the model plays (follower, sensor, 1-Wire slave, '595 chain): SKIP.
+ What the cores received (`b.rx`) is read back from the RX FIFOs after each
+ capture.
+diff --git a/fpga/basys3/la_sweep.py b/fpga/basys3/la_sweep.py
+index 7aeca13..fd7f414 100644
+--- a/fpga/basys3/la_sweep.py
++++ b/fpga/basys3/la_sweep.py
+@@ -116,6 +116,7 @@ BENCH_LIMITS = {
+     "pwm_out": "100-cycle (600 kHz) PWM: an analyzer sample is 5% (12 MHz) or 2.5% (24 MHz) of a period; the check needs +-1.5%",
+     "rs485_tx": "its 2nd burst: the bridge streams words ~110 us apart, a 115200-baud byte takes 87 us, so DE drops between bytes",
+     "modbus_tx": "its 2nd frame: the bridge streams words ~110 us apart, slower than the 87 us bytes; the hole splits the RTU frame",
++    "can_fd_tx": "a 12-word frame, the 8-deep FIFO holds 8; the bridge streams the rest ~110 us apart, the 2 Mbit/s data phase takes one every 8 us",
+     "cec_tx": "the check needs a CEC follower driving the ACK bits; nothing on this bench answers",
+     "am2302_rx": "the check needs an AM2302 sensor answering the start pulse; the model plays it, the bench has none",
+     "onewire_od": "the check needs a 1-Wire device (presence pulse, read bits); the model plays it, the bench has none",
