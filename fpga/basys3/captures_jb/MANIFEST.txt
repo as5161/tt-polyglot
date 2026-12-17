@@ -1,4 +1,9 @@
-2026-12-17 00:06  0/1 passed on Basys 3 + fx2lafw (JB, 24 MHz); 0 not measurable on this bench
+2026-12-17 01:19  2/2 passed on Basys 3 + fx2lafw (JB, 24 MHz); 0 not measurable on this bench
 bitstream fpga\basys3\build\polyglot_basys3.bit: 2cdcad716dd05a9587cc13fcbc9bf97cbe9b15f94d92d2cac0a9c108fcc67106
 file | case | result | sample rate | channels | sha256
-tlc5620.sr | tlc5620 | FAIL | 24000000 Hz | ch0=pin 0, ch2=pin 2, ch1=pin 1, ch3=pin 3 | d3625c33ea912b44acb4845b9c568004fde54e5e675ec508684d652a27f80b5e
+ps2_device.sr | ps2_device | PASS | 24000000 Hz | ch0=pin 0, ch1=pin 1 | d8a93fde586a7605ecd9292285f6f5b3afa561d4e07c56931e3a66a9c740afaa
+ps2_device_2.sr | ps2_device | PASS | 24000000 Hz | ch0=pin 0, ch1=pin 1 | e30dc15d1f06e7b2e184ff62a8f7a6112fc785b474363ea469c9f68c3ded7ef7
+ps2_device_3.sr | ps2_device | PASS | 24000000 Hz | ch0=pin 0, ch1=pin 1 | d0528086a0d84696572535ece7986832c7ef7be7587bc014e5c8abf83fcd4b54
+ps2_device_4.sr | ps2_device | PASS | 24000000 Hz | ch0=pin 0, ch1=pin 1 | d5e008665a28fd361ea06aa5a7804a14f662a0c8db84ef72eac9949d2a25dd91
+ps2_device_5.sr | ps2_device | PASS | 24000000 Hz | ch0=pin 0, ch1=pin 1 | d3d7876122e8f12635c3693cd79b24184a85d3896da7aa0347ac154842a6b85e
+tlc5620.sr | tlc5620 | PASS | 24000000 Hz | ch0=pin 0, ch2=pin 2, ch1=pin 1, ch3=pin 3 | 0682875bbecec585eff985e36e09957e00beaeb455467b2ee042e36bbbb9e3f4
