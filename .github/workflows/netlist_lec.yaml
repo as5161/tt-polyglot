@@ -36,6 +36,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ steps.run.outputs.sha }}
+          fetch-depth: 0
+      - name: The proof scripts from this workflow's commit (older gds commits predate them)
+        run: git checkout ${{ github.sha }} -- tools/gl/lec
       - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
