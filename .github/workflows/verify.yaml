@@ -13,7 +13,7 @@ jobs:
       - name: Lock-step co-simulation (RTL vs ISS)
         run: python3 test/cosim/run_cosim.py --seeds 100 --cycles 4000 --cov
       - name: Mutation testing (every injected bug must be caught)
-        run: python3 test/cosim/mutate.py 30
+        run: python3 test/cosim/mutate.py 60
       - name: Protocol device-model tests (1-Wire, SPI target, I2C target, USB-LS RX, CAN TX, CAN RX, 4-core, SWD, DShot600, DMX512, LIN, NEC IR, MIDI, edge capture, USB FS, learn-replay, 1553, CAN FD/ext, 10BASE-T, USB-PD, S/PDIF, FPGA I2C, UART and SPI benches, .timing proofs)
         run: |
           python3 test/proto/test_onewire.py
