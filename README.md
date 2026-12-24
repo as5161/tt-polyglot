@@ -68,7 +68,7 @@ run on the RTL** ([round 3](heldout/round3/README.md)). With the two earlier rou
 | 126 programs talk to sigrok's decoders and to device models | on the RTL and on the tapeout netlist, through the chip's 24 pins ([`test/rtl`](test/rtl)) |
 | The tests would notice a bug | every operator, constant and assignment of the RTL changed in turn: 1,093 of 1,093 bugs noticed ([`test/cosim`](test/cosim/campaign.py)) |
 | It runs on hardware | Basys 3 at 60 MHz: 20 of 20 jobs (14 Dec 2026), logic analyser 20 of 20 captures (16 and 17 Dec 2026) ([`fpga/basys3`](fpga/basys3)) |
-| It can be made | DRC, LVS and antenna clean; 76.6 MHz at the slow corner, 60 MHz needed; 34,418 cells and 4 SRAMs; 19.7 mW |
+| It can be made | DRC, LVS and antenna clean; 76.6 MHz at the slow corner, 60 MHz needed; 34,417 cells and 4 SRAMs; 19.7 mW |
 
 Nothing has been fabricated yet, so nothing here is a silicon measurement. Benches where the chip talks to real parts (flash, keyboard, monitor, CAN, I²C, JTAG)
 are ready in [`fpga/parts`](fpga/parts); so far they have run in simulation. [How each of these was done, and what it
@@ -78,7 +78,7 @@ found](docs/verification.md).
 
 ![Four cores between the host port and the pins](docs/figures/chip.svg)
 
-![The layout: four SRAMs in the corners and at the bottom, 34,418 cells between them](docs/figures/layout.jpg)
+![The layout: four SRAMs in the corners and at the bottom, 34,417 cells between them](docs/figures/layout.jpg)
 
 *The layout that goes to the fab, 1.72 x 0.71 mm, drawn from the GDS.*
 
