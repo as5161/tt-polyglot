@@ -1,0 +1,650 @@
+diff --git a/docs/figures/make.py b/docs/figures/make.py
+index 665ded6dfc2ce0f8ca1a214909a35c984ead454a..bc2a7cf535745d8287a98e90d4a2d499d0a4abe0 100644
+--- a/docs/figures/make.py
++++ b/docs/figures/make.py
+@@ -170,10 +170,57 @@ def blocks():
+     svg.save("chip.svg", "The four cores of Polyglot between the host port and the pins")
+ 
+ 
++REMOTES = ["LG television", "Xbox 360", "Xfinity cable box", "Philips CD player", "Bose sound bar", "Daikin air conditioner", "Dyson fan", "Roomba",
++           "LEGO Mindstorms RCX", "PixMob concert wristband", "Furby", "Maerklin model train"]
++
++
++def remotes():
++    """Real remote controls: what the receiver showed, and what the chip says after hearing it once."""
++    import json
++    import remotes as rm
++    import rtl_bench as rb
++    if rb.LIB is None:
++        rb.open_lib(os.path.join(ROOT, "build", "rtl"))
++    with open(os.path.join(ROOT, "playground", "remotes.json")) as f:
++        examples = {x["name"]: x for x in json.load(f)}
++    w, x0, x1, step = 1180, 205, 905, 43
++    svg = Svg(w, 30 + step * len(REMOTES))
++    svg.text(x0, 15, "above: what an infrared receiver showed", 11.5, INK, weight=650)
++    svg.text(x0 + 262, 15, "below: what core 3 says after hearing it once", 11.5, LEADS[4], weight=650)
++    svg.text(x1 + 20, 15, "the message", 11.5, INK, weight=650)
++    y = 27
++    for name in REMOTES:
++        x = examples[name]
++        r, p, said = rm.learn_one(x["raw"], None)
++        assert not r["why"], (name, r["why"])
++        frames = [(f, h, b) for f, _, h, b in said if b is not None]
++        big = max(range(len(frames)), key=lambda i: len(frames[i][0]))     # the longest frame
++        heard = [(1 - lv, d / 60) for lv, d in frames[big][0]]
++        k = sum(len(f) + 1 for f, _, _ in frames[:big])
++        sent = r["out"][k:k + len(heard)]
++        end = max(sum(d for _, d in heard), sum(d for _, d in sent))
++        for runs, dy, colour in ((heard, 0, INK), (sent, 17, LEADS[4])):
++            t, d = 0.0, f"M{x0} {y + dy + 1}"
++            for lv, us in runs:                                             # a mark is low, as at the receiver
++                d += f"V{y + dy + (13 if lv else 1)}"
++                t += us
++                d += f"H{x0 + (x1 - x0) * t / end:.5g}"
++            svg.path(d + f"V{y + dy + 1}", colour, 1.1)
++        b = "".join(map(str, frames[big][2]))
++        svg.text(10, y + 13, name, 12.5, INK, weight=650)
++        svg.text(10, y + 26, f"{x['button'].replace('_', ' ')}, {end / 1000:.0f} ms", 10.5, SOFT)
++        text = f"{int(b, 2):0{(len(b) + 3) // 4}X}"
++        svg.text(x1 + 20, y + 13, text if len(text) <= 24 else text[:23] + "…", 11.5, INK, mono=True)
++        svg.text(x1 + 20, y + 26, f"{len(b)} bits, {p.kind if p.kind != 'biphase' else 'biphase'}", 10.5, SOFT)
++        y += step
++    svg.save("remotes.svg", "Twelve remote controls: what an infrared receiver showed, and what the chip says after hearing it once")
++
++
+ def main(argv):
+     chain()
+     blocks()
+     learned(int(argv[0]) if argv else 127)
++    remotes()
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/docs/isa.md b/docs/isa.md
+index 231076842fa4e9455afe5fe43d133a03c35f4649..da04bda2c081e2827104421a198ed18688172942 100644
+--- a/docs/isa.md
++++ b/docs/isa.md
+@@ -49,6 +49,7 @@ All pin operands index a 32-entry pin space (indices wrap modulo 32):
+ | 15 | `uo[7]` | host MISO (read-only) |
+ | 16..20 | `ui[4:0]` | input |
+ | 21..23 | `ui[7:5]` | host SPI (read-only) |
++| 24..31 | none | read 0 |
+ 
+ Each core has independent bases for `OUT` (`OUT_BASE`, `OUT_COUNT` 0..16),
+ `SET` (`SET_BASE`, `SET_COUNT` 0..8), `IN` (`IN_BASE`) and side-set
+diff --git a/fpga/basys3/README.md b/fpga/basys3/README.md
+index 16d13b3c83650ff77b7c23ed88874aaf6aaab819..0cebc1b469f0ff40610243c68a71e38b896d6d17 100644
+--- a/fpga/basys3/README.md
++++ b/fpga/basys3/README.md
+@@ -43,6 +43,36 @@ time in seconds. The script clears every FIFO before loading (so words left in a
+ FIFO by a run that hung cannot leak into the next run) and prints each core's
+ RX FIFO afterwards.
+ 
++## Teach it a remote control
++
++Press one button of any infrared remote; the chip works out how it talks and presses the button itself.
++
++| part | leg | Basys 3 |
++|---|---|---|
++| TSOP38238 (or TSOP4838, VS1838B) | 1 OUT | JA10 (`ui3`) |
++| | 2 GND | JA11 |
++| | 3 VS | JA12 (3.3 V) |
++| infrared LED, 940 nm | long leg | JC4 (`uo3`), through 150 ohms |
++| | short leg | JC5 (GND) |
++
++The bridge needs the sketch in [`fpga/esp32_bridge`](../esp32_bridge) as it is since 24 Dec 2026: it collects the edges by
++itself, because a PC answers too slowly.
++
++```sh
++python fpga/basys3/remote.py --port COM5 --log remote.json
++> (Enter)     listen: press a button.  It prints the protocol it found and the data
++> 1           say button 1
++> q
++```
++
++Core 1 records the edges (`run_capture.pga`). The PC finds the coding from them alone
++([`learn.py`](../../tools/polyglot/learn.py)), writes a program and checks its timing contracts. Core 3 says the message and core 2
++([`ir_carrier.pga`](ir_carrier.pga)) puts it on 38 kHz. Turn the LED towards the receiver and core 1 hears what the chip
++says: the script compares it with what it was asked to say. The LED on the board (LD3) lights up with it.
++
++`python3 fpga/basys3/remote.py --sim build/rtl` runs the same script against the chip's RTL with recordings of 17 remotes, from
++a LEGO Mindstorms tower to an air conditioner.
++
+ ## I2C on the bench (master and target on the same chip)
+ 
+ Both cores sit in one cluster and the cluster's pin merge is last-writer-wins,
+diff --git a/fpga/basys3/ir_carrier.pga b/fpga/basys3/ir_carrier.pga
+new file mode 100644
+index 0000000000000000000000000000000000000000..f663da05547e4066dfb681aee2d9d0d1711ac0cb
+--- /dev/null
++++ b/fpga/basys3/ir_carrier.pga
+@@ -0,0 +1,17 @@
++; The infrared LED of remote.py.  While uo2 is low, a mark as a receiver module
++; shows it, uo3 sends a 38 kHz carrier: whole periods of three ticks, one of them on.
++.program ir_carrier
++.define  MARK uo2
++.define  LED  uo3
++.clkdiv  526                    ; 8.77 us; three make 38.02 kHz
++.side    LED 1
++.jmp_pin MARK
++.timing  exact burst burst|rest 3
++.wrap_target
++rest:
++    jmp pin rest    side 0
++burst:
++    nop             side 1
++    nop             side 0
++    jmp !pin burst  side 0
++.wrap
+diff --git a/fpga/esp32_bridge/esp32_bridge.ino b/fpga/esp32_bridge/esp32_bridge.ino
+index 9d0c0ea82e4da8adf99a8e99a9904719be1c8a70..a9f7d003d3201e2aad835089ea9acf8b6586b507 100644
+--- a/fpga/esp32_bridge/esp32_bridge.ino
++++ b/fpga/esp32_bridge/esp32_bridge.ino
+@@ -2,6 +2,12 @@
+ // Host protocol: 2-byte big-endian length, then <length> payload bytes.
+ // Bridge clocks the payload out over SPI with CS low for the whole frame,
+ // then echoes the bytes read from MISO back to the host.
++//
++// Length 0xFFFF: record a FIFO, because a PC is too slow to catch the edges of an infrared
++// remote control.  Four numbers of two bytes follow: the address of the FIFO, the milliseconds
++// to wait for its first word, the milliseconds without a word that end the recording, and the
++// length of an SPI frame to send first; then that frame.  The answer: the number of words
++// (two bytes) and the words (three bytes each).
+ #include <SPI.h>
+ 
+ static const int PIN_CS   = 5;   // D5  -> Basys 3 JA1 (J1)
+@@ -10,6 +16,8 @@ static const int PIN_MISO = 19;  // D19 -> Basys 3 JA3 (J2)
+ static const int PIN_SCK  = 18;  // D18 -> Basys 3 JA4 (G2)
+ 
+ uint8_t buf[1024];
++static const uint16_t MOST = 3000;
++uint8_t words[3 * MOST];
+ 
+ uint8_t spi_xfer(uint8_t out) {
+   uint8_t in = 0;
+@@ -24,6 +32,39 @@ uint8_t spi_xfer(uint8_t out) {
+   return in;
+ }
+ 
++void record() {
++  uint8_t a[8];
++  if (Serial.readBytes(a, 8) != 8) return;
++  uint32_t wait = (uint32_t)a[2] << 8 | a[3], quiet = (uint32_t)a[4] << 8 | a[5];
++  uint16_t first = (uint16_t)a[6] << 8 | a[7], n = 0;
++  if (first > sizeof(buf) || Serial.readBytes(buf, first) != first) return;
++  if (first) {
++    digitalWrite(PIN_CS, LOW);
++    delayMicroseconds(1);
++    for (uint16_t i = 0; i < first; i++) spi_xfer(buf[i]);
++    digitalWrite(PIN_CS, HIGH);
++  }
++  uint32_t last = millis(), limit = wait;
++  while (n < MOST && millis() - last < limit) {
++    digitalWrite(PIN_CS, LOW);
++    delayMicroseconds(1);
++    spi_xfer(a[0] & 0x7F);
++    spi_xfer(a[1]);
++    for (int i = 0; i < 8 && n < MOST; i++) {
++      for (int k = 0; k < 3; k++) words[3 * n + k] = spi_xfer(0);
++      if (!(words[3 * n] & 0x80)) break;                // the FIFO is empty
++      n++;
++      last = millis();
++      limit = quiet;
++    }
++    digitalWrite(PIN_CS, HIGH);
++    delayMicroseconds(2);
++  }
++  uint8_t h[2] = {(uint8_t)(n >> 8), (uint8_t)n};
++  Serial.write(h, 2);
++  Serial.write(words, 3 * (size_t)n);
++}
++
+ void setup() {
+   Serial.begin(115200);
+   Serial.setTimeout(1000);
+@@ -41,6 +82,10 @@ void loop() {
+   uint8_t lo = Serial.read();
+   uint16_t len = ((uint16_t)hi << 8) | lo;
+ 
++  if (len == 0xFFFF) {
++    record();
++    return;
++  }
+   if (len == 0 || len > sizeof(buf)) {
+     while (Serial.available()) Serial.read();  // drain so one bad frame can't desync
+     return;
+diff --git a/pg b/pg
+index c1a0484aefd23a25fae91d77c74eaeb0f73d942e..8fc32781a7ac96069569a2237cff993ba46031e5 100755
+--- a/pg
++++ b/pg
+@@ -7,9 +7,10 @@
+   ./pg prove [FILES]       prove timing contracts on the RTL of the whole chip, in all four cores
+   ./pg invent [N]          N protocols that do not exist: learned, proved and spoken by the chip
+   ./pg learn [NAMES]       the same with real ones: a NEC remote, DALI, HDMI-CEC, LIN, ...
++  ./pg hear FILE [BUTTONS] recordings of your remote control (a Flipper Zero's .ir file) learned by the chip
+   ./pg check [--all]       some of everything, with a summary (about 3 minutes; --all: 10)
+ 
+-`test`, `prove`, `invent` and `learn` build what they need in build/ the first time.
++`test`, `prove`, `invent`, `learn` and `hear` build what they need in build/ the first time.
+ They need Verilator 5, Yosys, sigrok-cli and python-sat:
+ 
+   sudo apt install verilator yosys sigrok-cli && pip install python-sat
+@@ -143,6 +144,8 @@ def main(argv):
+     if cmd == "learn":
+         need("sigrok-cli")
+         return script("test/learn/run.py", rtl(), "--aig", aig(), *args)
++    if cmd == "hear" and args:
++        return script("test/learn/remotes.py", "--hear", rtl(), aig(), *args)
+     if cmd == "check":
+         need("sigrok-cli")
+         return check("--all" in args)
+diff --git a/playground/app.js b/playground/app.js
+index 98247cfa2eb4b88a5f91bb7f69cd98d5b2bf2b7e..3196b3b182093215e9cc8f555b1d676d93a1b7a8 100644
+--- a/playground/app.js
++++ b/playground/app.js
+@@ -299,13 +299,60 @@ function showInvention(r) {
+ 
+ function readLearned(text) {
+   if (!text) return [];
+-  const m = text.match(/^(\w+), idle (\w+), header \[(.*?)\], 0 = \[(.*?)\], 1 = \[(.*?)\], end \[(.*?)\] us$/);
++  const m = text.match(/^(\w+), idle (\w+), header (\[.*?\](?: or \[.*?\])*), (.*), end \[(.*?)\] us$/);
+   if (!m) return [["Coding", text]];
+-  const us = (s) => (s ? s.split(" ").map((x) => `${x[0] === "+" ? "high" : "low"} ${(+x.slice(1)).toFixed(1)}`).join(", ") + " µs" : "none");
+-  const kind = { pairs: "a pulse and a space for each bit", biphase: "an edge in the middle of each bit", runs: "one run for each bit", nrz: "a level for each bit" }[m[1]] || m[1];
+-  return [["Coding", kind], ["Rests", m[2]], ["Header", us(m[3])], ["0", us(m[4])], ["1", us(m[5])], ["End", us(m[6])]];
++  const run = (x) => `${x[0] === "+" ? "high" : "low"} ${(+x.slice(1)).toFixed(+x.slice(1) < 200 ? 1 : 0)}`;
++  const us = (s) => (s ? s.split(" ").map(run).join(", ") + " µs" : "none");
++  const codes = [...m[4].matchAll(/(\w+) = \[(.*?)\]/g)].map(([, name, s]) => [name, s]);
++  const step = m[1] === "steps" && codes[0][1].match(/^(\S+) (\S+) and n times (\S+)$/);
++  const kind = { pairs: "a pulse and a space for each bit", biphase: "an edge in the middle of each bit", runs: "one run for each bit", nrz: "a level for each bit",
++    symbols: codes.length > 1 ? `pulses and spaces of ${codes.length} kinds` : "pulses that are all alike", steps: "a space that grows with a number" }[m[1]] || m[1];
++  const heads = m[3].slice(1, -1).split("] or [");
++  return [["Coding", kind], ["Rests", m[2]], ...heads.map((h, i) => [i ? (us(h) === "none" ? "or" : "or a header") : "Header", us(h)]),
++    ...(step ? [["Number n", `${run(step[1])}, ${run(step[2])} + ${(+step[3]).toFixed(1)} n µs`]] : codes.map(([n, s]) => [n, us(s)])), ["End", us(m[5])]];
+ }
+ 
++// ------------------------------------------------------ remote controls --
++let remotes = [];
++const hex = (b) => (b.length ? `${b.length} bits ${BigInt("0b" + b).toString(16).toUpperCase().padStart(Math.ceil(b.length / 4), "0")}` : "a repeat code");
++
++function showRemote(r, name) {
++  if (!r.rec) return $("#remote-result").replaceChildren(el("p", { className: "no" }, r.why));
++  const lanes = [{ chan: 0, who: "as the receiver sees it, on ui3" }];
++  if (r.rec.chans.length > 1) lanes.push({ chan: 1, who: "core 3, on uo2" }, { row: { title: "data", anns: r.marks } });
++  new Wave($("#remote-wave"), r.rec, lanes, { caption: name });
++  const said = r.frames.filter((f) => f), near = Object.entries(r.dev).filter(([k]) => +k <= 10).reduce((n, [, v]) => n + v, 0);
++  $("#remote-result").replaceChildren(
++    el("div", {}, el("h3", {}, "What the host worked out"), facts(readLearned(r.learned))),
++    el("div", {}, el("h3", {}, r.ok ? "The chip repeats it" : "Not this time"),
++      r.ok ? facts([["Message", said.map((f) => el("div", {}, hex(f.bits))).reduce((a, x) => (a.append(x), a), el("div"))],
++        ["Left out", said.length < r.frames.length ? `${r.frames.length - said.length} of ${r.frames.length} frames that follow no rule` : null],
++        ["Times", el("span", { className: r.far ? "no" : "yes" }, `${near} of ${r.runs} within 10 % of the recording, the farthest ${Math.round(r.worst)} µs off`)],
++        ["Contracts", el("span", { className: "yes" }, `${r.contracts.length} proved on the chip's logic`)],
++        ["Simulated", `${thousands(r.clocks)} clocks in ${r.secs.toFixed(1)} s`]]) : el("p", { className: "no" }, r.why)),
++    el("div", {}, el("h3", {}, r.src ? `The program it wrote, ${r.words} words` : "No program"), r.src ? el("pre", { innerHTML: r.src.split("\n").map(paintLine).join("\n") }) : null));
++}
++
++async function remote() {
++  const x = remotes[$("#remote-pick").value], text = x ? x.raw.join(" ") : $("#remote-text").value;
++  await busy($("#go-remote"), async () => {
++    const note = $("#remote-note");
++    note.textContent = "Listening";
++    try {
++      const r = await call("remote", [text], (s) => { note.textContent = { listening: "Listening", learning: "Working out the coding", proving: "Proving the program", speaking: "Speaking", "reading the chip": "Reading the chip's logic" }[s] || s; });
++      showRemote(r, x ? `${x.name}, button ${x.button}` : "Your recording");
++      note.textContent = "";
++    } catch (e) { note.textContent = `That run stopped: ${e.message}`; }
++  });
++}
++
++fetch("remotes.json").then((r) => r.json()).then((list) => {
++  remotes = list;
++  $("#remote-pick").replaceChildren(...list.map((x, i) => el("option", { value: i }, `${x.name}: ${x.button.replaceAll("_", " ")}`)), el("option", { value: "own" }, "Your own recording"));
++  $("#remote-pick").onchange = () => { $("#remote-own").hidden = $("#remote-pick").value !== "own"; };
++  return fetch("remote-demo.json").then((r) => r.json()).then((r) => { if (!$("#remote-wave").childElementCount) { $("#remote-pick").value = r.index; showRemote(r, `${list[r.index].name}, button ${list[r.index].button}`); } });
++}).catch(() => {});
++
+ async function invent(seed = 1 + Math.floor(Math.random() * 999999)) {
+   await busy($("#go-invent"), async () => {
+     const note = $("#invent-note");
+@@ -495,7 +542,7 @@ function start(lib) {
+   library = lib;
+   engine = true;
+   status(`The chip is up: ${thousands(2410)} registers, four cores, ${lib.length} programs`, "on");
+-  $("#go-invent").disabled = false;
++  $("#go-invent").disabled = $("#go-remote").disabled = false;
+   list();
+   route();
+   if (!now) open("ws2812");
+@@ -505,9 +552,11 @@ function route() {
+   const [what, arg] = location.hash.slice(1).split("/");
+   if (what === "p" && arg && engine) { open(decodeURIComponent(arg)); $("#bench").scrollIntoView(); }
+   if (what === "invent" && arg && engine) invent(+arg);
++  if (what === "remote" && arg && engine && remotes[+arg]) { $("#remote-pick").value = +arg; remote(); }
+ }
+ 
+ $("#go-invent").onclick = () => invent();
++$("#go-remote").onclick = remote;
+ $("#find").oninput = list;
+ $("#text").oninput = () => { newLines = new Set(); edit(); };
+ $("#text").onkeydown = (e) => {
+diff --git a/playground/build.sh b/playground/build.sh
+index d9840455ee53fec8c6236fe14a3237e5af641468..b10c2fef9f24990f6b71899eb8f2e93d702a7211 100755
+--- a/playground/build.sh
++++ b/playground/build.sh
+@@ -61,7 +61,7 @@ pip download --quiet --no-deps --platform pyemscripten_2026_0_wasm32 --python-ve
+ cp "$tmp"/wheel/python_sat-*.whl "$out/pyodide/python_sat.zip"
+ 
+ # 5. The page and its typeface.
+-cp "$here/index.html" "$here/style.css" "$here/app.js" "$here/worker.js" "$here/viewer.html" "$out/"
++cp "$here/index.html" "$here/style.css" "$here/app.js" "$here/worker.js" "$here/viewer.html" "$here/remotes.json" "$out/"
+ (cd "$tmp" && npm pack --silent @fontsource-variable/recursive@$FONT > /dev/null && tar xzf fontsource-variable-recursive-$FONT.tgz)
+ cp "$tmp/package/files/recursive-latin-mono-normal.woff2" "$out/recursive.woff2"
+ 
+diff --git a/playground/check.py b/playground/check.py
+index 3def84501914feeced9f8303ffcbf258effde92f..dd3409b48b7690fcc3486acf0f6d22d79115068b 100644
+--- a/playground/check.py
++++ b/playground/check.py
+@@ -67,6 +67,16 @@ def main(argv):
+             expect("invented, learned, spoken: " + " ".join(r.split("What the host")[0].split()[3:]),
+                    "3 of 3 frames" in r and "proved on the chip" in r and "\n0 of " in r)
+         shot("invent")
++        pg.select_option("#remote-pick", label="Philips CD player: Shuffle")
++        press("#go-remote")
++        r = pg.inner_text("#remote-result")
++        expect("a real remote control, repeated: " + " ".join(r.split("Message")[1].split()[:3]), "11 bits 05C" in r and "17 of 17" in r and "proved on the chip" in r)
++        pg.select_option("#remote-pick", "own")
++        pg.fill("#remote-text", "name: Power\ntype: raw\nfrequency: 38000\nduty_cycle: 0.330000\ndata: 9000 4500 " + "560 560 560 1690 " * 16 + "560")
++        press("#go-remote")
++        expect("a pasted recording", "32 bits 55555555" in pg.inner_text("#remote-result"))
++        pg.locator("#remote").scroll_into_view_if_needed()
++        shot("remote")
+         press("#test")
+         expect("ws2812 passes: " + pg.inner_text("#test-result"), pg.inner_text("#test-result").startswith("Passed"))
+         shot("test")
+diff --git a/playground/index.html b/playground/index.html
+index 68f5e810cc08e799f44ed2377426f786d8247f14..b71d7fb6a1d8c9b173e0128f4481a99fe7564e6e 100644
+--- a/playground/index.html
++++ b/playground/index.html
+@@ -43,6 +43,21 @@
+   <div id="invent-result" class="triptych"></div>
+ </section>
+ 
++<section id="remote" aria-labelledby="h-remote">
++  <div class="intro">
++    <h2 id="h-remote">Or hold a real remote control in front of it</h2>
++    <p>These are recordings of real ones, the way an infrared receiver shows them: rough times, glitches, repeat codes. Pin ui3
++    hears one press of one button. The chip knows no protocol by name. What core 3 says back on uo2 comes from the edges
++    alone.</p>
++    <div class="act"><label for="remote-pick">Remote</label> <select id="remote-pick"></select>
++      <button id="go-remote" class="main" disabled>Press the button</button> <span id="remote-note" class="note" aria-live="polite"></span></div>
++    <div class="act own" id="remote-own" hidden><textarea id="remote-text" rows="4" spellcheck="false" aria-label="Your own recording"
++      placeholder="Microseconds, mark first: 9000 4500 560 560 560 1690 ... or the text of a Flipper Zero .ir file with a raw signal"></textarea></div>
++  </div>
++  <div id="remote-wave" class="wave"></div>
++  <div id="remote-result" class="triptych"></div>
++</section>
++
+ <section id="bench" aria-labelledby="h-bench">
+   <div class="intro">
+     <h2 id="h-bench">Change a program and see what notices</h2>
+diff --git a/playground/prerun.mjs b/playground/prerun.mjs
+index b3964570ca2acbd1862c6b465874ff3b879a28ab..8cc2ded1019ef4369fbbc64cd988bfd3c6fba629 100644
+--- a/playground/prerun.mjs
++++ b/playground/prerun.mjs
+@@ -27,6 +27,15 @@ const quiet = () => {};
+ const demo = bridge.invent(3, quiet);
+ fs.writeFileSync(path.join(site, "demo.json"), demo);
+ let bad = JSON.parse(demo).ok ? 0 : 1;
++const remotes = JSON.parse(fs.readFileSync(path.join(site, "remotes.json"), "utf8"));
++const first = remotes.findIndex((x) => x.name === "LG television");
++for (const [i, x] of remotes.entries()) {
++  if (i !== first && !process.argv.includes("--all")) continue;
++  const r = JSON.parse(bridge.remote(x.raw.join(" "), quiet));
++  if (i === first) fs.writeFileSync(path.join(site, "remote-demo.json"), JSON.stringify({ ...r, index: i }));
++  if (!r.ok) bad++;
++  console.log(`${r.ok ? "PASS" : "FAIL"} ${x.name}: ${r.learned.slice(0, 110)} ${r.why} (${r.clocks} clocks, ${r.secs.toFixed(1)} s)`);
++}
+ const all = process.argv.includes("--all");
+ const some = ["uart_tx", "ws2812", "i2c_master", "usb_ls_tx", "can_tx", "round3_flexray_tx"];
+ for (const c of library.filter((c) => all || some.includes(c.key))) {
+diff --git a/playground/style.css b/playground/style.css
+index 0209426bea6125de4b9d3415da54eb91f4807028..9962e45ce88490952fe7e24e1f613730cf3cb319 100644
+--- a/playground/style.css
++++ b/playground/style.css
+@@ -44,6 +44,11 @@ button.main:hover:not(:disabled) { background: var(--go-dark); }
+ button:disabled { opacity: .45; cursor: default; }
+ button.busy { cursor: progress; }
+ 
++select, .own textarea { font: inherit; font-size: .95rem; color: inherit; background: var(--paper); border: 2px solid var(--ink); border-radius: 3px; padding: .55rem .7rem; max-width: 100%; }
++.own { min-height: 0; }
++.own[hidden] { display: none; }
++.own textarea { width: 100%; font-size: .85rem; resize: vertical; font-variation-settings: "MONO" 1; }
++
+ /* recordings */
+ .wave { background: var(--paper); border-block: 2px solid var(--ink); }
+ .wave .lanes { display: grid; grid-template-columns: minmax(7.2rem, max-content) minmax(0, 1fr); }
+@@ -110,7 +115,7 @@ button.busy { cursor: progress; }
+ .verdict { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .8rem 1.6rem; align-items: center; padding: 1.2rem var(--side); }
+ #test-result { font-size: .95rem; overflow-wrap: anywhere; min-height: 1.6em; }
+ #test-waves .wave { margin-bottom: 1.2rem; }
+-#test-waves .wave .cap { padding: .5rem var(--side) .1rem; font-size: .88rem; color: var(--soft); }
++.wave .cap { padding: .5rem var(--side) .1rem; font-size: .88rem; color: var(--soft); }
+ .spin::after { content: ""; display: inline-block; width: .8em; height: .8em; margin-left: .5em; border: 2px solid var(--ink); border-right-color: transparent; border-radius: 50%; animation: turn .8s linear infinite; vertical-align: -.1em; }
+ @keyframes turn { to { transform: rotate(1turn); } }
+ 
+diff --git a/test/cosim/campaign.py b/test/cosim/campaign.py
+index 61a15ec018e6f4e293f82f41bec8a5b12f76eefe..74bac864782dd8259b1a45378e88d7a6dcf5f334 100644
+--- a/test/cosim/campaign.py
++++ b/test/cosim/campaign.py
+@@ -176,12 +176,14 @@ READ_WHILE = [
+     (HOST + r"(?:hwdata|waddr)\[\d+\]", lambda x, v, m: v(m[1] + ".hw_en")),
+     (HOST + r"shin\[(\d+)\]", lambda x, v, m: x.any(x.eq(_bits(v, m[1] + ".bitcnt", 5), n) for n in range(int(m[2]) + 1, 32))),
+     (HOST + r"(?:wr|rd_req|addr\[\d+\])", lambda x, v, m: v(m[1] + ".hdr") ^ 1),
++    (HOST + r"rd_next", lambda x, v, m: x.any([v(m[1] + ".hdr") ^ 1, *_bits(v, m[1] + ".bitcnt", 5)])),
+     (HOST + r"peek_valid", lambda x, v, m: x.any(v(m[1] + "." + n) for n in ("hdr", "rd_next", "rd_req", "wr")) ^ 1),
+ ]
+ # What is true in every state that the chip can be in (proved along the way): the host port fetches
+ # the next word within the first bit, and never while it receives an address.
+ ALWAYS = [
+     lambda x, v: x.OR(v("chip.u_host.hdr") ^ 1, x.any(v("chip.u_host." + n) for n in ("rd_next", "rd_req", "hr_en")) ^ 1),
++    lambda x, v: x.OR(v("chip.u_host.hdr") ^ 1, v("chip.u_host.hw_en") ^ 1),
+     lambda x, v: x.OR(v("chip.u_host.rd_next") ^ 1, x.eq(_bits(v, "chip.u_host.bitcnt", 5), 0)),
+     lambda x, v: x.OR(v("chip.u_host.rd_req") ^ 1, x.any(_bits(v, "chip.u_host.bitcnt", 5)[1:]) ^ 1),
+ ]
+@@ -199,6 +201,7 @@ def compare(a, b):
+     pair = {kind: a.pairs(b, kind) for kind in "ilo"}
+     if None in pair.values():
+         return None                                            # a register or a pin has gone: certainly not the same
++    shown = {}                                                 # {bank: its read data differs}
+     alias, pin, reg = {}, {i: n for n, i in a.names["o"].items()}, a.names["l"]
+     for n, i in reg.items():
+         alias.setdefault(i, []).append(n)
+@@ -231,6 +234,9 @@ def compare(a, b):
+             pd = x.load([a.points["o"][a.names["o"][f"chip.u_cluster.g_core[{c}].u_bank.wdata[{24 + k}]"]] for k in range(8)],
+                         {a.var["l"][reg[f"chip.u_host.hwdata[{k}]"]]: word[k] for k in range(24)})
+             facts.append(x.eq(word[24:], pd))
++        for c in split:
++            idx = [a.names["i"][f"chip.u_cluster.g_core[{c}].u_bank.rdata[{k}]"] for k in range(32)]
++            shown[c] = x.any(x.XOR(ea[a.var["i"][i]], eb[b.var["i"][pair["i"][i]]]) for i in idx)
+         return out
+ 
+     def apart(p, q, *given):
+@@ -263,25 +269,33 @@ def compare(a, b):
+     assert x.sat(facts_reset) is not None
+     given = [f(x, at(now)) for f in ALWAYS]
+     after = {i for i in alias if sa[i] != sb[i] and x.sat([x.XOR(sa[i], sb[i]), *facts_reset]) is not None}
+-    loose = {}
+-    for i in after | {i for i in alias if apart(na[i], nb[i], *given)}:
+-        rule = next(((m, f) for n in alias[i] for r, f in READ_WHILE if (m := re.fullmatch(r, n))), None)
+-        if rule is None:
++    loose, more = {}, after | {i for i in alias if apart(na[i], nb[i], *given)}
++    # The word that the SRAM of a stopped core shows is of no use while the host sends an address.
++    idle, stale = lambda v, c: x.AND(v("chip.u_host.hdr"), v(f"chip.u_cluster.en[{c}]") ^ 1), set()
++    while True:
++        for i in more:
++            loose[i] = next(((m, f) for n in alias[i] for r, f in READ_WHILE if (m := re.fullmatch(r, n))), None)
++            if loose[i] is None:
++                return None
++        # Two states that agree but for the loose registers, which agree while they are read.
++        now2 = {i: x.var(("other", i)) if i in loose else v for i, v in now.items()}
++        facts = []
++        (na, pa), (nb, pb) = clock(now, now2, "again", stale)
++        given = [f(x, at(now)) for f in ALWAYS] + [x.AND(f(x, at(now), m), x.XOR(now[i], now2[i])) ^ 1 for i, (m, f) in loose.items()]
++        given += [x.OR(idle(at(now), c), shown[c] ^ 1) for c in stale]
++        assert x.sat([*given, *facts]) is not None             # there are such states
++        assert not any(x.sat([f(x, at(na)) ^ 1, *given, *facts]) for f in ALWAYS)
++        bad = {n: int(m[1]) if (m := re.search(r"g_core\[(\d)\]\.u_bank\.addr", n)) else None for n in pins_apart(pa, pb, *given)}
++        if any(c is None or apart(pa[n], pb[n], *given, idle(at(na), c) ^ 1) for n, c in bad.items()):
+             return None
+-        loose[i] = rule
++        if any(apart(na[i], nb[i], *given, f(x, at(na), m)) for i, (m, f) in loose.items()):
++            return None
++        more = {i for i in alias if i not in loose and apart(na[i], nb[i], *given)}      # they pass it on
++        if not more and set(bad.values()) <= stale:
++            break
++        stale |= set(bad.values())
+     if any(x.sat([x.XOR(sa[i], sb[i]), f(x, at(sa), m), *facts_reset]) is not None for i, (m, f) in loose.items()):
+         return None                                            # it is read at once
+-    # Two states that agree but for the loose registers, which agree while they are read.
+-    now2 = {i: x.var(("other", i)) if i in loose else v for i, v in now.items()}
+-    facts = []
+-    (na, pa), (nb, pb) = clock(now, now2, "again")
+-    given = [f(x, at(now)) for f in ALWAYS] + [x.AND(f(x, at(now), m), x.XOR(now[i], now2[i])) ^ 1 for i, (m, f) in loose.items()]
+-    assert x.sat([*given, *facts]) is not None                 # there are such states
+-    assert not any(x.sat([f(x, at(na)) ^ 1, *given, *facts]) for f in ALWAYS)
+-    if pins_apart(pa, pb, *given):
+-        return None
+-    if any(apart(na[i], nb[i], *given, *([loose[i][1](x, at(na), loose[i][0])] if i in loose else [])) for i in alias):
+-        return None
+     return "unseen"
+ 
+ 
+diff --git a/test/cosim/run_cosim.py b/test/cosim/run_cosim.py
+index 7eee50f5bea016ff2a52da91243635f2ad1c5124..0a74fbdc2d318b070355f5ae56c74b9086f0918e 100644
+--- a/test/cosim/run_cosim.py
++++ b/test/cosim/run_cosim.py
+@@ -104,6 +104,9 @@ def gen(seed, cycles):
+             op(rst=1)
+             for a in r.sample(range(0x80, 0xC0), 12):          # read some of them, run on them for a while
+                 op(0, 1, a)
++            if r.random() < 0.5:                               # with the divider's fraction as the reset leaves it
++                for c in range(4):
++                    op(1, 0, 0x80 + 8 * c, r.randrange(1, 3) | (256 - r.choice([1, 3, 5, 85])) << 16)
+             op(1, 0, 0xA0, 0xF)
+             for _ in range(r.randrange(200)):
+                 op()
+diff --git a/video/README.md b/video/README.md
+index c0954e88209a2f86f7cbc658f65135d7507ccc0f..fbc5d029576b5ef0199e975d2a55582f7a0f65b3 100644
+--- a/video/README.md
++++ b/video/README.md
+@@ -6,6 +6,7 @@ Two minutes, no voice, made by a script. Nothing in it is drawn by hand:
+ |---|---|
+ | the unknown signal, the other cores, core 3's answer | one run of the chip's RTL ([`data.py`](data.py)), seed 110 of [`invent.py`](../test/learn/invent.py); the text under the waves is sigrok's |
+ | the program | what the learner wrote in that run |
++| the remote controls | recordings from the [Flipper-IRDB](https://github.com/Lucaslhm/Flipper-IRDB) (CC0), and what the RTL said after hearing them ([`remotes.py`](../test/learn/remotes.py)) |
+ | the wall of 126 waves | a piece of the recording of every test |
+ | the four captures | the logic analyser on the Basys 3, 16 and 17 December 2026 ([`captures`](../fpga/basys3/captures)) |
+ | the netlist, the layers | the submission of the gds workflow ([`assets.py`](assets.py)) |
+@@ -32,10 +33,11 @@ The picture carries the story alone. For a voice, these are the moments:
+ | 0:51 | The rest is proof. A SAT solver shows on the chip's Verilog that each instruction takes the time that was assumed. The netlist is proved equal to the Verilog, and the layout closes at 76 megahertz. |
+ | 1:05 | The program goes into core 3 while the other cores keep talking. It sends data that it has never heard, and the inventor's own receiver reads it. |
+ | 1:15 | We did this with two hundred random protocols. All two hundred worked. |
+-| 1:20 | The library has 126 programs. |
+-| 1:27 | Eighteen of the protocols were drawn by lot, and programmed by AI agents that had only the manual. All eighteen worked on the first run. |
+-| 1:36 | And this is the chip on an FPGA board, read by a logic analyser. |
+-| 1:46 | This is the layout that goes to the fab. You can run the chip in your browser. |
++| 1:20 | Then we gave it real remote controls: a television, an air conditioner, a Lego robot. One press of one button. Eight thousand recordings, and it learned ninety-nine percent of them. |
++| 1:30 | The library has 126 programs. |
++| 1:35 | Eighteen of the protocols were drawn by lot, and programmed by AI agents that had only the manual. All eighteen worked on the first run. |
++| 1:43 | And this is the chip on an FPGA board, read by a logic analyser. |
++| 1:53 | This is the layout that goes to the fab. You can run the chip in your browser. |
+ 
+ `ffmpeg -i polyglot.mp4 -i voice.wav -filter_complex "[0:a]volume=0.35[m];[m][1:a]amix=duration=first:normalize=0[a]" -map 0:v -map "[a]" -c:v copy out.mp4`
+ puts a recording over it.
+diff --git a/video/build.sh b/video/build.sh
+index b91f272323d193ec225ca992d745a635f3695614..56f0dced2a96699ea1d2d318622b0d21a3b23089 100755
+--- a/video/build.sh
++++ b/video/build.sh
+@@ -20,7 +20,7 @@ python3 "$here/data.py" "$out"
+ python3 "$here/assets.py" "$out" "$sub" "$tmp/package/files/recursive-latin-mono-normal.woff2"
+ cp "$here/film.html" "$here/film.js" "$out/"
+ python3 "$here/render.py" "$out" --cues
+-python3 "$here/sound.py" "$out/cues.json" 118 "$out/sound.wav"
++python3 "$here/sound.py" "$out/cues.json" 125 "$out/sound.wav"
+ n=$(nproc)
+ i=0
+ pids=
+diff --git a/video/data.py b/video/data.py
+index a1f00cec5778aea6cd0431ea35477349ad8cceaa..1a500b815db24b32120a499b5a935ab2c5f703a1 100644
+--- a/video/data.py
++++ b/video/data.py
+@@ -3,8 +3,9 @@
+     test/rtl/build.sh build/rtl; tools/prove/chip_aig.sh build/chip.aag
+     python3 video/data.py OUT_DIR
+ 
+-OUT_DIR gets data.js: an invented protocol from the first edge to the last, a piece of the recording
+-of each of the 126 tests, and four captures from the board.
++OUT_DIR gets data.js: an invented protocol from the first edge to the last, a dozen remote controls and
++what the chip says after hearing them, a piece of the recording of each of the 126 tests, and four captures
++from the board.
+ 
+ SPDX-License-Identifier: Apache-2.0
+ """
+@@ -70,6 +71,26 @@ def invented():
+                 uart=anns("uart:rx=TX:baudrate=115200:format=ascii", "RX"), i2c=anns("i2c:scl=SCL:sda=SDA", "Address/Data"))
+ 
+ 
++def remotes():
++    """Real remote controls: what the receiver showed and what the chip says, marks high, in microseconds."""
++    import remotes as rm
++    sys.path.insert(0, os.path.join(ROOT, "docs", "figures"))
++    from make import REMOTES
++    with open(os.path.join(ROOT, "playground", "remotes.json")) as f:
++        examples = {x["name"]: x for x in json.load(f)}
++    out = []
++    for name in REMOTES:
++        r, p, said = rm.learn_one(examples[name]["raw"], None)
++        assert not r["why"], name
++        frames = [(f, b) for f, _, _, b in said if b is not None]
++        big = max(range(len(frames)), key=lambda i: len(frames[i][0]))
++        k = sum(len(f) + 1 for f, _ in frames[:big])
++        heard, sent = [d / 60 for _, d in frames[big][0]], [d for _, d in r["out"][k:k + len(frames[big][0])]]
++        out.append(dict(name=name, span=round(max(sum(heard), sum(sent))),
++                        lanes=[dict(start=0, edges=[0] + [round(sum(x[:i + 1])) for i in range(len(x))]) for x in (heard, sent)]))
++    return out
++
++
+ def library():
+     """44 edges or so of every test."""
+     import runner
+@@ -132,7 +153,7 @@ def main(argv):
+     os.chdir(ROOT)
+     os.makedirs(argv[0], exist_ok=True)
+     rb.open_lib(os.path.join(ROOT, "build", "rtl"))
+-    data = dict(invented=invented(), board=board())
++    data = dict(invented=invented(), remotes=remotes(), board=board())
+     bench.Bench = rb.ChipBench
+     data["library"] = library()
+     path = os.path.join(argv[0], "data.js")
+diff --git a/video/render.py b/video/render.py
+index be222bb28d5dbc73c203e7744da62aae2905dd4f..eaf6591c1e8d667ec6346ea56bb2571883b4dfa7 100644
+--- a/video/render.py
++++ b/video/render.py
+@@ -60,13 +60,14 @@ def main(argv):
+                     f.write(shot(float(t)))
+             return 0
+         k, n = map(int, argv[argv.index("--part") + 1].split("/")) if "--part" in argv else (0, 1)
+-        for i, (a, z) in enumerate(page.evaluate("() => CUTS")):
++        cuts = page.evaluate("() => CUTS")
++        for i, (a, z) in enumerate(cuts):
+             if i % n != k:
+                 continue
+             out = os.path.join(d, f"part_{i:02d}.mp4")
+             tmp = os.path.join(d, f"tmp_{i:02d}.mp4")
+             enc = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "image2pipe", "-c:v", "mjpeg", "-framerate", str(FPS), "-i", "-", *ENC,
+-                                    "-crf", "18" if i < 5 else "27", tmp], stdin=subprocess.PIPE)
++                                    "-crf", "18" if i + 1 < len(cuts) else "27", tmp], stdin=subprocess.PIPE)
+             for f in range(round(a * FPS), round(z * FPS)):
+                 enc.stdin.write(shot(f / FPS))
+             enc.stdin.close()
