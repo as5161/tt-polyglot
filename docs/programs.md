@@ -59,8 +59,8 @@ python3 test/sigrok/xcheck_fast.py       # the bench's idle fast-forward is bit-
 | [`microwire_master`](../programs/microwire_master.pga) | 26 | Microwire 93C46: EWEN, WRITE with ready polling, READ | sigrok:microwire,eeprom93xx + 93C46 model |
 | [`mdio_master`](../programs/mdio_master.pga) | 29 | Clause 22 MDIO read/write | sigrok:mdio + PHY model |
 | [`jtag_master`](../programs/jtag_master.pga) | 34 | JTAG: reset, IR/DR scans, IDCODE, BYPASS | sigrok:jtag + TAP model |
-| [`swd`](../programs/swd.pga) | 14 | ARM SWD host vs an ADIv5 SW-DP model | model (test_swd.py) |
-| [`qspi_flash_read`](../programs/qspi_flash_read.pga) | 18 | Quad-SPI flash Fast Read Quad Output | model (QSPI flash, 0x6B) |
+| [`swd`](../programs/swd.pga) | 14 | ARM SWD host vs an ADIv5 SW-DP model | model (ADIv5 SW-DP) |
+| [`qspi_flash_read`](../programs/qspi_flash_read.pga) | 22 | Quad-SPI flash Fast Read Quad Output | model (QSPI flash, 0x6B) |
 | [`sdcard_spi_cmd`](../programs/sdcard_spi_cmd.pga) | 56 | SD card SPI-mode command engine, CRC7 in the CRC unit | sigrok:spi,sdcard_spi + card model (checks CRC7) |
 | [`sdcard_sd_cmd`](../programs/sdcard_sd_cmd.pga) | 40 | SD native-bus commands and R1/R2/R3/R7 responses | sigrok:sdcard_sd + card model (CRC7 both ways) |
 | [`tm1637`](../programs/tm1637.pga) | 21 | TM1637 4-digit display driver | model (TM1637 with ACKs) |
@@ -80,7 +80,7 @@ python3 test/sigrok/xcheck_fast.py       # the bench's idle fast-forward is bit-
 | [`ws2812`](../programs/ws2812.pga) | 4 | WS2812 800 kHz GRB stream | sigrok:rgb_led_ws281x |
 | [`ws2812_rx`](../programs/ws2812_rx.pga) | 4 | WS2812 stream receiver | sigrok:rgb_led_ws281x + ws2812 loopback |
 | [`apa102`](../programs/apa102.pga) | 18 | APA102/SK9822 LED strip, 15 MHz | model (APA102 strip) |
-| [`dshot600`](../programs/dshot600.pga) | 4 | DShot600, fractional divider | model (test_dshot.py) |
+| [`dshot600`](../programs/dshot600.pga) | 4 | DShot600, fractional divider | model (DShot600 decoder) |
 | [`wiegand_tx`](../programs/wiegand_tx.pga) | 10 | Wiegand 26-bit card format | sigrok:wiegand |
 | [`wiegand_rx`](../programs/wiegand_rx.pga) | 5 | Wiegand receiver (wait match on two lines) | sigrok:wiegand + wiegand_tx loopback |
 | [`ps2_device`](../programs/ps2_device.pga) | 12 | PS/2 keyboard to host, odd parity from the CRC engine | sigrok:ps2 |
@@ -98,19 +98,19 @@ python3 test/sigrok/xcheck_fast.py       # the bench's idle fast-forward is bit-
 | [`can_fd_tx`](../programs/can_fd_tx.pga) | 21 | CAN FD 500 k / 2 Mbit/s BRS, CRC-17 | sigrok:can (FD) |
 | [`j1850_vpw_tx`](../programs/j1850_vpw_tx.pga) | 55 | SAE J1850 VPW, CRC-8 in the CRC unit | model (independent VPW decoder, CRC-8 SAE J1850) |
 | [`arinc429_tx`](../programs/arinc429_tx.pga) | 26 | ARINC 429 100 kbit/s, parity in the CRC unit | model (independent bipolar-RZ decoder) |
-| [`mil1553_rt`](../programs/mil1553_rt.pga) | 25 | MIL-STD-1553B remote terminal | model (test_mil1553.py) |
-| [`mil1553_bc`](../programs/mil1553_bc.pga) | 39 | MIL-STD-1553B bus controller, parity in the CRC unit | mil1553_rt loopback |
+| [`mil1553_rt`](../programs/mil1553_rt.pga) | 64 | MIL-STD-1553B remote terminal: answers its commands within 4-12 us | model (MIL-STD-1553B encoder and decoder) |
+| [`mil1553_bc`](../programs/mil1553_bc.pga) | 52 | MIL-STD-1553B bus controller: messages, parity, response time | model (MIL-STD-1553B decoder) + mil1553_rt loopback |
 
 ## USB, Ethernet, line codes (11)
 
 | program | words | what | checked by |
 |---|---|---|---|
 | [`usb_ls_tx`](../programs/usb_ls_tx.pga) | 30 | USB 1.5 Mbit/s NRZI, stuffing, EOP | sigrok:usb_signalling,usb_packet |
-| [`usb_ls_rx`](../programs/usb_ls_rx.pga) | 49 | USB 1.5 Mbit/s receive, unstuffing, EOP | model (test_usb_ls_rx.py) |
-| [`usb_fs_tx`](../programs/usb_fs_tx.pga) | 14 | USB 12 Mbit/s NRZI via LCU | sigrok:usb_signalling,usb_packet |
-| [`usb_fs_rx`](../programs/usb_fs_rx.pga) | 15 | USB 12 Mbit/s receive and enumeration | model (test_usb_fs_enum.py) |
+| [`usb_ls_rx`](../programs/usb_ls_rx.pga) | 49 | USB 1.5 Mbit/s receive, unstuffing, EOP | model (USB 1.1 encoder) + usb_ls_tx loopback |
+| [`usb_fs_tx`](../programs/usb_fs_tx.pga) | 31 | USB 12 Mbit/s NRZI via LCU | sigrok:usb_signalling,usb_packet |
+| [`usb_fs_rx`](../programs/usb_fs_rx.pga) | 16 | USB 12 Mbit/s receive, unstuffing, EOP | model (USB 1.1 encoder) + usb_fs_tx loopback |
 | [`usb_pd_bmc_tx`](../programs/usb_pd_bmc_tx.pga) | 10 | USB-PD 300 kbit/s BMC, 4B5B, CRC-32 | sigrok:usb_power_delivery |
-| [`eth_10baset_tx`](../programs/eth_10baset_tx.pga) | 38 | 10BASE-T 10 Mbit/s TX, CRC-32 FCS vs zlib | model (test_eth_10baset.py) |
+| [`eth_10baset_tx`](../programs/eth_10baset_tx.pga) | 51 | 10BASE-T 10 Mbit/s TX: preamble, padding, CRC-32 on chip | model (IEEE 802.3 Manchester decoder, zlib CRC-32) |
 | [`manchester_tx`](../programs/manchester_tx.pga) | 6 | 10 Mbit/s Manchester, differential | model (IEEE 802.3 Manchester decoder) |
 | [`manchester_rx`](../programs/manchester_rx.pga) | 14 | IEEE Manchester decoder, edge re-timed | model (independent encoder, 0.97-1.03x rate) |
 | [`spdif_tx`](../programs/spdif_tx.pga) | 13 | S/PDIF 3 Mbit/s BMC subframe | model (test/proto/test_spdif.py) |
@@ -126,7 +126,7 @@ python3 test/sigrok/xcheck_fast.py       # the bench's idle fast-forward is bit-
 | [`tdm_tx`](../programs/tdm_tx.pga) | 15 | TDM8 audio, 6.144 MHz BCLK from the fractional divider | sigrok:tdm_audio |
 | [`pdm_mic_rx`](../programs/pdm_mic_rx.pga) | 17 | PDM microphone decimator, 2.5 MHz clock | model (sigma-delta PDM mic) |
 | [`vga_sync`](../programs/vga_sync.pga) | 51 | VGA 640x480@60 sync generator | model (VESA 640x480 timing checker) |
-| [`seven_seg_mux`](../programs/seven_seg_mux.pga) | 22 | 4-digit multiplexed 7-segment display | sigrok:seven_segment + model (ghosting check) |
+| [`seven_seg_mux`](../programs/seven_seg_mux.pga) | 23 | 4-digit multiplexed 7-segment display | sigrok:seven_segment + model (ghosting check) |
 | [`lcd_8080`](../programs/lcd_8080.pga) | 15 | 8080 parallel display bus, 100 ns/byte | model (8080 bus timing checker) |
 | [`hd44780_4bit`](../programs/hd44780_4bit.pga) | 25 | HD44780 LCD, 4-bit, timed waits | model (HD44780 timing checker) |
 
@@ -156,4 +156,4 @@ python3 test/sigrok/xcheck_fast.py       # the bench's idle fast-forward is bit-
 | [`stepper_stepdir`](../programs/stepper_stepdir.pga) | 6 | step/dir pulse train with a host-shaped ramp | sigrok:stepper_motor |
 | [`quadrature_tx`](../programs/quadrature_tx.pga) | 40 | Quadrature encoder emulator | sigrok:graycode + quadrature_rx loopback |
 | [`quadrature_rx`](../programs/quadrature_rx.pga) | 29 | 4x quadrature decoder (jump table) | model (independent quadrature stimulus) |
-| [`edge_capture`](../programs/edge_capture.pga) | 10 | logic analyser: (state, timestamp) per edge | model (test_edge_capture.py) |
+| [`edge_capture`](../programs/edge_capture.pga) | 10 | logic analyser: (state, timestamp) per edge | model (random edges) |

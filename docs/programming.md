@@ -50,6 +50,23 @@ python -m polyglot.run ws2812.pga --push 0xFF00,0x0F5A --cycles 2000 --vcd ws.vc
 The simulator is the same model the RTL is verified against cycle by cycle,
 so what you see in `ws.vcd` is what the chip will do.
 
+`polyglot.bench` runs it with wires, stimuli and sigrok's decoders around it:
+
+```python
+from polyglot.bench import Bench
+b = Bench(nets=[("uo0", "ui0")])          # a jumper from uo0 to ui0
+b.load(0, "programs/uart_tx.pga")
+b.load(1, "programs/uart_rx.pga")
+b.push(0, 0x48, 0x69)
+b.run(12000, record=["uo0"])
+b.decode([("RX", "uo0")], "uart:rx=RX:baudrate=115200", "uart=rx-data")   # ['48', '69']
+b.rx[1]                                    # words from core 1: [0x48, 0x69]
+```
+
+`stim=f` puts a device on the pins: `f(t)` returns `{pin: level}` for the pins it
+drives and can read what the chip drives in `b.m.pout` and `b.m.poe`.
+`test/rtl` runs the same benches on the chip's RTL through its 24 pins.
+
 ## 4. Run on the chip
 
 ```python
@@ -58,10 +75,47 @@ chip.start(0b0100)
 chip.push(2, 0xFF00, 0x0F5A)
 ```
 
+## 5. Count what the host can deliver
+
+The host port is SPI at clk/8 or slower: a frame is a 16-bit header and 24 bits per
+word. At 60 MHz a word takes 192 clocks (3.2 us) inside a burst and about
+350 clocks (6 us) when the host polls `FIFOSTAT` for every word. Each FIFO is 4
+words deep, 8 with `.fifo_join`.
+
+* **The wire is slower than that** (a 16-bit word lasts more than 6 us, up to
+  about 2.6 Mbit/s): autopull and autopush, nothing else to do.
+* **The wire is faster**: collect the message first. `mov osr, status` gives the
+  number of words in the TX FIFO in bits 2:0 (7 means 7 or 8); wait for enough of
+  them, then send without a gap (`usb_fs_tx`, `eth_10baset_tx`). Pack 16 bits in
+  every word, and let the program make what it can compute: preamble, padding, CRC.
+* **The protocol wants an answer in microseconds**: a host that sees a word arrive
+  needs about 1,000 clocks (17 us) to answer it. Queue the answer beforehand and let
+  the program decide when to send it (`mil1553_rt`), or use a second core and a flag.
+
+## 6. Traps
+
+Each of these was a bug in the program library, found on the chip's pins.
+
+* `uo7` is the host's MISO. A window (`.out`, `.set`, `.side`) that covers it is an
+  assembler error.
+* An input is seen 2 clocks after the pad, and an output changes 1 clock after its
+  instruction. A device that answers a clock edge is read safely one whole clock period
+  after that edge, as the next one goes out (`qspi_flash_read`).
+* A stuffed bit of the line-coding unit does not shift the OSR. If it falls between two
+  words the OSR is still empty after it, so a loop that counts words with `jmp x--`
+  counts one too many. Load the next word with `pull` before the `out`
+  (`ax25_hdlc_tx`), or test `txne` (`usb_fs_tx`). A frame can also end in one.
+* `mov isr, ...` re-arms the line decoder from the level of pin `IN_BASE`, and the encoder
+  shares that state. Arm the encoder with `set pins` just before the first coded bit.
+* A line that is already active when the core starts is not a start bit: wait for idle
+  first (`uart_rx`).
+* `wait match` and `mov x, pins` see 16 pins from `IN_BASE`, the other cores' too: mask them.
+
 ## Idioms
 
 | need | idiom |
 |---|---|
+| a message faster than the host port | `mov osr, status` / `out x, 3`: wait until it is in the FIFO |
 | exact bit timing | delays on every instruction; make every branch path the same length |
 | clock + data in one instruction | `out pins, 1 side 0 [1]` |
 | sample in the middle of a bit | `wait 0 pin 0` on the start edge, then `set x, 7 [10]` |
