@@ -1,0 +1,258 @@
+diff --git a/docs/programming.md b/docs/programming.md
+index 3642e825b568e159f27eb706405f4a4f6ad46bbc..0896c0cf05a4e06d7d920c976e930a4fca556cab 100644
+--- a/docs/programming.md
++++ b/docs/programming.md
+@@ -50,6 +50,23 @@ python -m polyglot.run ws2812.pga --push 0xFF00,0x0F5A --cycles 2000 --vcd ws.vc
+ The simulator is the same model the RTL is verified against cycle by cycle,
+ so what you see in `ws.vcd` is what the chip will do.
+ 
++`polyglot.bench` runs it with wires, stimuli and sigrok's decoders around it:
++
++```python
++from polyglot.bench import Bench
++b = Bench(nets=[("uo0", "ui0")])          # a jumper from uo0 to ui0
++b.load(0, "programs/uart_tx.pga")
++b.load(1, "programs/uart_rx.pga")
++b.push(0, 0x48, 0x69)
++b.run(12000, record=["uo0"])
++b.decode([("RX", "uo0")], "uart:rx=RX:baudrate=115200", "uart=rx-data")   # ['48', '69']
++b.rx[1]                                    # words from core 1: [0x48, 0x69]
++```
++
++`stim=f` puts a device on the pins: `f(t)` returns `{pin: level}` for the pins it
++drives and can read what the chip drives in `b.m.pout` and `b.m.poe`.
++`test/rtl` runs the same benches on the chip's RTL through its 24 pins.
++
+ ## 4. Run on the chip
+ 
+ ```python
+@@ -58,10 +75,47 @@ chip.start(0b0100)
+ chip.push(2, 0xFF00, 0x0F5A)
+ ```
+ 
++## 5. Count what the host can deliver
++
++The host port is SPI at clk/8 or slower: a frame is a 16-bit header and 24 bits per
++word. At 60 MHz a word takes 192 clocks (3.2 us) inside a burst and about
++350 clocks (6 us) when the host polls `FIFOSTAT` for every word. Each FIFO is 4
++words deep, 8 with `.fifo_join`.
++
++* **The wire is slower than that** (a 16-bit word lasts more than 6 us, up to
++  about 2.6 Mbit/s): autopull and autopush, nothing else to do.
++* **The wire is faster**: collect the message first. `mov osr, status` gives the
++  number of words in the TX FIFO in bits 2:0 (7 means 7 or 8); wait for enough of
++  them, then send without a gap (`usb_fs_tx`, `eth_10baset_tx`). Pack 16 bits in
++  every word, and let the program make what it can compute: preamble, padding, CRC.
++* **The protocol wants an answer in microseconds**: a host that sees a word arrive
++  needs about 1,000 clocks (17 us) to answer it. Queue the answer beforehand and let
++  the program decide when to send it (`mil1553_rt`), or use a second core and a flag.
++
++## 6. Traps
++
++Each of these was a bug in the program library, found on the chip's pins.
++
++* `uo7` is the host's MISO. A window (`.out`, `.set`, `.side`) that covers it is an
++  assembler error.
++* An input is seen 2 clocks after the pad, and an output changes 1 clock after its
++  instruction. A device that answers a clock edge is read safely one whole clock period
++  after that edge, as the next one goes out (`qspi_flash_read`).
++* A stuffed bit of the line-coding unit does not shift the OSR. If it falls between two
++  words the OSR is still empty after it, so a loop that counts words with `jmp x--`
++  counts one too many. Load the next word with `pull` before the `out`
++  (`ax25_hdlc_tx`), or test `txne` (`usb_fs_tx`). A frame can also end in one.
++* `mov isr, ...` re-arms the line decoder from the level of pin `IN_BASE`, and the encoder
++  shares that state. Arm the encoder with `set pins` just before the first coded bit.
++* A line that is already active when the core starts is not a start bit: wait for idle
++  first (`uart_rx`).
++* `wait match` and `mov x, pins` see 16 pins from `IN_BASE`, the other cores' too: mask them.
++
+ ## Idioms
+ 
+ | need | idiom |
+ |---|---|
++| a message faster than the host port | `mov osr, status` / `out x, 3`: wait until it is in the FIFO |
+ | exact bit timing | delays on every instruction; make every branch path the same length |
+ | clock + data in one instruction | `out pins, 1 side 0 [1]` |
+ | sample in the middle of a bit | `wait 0 pin 0` on the start edge, then `set x, 7 [10]` |
+diff --git a/docs/programs.md b/docs/programs.md
+index 376d94eaec53686e61e8e315d6833ff355bb228f..c68d942364d790288fc9bbc12612a13829d69040 100644
+--- a/docs/programs.md
++++ b/docs/programs.md
+@@ -59,8 +59,8 @@ python3 test/sigrok/xcheck_fast.py       # the bench's idle fast-forward is bit-
+ | [`microwire_master`](../programs/microwire_master.pga) | 26 | Microwire 93C46: EWEN, WRITE with ready polling, READ | sigrok:microwire,eeprom93xx + 93C46 model |
+ | [`mdio_master`](../programs/mdio_master.pga) | 29 | Clause 22 MDIO read/write | sigrok:mdio + PHY model |
+ | [`jtag_master`](../programs/jtag_master.pga) | 34 | JTAG: reset, IR/DR scans, IDCODE, BYPASS | sigrok:jtag + TAP model |
+-| [`swd`](../programs/swd.pga) | 14 | ARM SWD host vs an ADIv5 SW-DP model | model (test_swd.py) |
+-| [`qspi_flash_read`](../programs/qspi_flash_read.pga) | 18 | Quad-SPI flash Fast Read Quad Output | model (QSPI flash, 0x6B) |
++| [`swd`](../programs/swd.pga) | 14 | ARM SWD host vs an ADIv5 SW-DP model | model (ADIv5 SW-DP) |
++| [`qspi_flash_read`](../programs/qspi_flash_read.pga) | 22 | Quad-SPI flash Fast Read Quad Output | model (QSPI flash, 0x6B) |
+ | [`sdcard_spi_cmd`](../programs/sdcard_spi_cmd.pga) | 56 | SD card SPI-mode command engine, CRC7 in the CRC unit | sigrok:spi,sdcard_spi + card model (checks CRC7) |
+ | [`sdcard_sd_cmd`](../programs/sdcard_sd_cmd.pga) | 40 | SD native-bus commands and R1/R2/R3/R7 responses | sigrok:sdcard_sd + card model (CRC7 both ways) |
+ | [`tm1637`](../programs/tm1637.pga) | 21 | TM1637 4-digit display driver | model (TM1637 with ACKs) |
+@@ -80,7 +80,7 @@ python3 test/sigrok/xcheck_fast.py       # the bench's idle fast-forward is bit-
+ | [`ws2812`](../programs/ws2812.pga) | 4 | WS2812 800 kHz GRB stream | sigrok:rgb_led_ws281x |
+ | [`ws2812_rx`](../programs/ws2812_rx.pga) | 4 | WS2812 stream receiver | sigrok:rgb_led_ws281x + ws2812 loopback |
+ | [`apa102`](../programs/apa102.pga) | 18 | APA102/SK9822 LED strip, 15 MHz | model (APA102 strip) |
+-| [`dshot600`](../programs/dshot600.pga) | 4 | DShot600, fractional divider | model (test_dshot.py) |
++| [`dshot600`](../programs/dshot600.pga) | 4 | DShot600, fractional divider | model (DShot600 decoder) |
+ | [`wiegand_tx`](../programs/wiegand_tx.pga) | 10 | Wiegand 26-bit card format | sigrok:wiegand |
+ | [`wiegand_rx`](../programs/wiegand_rx.pga) | 5 | Wiegand receiver (wait match on two lines) | sigrok:wiegand + wiegand_tx loopback |
+ | [`ps2_device`](../programs/ps2_device.pga) | 12 | PS/2 keyboard to host, odd parity from the CRC engine | sigrok:ps2 |
+@@ -98,19 +98,19 @@ python3 test/sigrok/xcheck_fast.py       # the bench's idle fast-forward is bit-
+ | [`can_fd_tx`](../programs/can_fd_tx.pga) | 21 | CAN FD 500 k / 2 Mbit/s BRS, CRC-17 | sigrok:can (FD) |
+ | [`j1850_vpw_tx`](../programs/j1850_vpw_tx.pga) | 55 | SAE J1850 VPW, CRC-8 in the CRC unit | model (independent VPW decoder, CRC-8 SAE J1850) |
+ | [`arinc429_tx`](../programs/arinc429_tx.pga) | 26 | ARINC 429 100 kbit/s, parity in the CRC unit | model (independent bipolar-RZ decoder) |
+-| [`mil1553_rt`](../programs/mil1553_rt.pga) | 25 | MIL-STD-1553B remote terminal | model (test_mil1553.py) |
+-| [`mil1553_bc`](../programs/mil1553_bc.pga) | 39 | MIL-STD-1553B bus controller, parity in the CRC unit | mil1553_rt loopback |
++| [`mil1553_rt`](../programs/mil1553_rt.pga) | 64 | MIL-STD-1553B remote terminal: answers its commands within 4-12 us | model (MIL-STD-1553B encoder and decoder) |
++| [`mil1553_bc`](../programs/mil1553_bc.pga) | 52 | MIL-STD-1553B bus controller: messages, parity, response time | model (MIL-STD-1553B decoder) + mil1553_rt loopback |
+ 
+ ## USB, Ethernet, line codes (11)
+ 
+ | program | words | what | checked by |
+ |---|---|---|---|
+ | [`usb_ls_tx`](../programs/usb_ls_tx.pga) | 30 | USB 1.5 Mbit/s NRZI, stuffing, EOP | sigrok:usb_signalling,usb_packet |
+-| [`usb_ls_rx`](../programs/usb_ls_rx.pga) | 49 | USB 1.5 Mbit/s receive, unstuffing, EOP | model (test_usb_ls_rx.py) |
+-| [`usb_fs_tx`](../programs/usb_fs_tx.pga) | 14 | USB 12 Mbit/s NRZI via LCU | sigrok:usb_signalling,usb_packet |
+-| [`usb_fs_rx`](../programs/usb_fs_rx.pga) | 15 | USB 12 Mbit/s receive and enumeration | model (test_usb_fs_enum.py) |
++| [`usb_ls_rx`](../programs/usb_ls_rx.pga) | 49 | USB 1.5 Mbit/s receive, unstuffing, EOP | model (USB 1.1 encoder) + usb_ls_tx loopback |
++| [`usb_fs_tx`](../programs/usb_fs_tx.pga) | 31 | USB 12 Mbit/s NRZI via LCU | sigrok:usb_signalling,usb_packet |
++| [`usb_fs_rx`](../programs/usb_fs_rx.pga) | 16 | USB 12 Mbit/s receive, unstuffing, EOP | model (USB 1.1 encoder) + usb_fs_tx loopback |
+ | [`usb_pd_bmc_tx`](../programs/usb_pd_bmc_tx.pga) | 10 | USB-PD 300 kbit/s BMC, 4B5B, CRC-32 | sigrok:usb_power_delivery |
+-| [`eth_10baset_tx`](../programs/eth_10baset_tx.pga) | 38 | 10BASE-T 10 Mbit/s TX, CRC-32 FCS vs zlib | model (test_eth_10baset.py) |
++| [`eth_10baset_tx`](../programs/eth_10baset_tx.pga) | 51 | 10BASE-T 10 Mbit/s TX: preamble, padding, CRC-32 on chip | model (IEEE 802.3 Manchester decoder, zlib CRC-32) |
+ | [`manchester_tx`](../programs/manchester_tx.pga) | 6 | 10 Mbit/s Manchester, differential | model (IEEE 802.3 Manchester decoder) |
+ | [`manchester_rx`](../programs/manchester_rx.pga) | 14 | IEEE Manchester decoder, edge re-timed | model (independent encoder, 0.97-1.03x rate) |
+ | [`spdif_tx`](../programs/spdif_tx.pga) | 13 | S/PDIF 3 Mbit/s BMC subframe | model (test/proto/test_spdif.py) |
+@@ -126,7 +126,7 @@ python3 test/sigrok/xcheck_fast.py       # the bench's idle fast-forward is bit-
+ | [`tdm_tx`](../programs/tdm_tx.pga) | 15 | TDM8 audio, 6.144 MHz BCLK from the fractional divider | sigrok:tdm_audio |
+ | [`pdm_mic_rx`](../programs/pdm_mic_rx.pga) | 17 | PDM microphone decimator, 2.5 MHz clock | model (sigma-delta PDM mic) |
+ | [`vga_sync`](../programs/vga_sync.pga) | 51 | VGA 640x480@60 sync generator | model (VESA 640x480 timing checker) |
+-| [`seven_seg_mux`](../programs/seven_seg_mux.pga) | 22 | 4-digit multiplexed 7-segment display | sigrok:seven_segment + model (ghosting check) |
++| [`seven_seg_mux`](../programs/seven_seg_mux.pga) | 23 | 4-digit multiplexed 7-segment display | sigrok:seven_segment + model (ghosting check) |
+ | [`lcd_8080`](../programs/lcd_8080.pga) | 15 | 8080 parallel display bus, 100 ns/byte | model (8080 bus timing checker) |
+ | [`hd44780_4bit`](../programs/hd44780_4bit.pga) | 25 | HD44780 LCD, 4-bit, timed waits | model (HD44780 timing checker) |
+ 
+@@ -156,4 +156,4 @@ python3 test/sigrok/xcheck_fast.py       # the bench's idle fast-forward is bit-
+ | [`stepper_stepdir`](../programs/stepper_stepdir.pga) | 6 | step/dir pulse train with a host-shaped ramp | sigrok:stepper_motor |
+ | [`quadrature_tx`](../programs/quadrature_tx.pga) | 40 | Quadrature encoder emulator | sigrok:graycode + quadrature_rx loopback |
+ | [`quadrature_rx`](../programs/quadrature_rx.pga) | 29 | 4x quadrature decoder (jump table) | model (independent quadrature stimulus) |
+-| [`edge_capture`](../programs/edge_capture.pga) | 10 | logic analyser: (state, timestamp) per edge | model (test_edge_capture.py) |
++| [`edge_capture`](../programs/edge_capture.pga) | 10 | logic analyser: (state, timestamp) per edge | model (random edges) |
+diff --git a/heldout/POOL3.md b/heldout/POOL3.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..307f75539f5b68f98b5f6a7fb8a84743565d8ed2
+--- /dev/null
++++ b/heldout/POOL3.md
+@@ -0,0 +1,67 @@
++# Held-out round 3: 18 protocols, authors who see only the documentation
++
++Rounds [1](POOL.md) and [2](POOL2.md) asked whether the frozen chip can do a
++protocol nobody prepared. This one also asks whether somebody else can teach it
++one from the documentation alone. This file is public before the draw.
++
++**Frozen:** the RTL and the assembler. Nothing in the pool is in `programs/` or was
++drawn before, and none of it was written or prototyped before the draw.
++
++**The draw:** 18 of the 36 entries, from the drand mainnet beacon (`default`
++chain): the first round at least 15 minutes after the GitHub commit that adds
++this file, `python3 heldout/draw.py <round> <randomness> --pool 36 --draw 18`.
++
++**The judges come first.** For each drawn entry a task sheet (pins, what the
++host pushes and what it must get back) and a judge are written before any
++program. A judge is a sigrok decoder, an independent decoder, a device model that
++answers on the pins, or several of these. Each must accept a reference waveform
++and reject a broken one. The task sheets and the SHA-256 of the judges are
++committed before the authors start; the judges are published with the results.
++
++**The authors** are AI agents (Claude), each with three entries. They get `docs/`,
++`tools/`, `programs/` and the task sheets. They do not get `src/`, `test/`,
++`heldout/`, the judges or each other's work.
++
++**Scoring:** a submission is run once by its judge on the chip's RTL, programs
++loaded and FIFOs served through the SPI port, as in `test/rtl`. That first result
++is the score. A program that fails may be corrected with the judge's message in
++hand; it is then listed as corrected, with what was wrong.
++
++| # | protocol | role on the chip |
++|---|---|---|
++| 0 | EM4100 125 kHz RFID tag, 64-bit Manchester frame with row and column parity | tag |
++| 1 | Miller (delay) encoding | transmitter |
++| 2 | SSI absolute encoder, clock burst and Gray-coded position | master |
++| 3 | Oregon Scientific v2.1 433 MHz weather sensor packet | sensor |
++| 4 | AC'97 link, codec register write in a 256-bit frame | controller |
++| 5 | Xicor X2444 serial NOVRAM, write and read | master |
++| 6 | NMRA DCC model railway, speed packet | command station |
++| 7 | Nintendo 64 / GameCube Joybus, poll command and reply | console |
++| 8 | TI HDQ battery gauge, register read | host |
++| 9 | Intel LPC bus, I/O write cycle | host |
++| 10 | FlexRay static frame, header CRC-11 and frame CRC-24 | node transmitter |
++| 11 | ATA5577 / T55xx 125 kHz RFID, write command with gap coding | reader |
++| 12 | Avago ADNS-5020 3-wire serial, register write and read on one data line | host |
++| 13 | AVR in-system programming, programming enable and signature read | programmer |
++| 14 | KNX TP1, one telegram, active-0 pulses | device |
++| 15 | BiSS-C absolute encoder read with CRC-6 | master |
++| 16 | PSI5 sensor frame, Manchester 125 kbit/s with parity | sensor |
++| 17 | Microchip PIC ICSP, load data and read data | programmer |
++| 18 | IEEE 1284 compatibility mode (Centronics), nStrobe / Busy / nAck | host |
++| 19 | Titan Micro TM1638, display write and key scan read on one data line | master |
++| 20 | Zilog Z80 bus, opcode fetch, memory read and memory write cycles | CPU |
++| 21 | Intel MCS-48 bus, external program memory fetch with ALE and PSEN | CPU |
++| 22 | EM4305 125 kHz RFID, write word command | reader |
++| 23 | Sitronix ST7735 display serial interface, commands and pixel data with D/C | host |
++| 24 | Siemens SDA2506 EEPROM, 3-wire read | master |
++| 25 | SuperH AUD branch trace | target |
++| 26 | Microchip UNI/O single-wire EEPROM, Manchester with SAK, read | master |
++| 27 | Atmel SWI single-wire (ATSHA204A), wake, command and response | host |
++| 28 | Microchip UPDI, break, synch, LDCS and STCS on one wire | programmer |
++| 29 | Silicon Labs C2 debug, device ID read | programmer |
++| 30 | ISO 7816-3 smart card, T = 0 character with parity error signal and repeat | reader |
++| 31 | MIPI RFFE, register write and read with parity | master |
++| 32 | SMPTE 12M linear time code, 80-bit biphase mark frame | generator |
++| 33 | SAE J1850 PWM 41.6 kbit/s, differential frame with CRC | node transmitter |
++| 34 | Apple Desktop Bus, Talk command and device reply | host |
++| 35 | Bidirectional DShot, inverted frame and GCR telemetry reply | flight controller |
+diff --git a/heldout/draw.py b/heldout/draw.py
+index 5c9808bea8a334703713f863b8d3b32ebc1adccf..8a387df996b032567f7edfb2be7c31fe8ad79847 100644
+--- a/heldout/draw.py
++++ b/heldout/draw.py
+@@ -1,9 +1,10 @@
+ #!/usr/bin/env python3
+ """Draw the held-out protocols from a drand round (see POOL.md).
+ 
+-    python3 heldout/draw.py <round> <randomness-hex> [--pool N]
++    python3 heldout/draw.py <round> <randomness-hex> [--pool N] [--draw N]
+ 
+-Round 1 (POOL.md): pool 16.  Round 2 (POOL2.md): --pool 24.
++Round 1 (POOL.md): 4 of 16.  Round 2 (POOL2.md): --pool 24.
++Round 3 (POOL3.md): --pool 36 --draw 18.
+ """
+ import hashlib
+ import sys
+@@ -12,9 +13,9 @@ POOL = 16
+ DRAW = 4
+ 
+ 
+-def draw(seed, pool=POOL):
++def draw(seed, pool=POOL, n=DRAW):
+     out, k = [], 0
+-    while len(out) < DRAW:
++    while len(out) < n:
+         i = int(hashlib.sha256((seed + str(k)).encode()).hexdigest(), 16) % pool
+         if i not in out:
+             out.append(i)
+@@ -23,10 +24,12 @@ def draw(seed, pool=POOL):
+ 
+ 
+ if __name__ == "__main__":
+-    pool = POOL
++    pool, n = POOL, DRAW
+     if "--pool" in sys.argv:
+         pool = int(sys.argv[sys.argv.index("--pool") + 1])
++    if "--draw" in sys.argv:
++        n = int(sys.argv[sys.argv.index("--draw") + 1])
+     rnd, seed = sys.argv[1], sys.argv[2].strip().lower()
+     assert len(seed) == 64 and all(c in "0123456789abcdef" for c in seed), "randomness must be 64 hex digits"
+     print(f"drand round {rnd}: randomness {seed}")
+-    print("drawn pool indices:", draw(seed, pool))
++    print("drawn pool indices:", draw(seed, pool, n))
