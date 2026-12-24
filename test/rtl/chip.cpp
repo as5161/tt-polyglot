@@ -37,6 +37,10 @@ struct Chip {
   uint32_t netpins = 0;
   int lag = 0;                         // extra delay of the general inputs, clocks
   std::deque<uint32_t> line;
+  uint32_t noise = 0;                  // pins nobody uses: they toggle at random
+  uint32_t nz = 0;
+  int nzwait = 0;
+  uint64_t rng = 0x9E3779B97F4A7C15;
 
   // --- SPI master, mode 0, `half` clocks per half period
   int half = 4;
@@ -93,6 +97,11 @@ struct Chip {
     t++;
   }
 
+  uint32_t random() {                  // xorshift64*
+    rng ^= rng >> 12; rng ^= rng << 25; rng ^= rng >> 27;
+    return uint32_t(rng * 0x2545F4914F6CDD1DULL >> 32);
+  }
+
   // Levels on the pins: outputs, pull-ups, external drivers, wires.
   uint32_t levels(uint32_t em, uint32_t ev) const {
     uint32_t v = (pout & 0xFF00) | (pout & poe & 0xFF) | (~poe & 0xFF) | 0x1F0000;
@@ -103,7 +112,8 @@ struct Chip {
       bool high = (pout & d) == d && (ev & x) == x;
       v = high ? v | n : v & ~n;
     }
-    return v;
+    uint32_t z = noise & ~(em | netpins | 0xFF00 | poe);
+    return (v & ~z) | (nz & z);
   }
 
   void start(Frame &&g) {
@@ -202,6 +212,7 @@ struct Chip {
   }
 
   void step(uint32_t em, uint32_t ev) {
+    if (noise && --nzwait < 0) { nz = random(); nzwait = random() % 40; }
     pins = levels(em, ev);
     if (!chans.empty() && t % every == 0) {
       uint32_t b = 0;
@@ -250,6 +261,7 @@ int chip_has_gate() {
 void chip_net(Chip *c, uint32_t mask) { c->nets.push_back(mask); c->netpins |= mask; }
 void chip_half(Chip *c, int h) { c->half = h; }
 void chip_lag(Chip *c, int n) { c->lag = n; }
+void chip_noise(Chip *c, uint32_t mask) { c->noise = mask; }
 void chip_record(Chip *c, const int *ch, int n, uint64_t every) { c->chans.assign(ch, ch + n); c->every = int(every); }
 uint64_t chip_run(Chip *c, uint64_t n, uint32_t em, uint32_t ev, int stop_change, int stop_frame) {
   return c->run(n, em, ev, stop_change != 0, stop_frame);

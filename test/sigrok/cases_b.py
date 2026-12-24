@@ -535,6 +535,8 @@ def hdlc_decode(trace, bit_clk):
                 ones = 0
                 if c == "0":
                     continue                     # stuffed zero
+                out = [0]                        # six ones and no flag: abort or idle line
+                break
             out.append(int(c))
             ones = ones + 1 if c == "1" else 0
         if len(out) % 8:

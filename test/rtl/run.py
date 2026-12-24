@@ -6,8 +6,9 @@
     test/rtl/build.sh build/gate netlist.v cells.lib  # RTL + tapeout netlist
     python3 test/rtl/run.py build/gate --gate [--shard 0/2]
 
---lag N adds N clocks of input delay (pads, board, device).  --json FILE
-writes the results.
+--lag N adds N clocks of input delay (pads, board, device).  --noise puts
+random levels on every pin that the case does not use.  --json FILE writes the
+results.
 
 SPDX-License-Identifier: Apache-2.0
 """
@@ -39,6 +40,7 @@ def main(argv):
     rb.LAG = option(argv, "--lag", int, 0)
     out = option(argv, "--json")
     gate = "--gate" in argv
+    rb.NOISE = "--noise" in argv
     argv = [a for a in argv if not a.startswith("--")]
     rb.open_lib(argv[0], gate)
     bench.Bench = rb.ChipBench                       # before the cases import it

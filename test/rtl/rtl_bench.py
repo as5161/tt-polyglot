@@ -22,6 +22,7 @@ from polyglot.asm import assemble  # noqa: E402
 LIB = None
 GATE = False
 LAG = 0                 # extra input delay in clocks: pads, board and device
+NOISE = False           # random levels on every pin that no program, wire or device uses
 STATS = dict(cycles=0, gate_cycles=0, gate_bad=0, benches=0, first=None)
 LIVE = []
 
@@ -40,12 +41,38 @@ def open_lib(path, gate=False):
             ("chip_pins", u32, [p]), ("chip_pout", u32, [p]), ("chip_poe", u32, [p]), ("chip_trace_n", u64, [p]),
             ("chip_trace", None, [p, C.c_char_p, u64, u64]), ("chip_gate_bad", u64, [p]),
             ("chip_gate_first", u64, [p]), ("chip_gate_cycles", u64, [p]), ("chip_lag", None, [p, i]),
-            ("chip_stream", None, [p, i]), ("chip_time", u64, [p]), ("chip_clean", u64, [p]), ("chip_fed", u64, [p])]:
+            ("chip_stream", None, [p, i]), ("chip_noise", None, [p, u32]), ("chip_time", u64, [p]), ("chip_clean", u64, [p]), ("chip_fed", u64, [p])]:
         f = getattr(LIB, name)
         f.restype, f.argtypes = res, args
     GATE = gate
     if gate and not LIB.chip_has_gate():
         raise SystemExit("this library was built without a netlist")
+
+
+def pins_of(prog):
+    """Every pin a program reads or drives, from its words and configuration."""
+    c, s = prog.cfg, set()
+    for base, n in (("out_base", c["out_cnt"]), ("set_base", c["set_cnt"]), ("side_base", c["side_cnt"])):
+        s |= {(c[base] + i) & 31 for i in range(n)}
+    if c.get("dpll_mode"):
+        s.add(c["jmp_pin"])
+    for w in prog.words:
+        op = (w >> 20) & 15
+        if op == 0 and (w >> 7) & 15 in (6, 8):                       # jmp pin / !pin
+            s.add(c["jmp_pin"])
+        elif op == 1 and (w >> 8) & 3 == 0:                           # wait gpio n
+            s.add(w & 31)
+        elif op == 1 and (w >> 8) & 3 == 1:                           # wait pin n
+            s.add((c["in_base"] + (w & 31)) & 31)
+        elif op == 2 and (w >> 8) & 7 == 0:                           # in pins, n
+            s |= {(c["in_base"] + i) & 31 for i in range(w & 15 or 16)}
+        elif op == 5 and w & 15 == 0 or op == 1 and (w >> 8) & 3 == 3:  # mov x, pins / wait match: masked reads
+            s |= {(c["in_base"] + i) & 31 for i in range(READS.get(prog.name, 16))}
+    return s
+
+
+# Programs that read all 16 pins from IN_BASE in one instruction and mask them: how many of those they use.
+READS = {}
 
 
 class _Fifo:
@@ -83,6 +110,7 @@ class ChipBench(bench.Bench):
         self.chans = []
         self.mask = 0
         self.join = [0] * 4
+        self.used = {p for n in self.nets for p in n} | {p for p in range(8) if loop >> p & 1}
         self.q = [[] for _ in range(4)]
         self._tn = 0
         self.pins = 0xFF | (0x1F << 16)
@@ -136,9 +164,9 @@ class ChipBench(bench.Bench):
                 return
 
     def _early(self):
-        """Levels the outside world drives before the cores start (timed stimuli only)."""
+        """Levels the outside world drives before the cores start (timed stimuli, not device models)."""
         em = ev = 0
-        if hasattr(self.stim, "next_change"):
+        if isinstance(self.stim, bench.Steps):
             for p, b in self.stim(self.t).items():
                 em |= 1 << p
                 ev |= (b & 1) << p
@@ -195,6 +223,7 @@ class ChipBench(bench.Bench):
                 src = patch(src)
             prog = assemble(src, name)
         self.prog = prog
+        self.used |= pins_of(prog)
         r = prog.regs(origin)
         w = prog.relocated(origin)
         self._frame(host.write_frame(host.imem(core, origin), w), len(w))
@@ -239,6 +268,9 @@ class ChipBench(bench.Bench):
         self._w = 1 if len(self.chans) <= 8 else 2
         self.every = every
         arr = (C.c_int * max(1, len(self.chans)))(*self.chans)
+        if NOISE:
+            self.used |= set(self.chans)
+            LIB.chip_noise(self.c, sum(1 << p for p in (*range(8), *range(16, 21)) if p not in self.used))
         if not getattr(self, "_started", False):
             self.start()
             self.t0 = self.t
@@ -247,12 +279,13 @@ class ChipBench(bench.Bench):
         LIB.chip_auto(self.c, 1, 1 if pop else 0)
         self._adv(cycles)
         if LIB.chip_queued(self.c):              # the window was set for a host that delivers at once:
-            while LIB.chip_queued(self.c) or LIB.chip_busy(self.c) and LIB.chip_fed(self.c) == 0:
+            limit = self.t + cycles + self.HOST * LIB.chip_queued(self.c)
+            while (LIB.chip_queued(self.c) or LIB.chip_busy(self.c) and LIB.chip_fed(self.c) == 0) and self.t < limit:
                 self._adv(256)                   # let this one finish, then give the program the window again
             self._adv(cycles)
         if pop:                                  # words received inside the window belong to it
-            end = LIB.chip_time(self.c)
-            while LIB.chip_clean(self.c) < end:
+            end, limit = LIB.chip_time(self.c), self.t + 20 * self.HOST
+            while LIB.chip_clean(self.c) < end and self.t < limit:
                 self._adv(64)
         LIB.chip_auto(self.c, 0, 0)
         while LIB.chip_busy(self.c):

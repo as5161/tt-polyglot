@@ -689,8 +689,8 @@ def gpib_run(items, patch=None):
     lis = GpibListener(b)
     b.stim = lis
     b.load(0, H("gpib_talker.pga"), patch=patch)
-    b.push(0, *[v | e << 8 | a << 9 for v, e, a in items])
     b.run(4 * US)                                       # the program releases every line (out of reset all are 0)
+    b.push(0, *[v | e << 8 | a << 9 for v, e, a in items])
     b.run(len(items) * 40 * US + 50 * US, record=[p for _, p in GPIB_CH], every=6)
     dec = "ieee488:" + ":".join(f"{n}={n}" for n, _ in GPIB_CH)
     ann = b.decode(GPIB_CH, dec, "ieee488")
