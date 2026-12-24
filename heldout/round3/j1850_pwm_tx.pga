@@ -1,0 +1,62 @@
+; SAE J1850 PWM (41.6 kbit/s) frame transmitter: uo0 = BUS+ (1 = active),
+; uo1 = BUS- (0 = active), always the inverse of BUS+.
+; Push: number of bytes - 1 (up to 11 bytes), then the bytes, one in bits 7:0
+; of each word (8 words can be queued).  The program adds the CRC byte
+; (polynomial 0x1D, start 0xFF, inverted), made by the CRC unit on the way.
+; Start of frame: 32 us active, 16 us passive.  A bit, most significant first,
+; is 24 us: active for 8 us (a 1) or 16 us (a 0), then passive.
+; The bus is then passive for 129 us (at least 96), and also before the first
+; frame: BUS- is low, active, until the program starts.  A frame starts when
+; its first byte is here; every later byte has 192 us to arrive.
+.program j1850_pwm_tx
+.clkdiv 60                       ; tick = 1 us
+.define  ACT 1                   ; BUS+ high, BUS- low
+.define  PAS 2                   ; BUS+ low, BUS- high
+.side    uo0 2
+.shift   out left 8              ; !osre: fewer than 8 bits are out
+.fifo_join tx
+.crc     0x1D00 out              ; CRC-8 in crc[15:8]
+.timing period gap 32            ; 4 x 32 = 128 us between frames
+.timing exact sof sofp 32        ; start of frame: 32 us active ...
+.timing exact sofp bit 16        ; ... 16 us passive
+.timing exact bit one|zero 8     ; a 1 is active for 8 us ...
+.timing exact zero low 8         ; ... a 0 for 16 us
+.timing exact bit low 16
+.timing period bit 24 !idle      ; 24 us a bit, also into the CRC byte
+.timing exact bit byte 20 !idle  ; and into the next byte: 20 us ...
+.timing after byte bit 4 4       ; ... and 4
+.wrap_target
+idle:
+    set x, 3        side PAS
+gap:
+    jmp x-- gap     side PAS [31] ; 128 us passive
+    pull            side PAS     ; number of bytes - 1
+    mov y, osr      side PAS
+    set x, 0xFF     side PAS
+    mov crc, ><x    side PAS     ; CRC start value: 0xFF on top
+    pull            side PAS     ; the first byte is here before the frame starts
+sof:
+    mov osr, ><osr  side ACT [31] ; the byte on top, 8 bits to go
+sofp:
+    nop             side PAS [15]
+bit:
+    out x, 1        side ACT     ; 0:     the next bit, also into the CRC
+    jmp !x zero     side ACT [6] ; 1-7
+one:
+    jmp low         side PAS [7] ; 8-15:  a 1 is passive after 8 us
+zero:
+    nop             side ACT [7] ; 8-15:  a 0 is still active
+low:
+    jmp !osre same  side PAS     ; 16:    more bits in this byte
+    mov x, !y       side PAS     ; 17
+    jmp !x idle     side PAS     ; 18:    Y = 0xFFFF: that was the CRC byte
+    jmp y-- byte    side PAS     ; 19
+    mov osr, !crc   side PAS     ; 20:    all bytes are out: the CRC, inverted
+    jmp bit         side PAS [2] ; 21-23
+byte:
+    pull            side PAS     ; 20:    the next byte
+    mov osr, ><osr  side PAS     ; 21
+    jmp bit         side PAS [1] ; 22-23
+same:
+    jmp bit         side PAS [6] ; 17-23
+.wrap

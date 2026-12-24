@@ -1,0 +1,40 @@
+; IEEE 1284 compatibility-mode ("Centronics") host: D0 to D7 on uio0 to uio7,
+; nStrobe on uo0 (idle high), Busy on ui0, nAck on ui1.
+; Host: push one byte a word (bits 7:0); nothing is returned.
+; A byte goes on the bus once Busy is low and nAck high.  2 us later, after a
+; second look at both, nStrobe goes low for 2 us.  The byte is done when nAck
+; has gone low, be it before, at or after the end of Busy; the next one waits
+; until nAck is high and Busy low again.
+.program centronics_host
+.clkdiv  2                       ; tick = 33.3 ns
+.out     uio0 8                  ; D0 to D7
+.set     uio0 8                  ; ... and their output enables
+.side    uo0 1                   ; nStrobe
+.in      ui0                     ; pin 0 = Busy, pin 1 = nAck
+.shift   out right
+.timing exact data ready 60      ; data valid for 2 us, then the last look at the printer
+.timing after ready strobe 1 1   ; ... and nStrobe falls on the next tick
+.timing exact strobe ack 60      ; nStrobe low for 2 us
+.timing after ack next 49 49     ; data valid for at least 1.6 us after nStrobe rises
+    nop             side 1 [31]  ; the pins start low: nStrobe high for 2 us
+    nop             side 1 [27]  ; before anything else moves
+    set pindirs, 255 side 1      ; drive D0 to D7
+    set x, 2        side 1       ; ready: Busy (bit 0) = 0 and nAck (bit 1) = 1
+    set y, 3        side 1
+.wrap_target
+next:
+    pull            side 1
+    wait 1 match    side 1       ; printer ready
+data:
+    out pins, 8     side 1 [31]  ; the byte
+    nop             side 1 [27]
+ready:
+    wait 1 match    side 1       ; still ready
+strobe:
+    nop             side 0 [31]  ; nStrobe low
+    nop             side 0 [27]
+ack:
+    wait 0 pin 1    side 1       ; nStrobe high; nAck low: acknowledged
+    nop             side 1 [31]  ; hold the data (nAck may have been low already)
+    nop             side 1 [15]
+.wrap

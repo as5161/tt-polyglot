@@ -1,0 +1,84 @@
+; Apple Desktop Bus host, Talk: uio0 = the bus, open drain with a pull-up.
+; Push one word per command: the command byte (bits 15:8 are ignored).
+; RX gets the 16 bits of the device's answer, first bit in bit 15, and then the
+; word 1; or only the word 0 if no device answers.
+; Sent: attention, low 800 us; sync, high 70 us; the 8 bits, most significant
+; first, and a stop bit 0.  A bit is 100 us and starts with its low part: 35 us
+; for a 1, 65 us for a 0.
+; Received: every bit is timed from its own falling edge and sampled 48 to 50 us
+; after it, between the two low times, whatever the length of the device's cells.
+; No answer: nothing has come 0.55 ms after the stop bit.  An answer that breaks
+; off counts as none, so the program never hangs.
+; The next attention waits until the bus has been high for 222 us in one piece, so
+; it cannot meet the device's stop bit.
+.program adb_host
+.clkdiv 60                       ; tick = 1 us
+.opendrain
+.set     uio0 1
+.out     uio0 1
+.in      uio0
+.jmp_pin uio0
+.shift   out left
+.shift   in left
+.timing period high 2 !cmd        ; bus high: 111 looks, one every 2 us
+.timing exact atn att 32          ; attention: 32 us ...
+.timing period att 32 !sync       ; ... and 24 passes of 32 us = 800 us
+.timing exact sync bit 70         ; sync: 70 us
+.timing exact bit data 35         ; a 1 is low for 35 us
+.timing exact bit rel 65          ; a 0 is low for 65 us
+.timing exact rel bit|answer 35   ; and the bit ends after 100 us
+.timing period fall 2 !none|low   ; no answer: 256 looks, one every 2 us
+.timing exact fall smp 48 !none   ; from the look that sees the edge to the sample
+    set pins, 1                  ; bus released
+.wrap_target
+idle:
+    set x, 110
+high:
+    jmp !pin idle                ; low: start again
+    jmp x-- high
+cmd:
+    pull                         ; the command
+    out null, 8
+    set x, 23
+atn:
+    set pins, 0     [31]         ; attention
+att:
+    jmp x-- att     [31]
+sync:
+    set pins, 1     [31]         ; sync
+    nop             [31]
+    set x, 8        [5]          ; 8 bits and the stop bit: the OSR fills up with zeros
+bit:
+    set pins, 0     [31]
+    nop             [2]
+data:
+    out pins, 1     [29]         ; a 1 releases the bus, a 0 holds it
+rel:
+    set pins, 1     [31]
+    jmp x-- bit     [2]
+answer:
+    set x, 16                    ; start bit and 16 data bits
+next:
+    set y, 255
+rise:
+    jmp pin fall                 ; the low part of the bit before is over ...
+    jmp y-- rise
+    jmp none
+fall:
+    jmp !pin low                 ; ... and the next bit starts
+    jmp y-- fall
+none:
+    mov isr, null                ; no answer: 0
+    jmp put
+low:
+    nop             [31]
+    nop             [14]
+smp:
+    in pins, 1                   ; high again = 1, still low = 0
+    jmp x-- next
+    push                         ; 16 bits: the start bit has been shifted out
+    set x, 1
+    mov isr, x
+put:
+    push                         ; 1 = answered
+.wrap

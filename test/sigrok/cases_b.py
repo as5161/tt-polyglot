@@ -404,6 +404,7 @@ def _(patch):
     pw = sum(1 for i in range(st + 1, first_low) if sck[i] and not sck[i - 1])
     idle_bad = sum(1 for i in range(st + 1, len(tr)) if cs[i] and sck[i] and not sck[i - 1] and not mosi[i])
     ok = ok and pw >= 74 and idle_bad == 0
+    ok = ok and [x for x in a if x.startswith("R1:")] == ["R1: 0x01"] * 3 + ["R1: 0x00"] * 2
     return ok and crc_ok and any("CMD0" in x for x in a), msg + f"; card CRC7 ok {crc_ok}; sigrok {[x for x in a if x.startswith('CMD') or x.startswith('ACMD')][:5]}"
 
 

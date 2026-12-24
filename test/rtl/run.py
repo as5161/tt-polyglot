@@ -13,6 +13,7 @@ results.
 SPDX-License-Identifier: Apache-2.0
 """
 import gc
+import importlib.util
 import json
 import os
 import sys
@@ -35,6 +36,13 @@ def option(argv, name, conv=str, default=None):
     return default
 
 
+def module(name, path):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, path))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
 def main(argv):
     shard = option(argv, "--shard", lambda s: tuple(map(int, s.split("/"))), (0, 1))
     rb.LAG = option(argv, "--lag", int, 0)
@@ -46,11 +54,8 @@ def main(argv):
     bench.Bench = rb.ChipBench                       # before the cases import it
     import runner
     cases = [(c["name"], c["fn"], True) for c in runner.load_cases()]
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("heldout_run", os.path.join(ROOT, "heldout", "run.py"))
-    ho = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(ho)
-    cases += [("heldout_" + f.__name__, f, False) for f in ho.CASES]
+    cases += [("heldout_" + f.__name__, f, False) for f in module("heldout_run", "heldout/run.py").CASES]
+    cases += [("round3_" + n, f, False) for n, _, f in module("round3_run", "heldout/round3/run.py").cases()]
     words = argv[1:]
     sel = [c for c in cases if not words or any(w in c[0] for w in words)]
     sel = [c for i, c in enumerate(sel) if i % shard[1] == shard[0]]

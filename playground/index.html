@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polyglot: run the chip</title>
+<meta name="description" content="Polyglot, a protocol emulator ASIC, running in your browser: its Verilog, its assembler, its timing prover and its tests.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23f7c81e'/%3E%3Cpath d='M1 11h3V5h4v6h3V5h4' fill='none' stroke='%230f262d' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<link rel="preload" href="recursive.woff2" as="font" type="font/woff2" crossorigin>
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="./">Polyglot</a>
+  <nav>
+    <a href="#invent">Unknown signals</a>
+    <a href="#bench">Workbench</a>
+    <a href="viewer.html">The layout in 3D</a>
+    <a href="https://github.com/as5161/tt-polyglot">Repository</a>
+  </nav>
+</header>
+
+<main>
+<section class="lead">
+  <h1>This page is running the chip.</h1>
+  <p>Polyglot is an ASIC with four small processors that talk to other chips in whatever protocol
+  they are given. The Verilog that goes to the fab has been compiled to WebAssembly and runs in this tab, next to the
+  assembler, the timing prover and the 126 tests from the repository.</p>
+  <p id="status" class="status" role="status"><span class="lamp"></span><span class="say">Loading</span></p>
+</section>
+
+<section id="invent" aria-labelledby="h-invent">
+  <div class="intro">
+    <h2 id="h-invent">Invent a protocol. The chip learns it.</h2>
+    <p>The button draws a way of coding bits on a wire that nobody uses. A transmitter outside the chip sends four frames of it.
+    Core 3 records the edges, and from those alone the host works out the coding, writes a program, proves its timing on the
+    chip&rsquo;s logic and loads it into core 3, which then sends data that it has never heard. The other three cores
+    go on with their own conversations.</p>
+    <div class="act"><button id="go-invent" class="main" disabled>Invent a protocol</button> <span id="invent-note" class="note" aria-live="polite"></span></div>
+  </div>
+  <div id="invent-wave" class="wave"></div>
+  <div id="invent-result" class="triptych"></div>
+</section>
+
+<section id="bench" aria-labelledby="h-bench">
+  <div class="intro">
+    <h2 id="h-bench">Change a program and see what notices</h2>
+    <p>Every program states its timing in <code>.timing</code> lines, checked on every path as you type. &ldquo;Prove&rdquo; shows, with a SAT
+    solver, that the chip&rsquo;s logic keeps them in every core, whatever the other cores and the pins do. The test runs the
+    program on the chip and gives the wire to sigrok&rsquo;s decoder for that protocol, or to a model of the device at the other end.</p>
+  </div>
+  <div class="bench">
+    <div class="library">
+      <input id="find" type="search" placeholder="Find a protocol" aria-label="Find a protocol">
+      <div id="list" tabindex="-1"></div>
+    </div>
+    <div class="program">
+      <div class="bar">
+        <span id="prog-name" class="name"></span><span id="prog-words" class="note"></span>
+        <span class="gap"></span>
+        <button id="undo" hidden>Undo changes</button>
+        <button id="break" disabled>Break one instruction</button>
+      </div>
+      <div class="editor">
+        <pre id="gutter" aria-hidden="true"></pre>
+        <div class="page"><pre id="paint" aria-hidden="true"></pre><textarea id="text" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Program"></textarea></div>
+      </div>
+    </div>
+    <div class="claims">
+      <div class="bar"><span class="name">Timing contracts</span></div>
+      <div id="contracts"></div>
+      <button id="prove" class="main" disabled>Prove on the chip&rsquo;s logic</button>
+      <div id="proof" aria-live="polite"></div>
+    </div>
+  </div>
+  <div class="verdict">
+    <button id="test" class="main" disabled>Run its test on the chip</button>
+    <div id="test-result" aria-live="polite"></div>
+  </div>
+  <div id="test-waves"></div>
+</section>
+</main>
+
+<footer>
+  <p>Wire decoding by <a href="https://sigrok.org/wiki/Protocol_decoders">sigrok&rsquo;s protocol decoders</a> (GPL), unmodified.
+  SAT solving by CaDiCaL through PySAT. Python by Pyodide. Type set in Recursive.
+  <a href="https://github.com/as5161/tt-polyglot/tree/main/playground">How this page is built</a>.</p>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

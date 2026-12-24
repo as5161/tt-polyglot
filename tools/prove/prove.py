@@ -321,7 +321,7 @@ def main(argv):
         del argv[i:i + 2]
     t0 = time.time()
     chip = Chip(argv[0])
-    files = argv[1:] or sorted(glob.glob(os.path.join(ROOT, "programs", "*.pga")) + glob.glob(os.path.join(ROOT, "heldout", "*.pga")))
+    files = argv[1:] or [f for d in ("programs", "heldout", "heldout/round3") for f in sorted(glob.glob(os.path.join(ROOT, d, "*.pga")))]
     fails = 0
     print(f"chip: {len(chip.next)} registers, {len(chip.ands)} gates", flush=True)
     for c in cores:

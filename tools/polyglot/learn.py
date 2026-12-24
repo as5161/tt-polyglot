@@ -131,8 +131,8 @@ def capture_runs(words, clkdiv=CAPTURE_DIV):
 def frames_of(runs, gap=None):
     """Split at idle runs; a frame starts and ends with the active level.  `gap`:
     an idle run at least this long (clocks) separates frames; by default four
-    times the longest active run."""
-    idle = max(((0, 0), (1, 0)), key=lambda k: sum(1 if d is None else d / 1e9 for lv, d in runs if lv == k[0]))[0]
+    times the longest active run.  The line idles at the level of the longest run."""
+    idle = max(runs, key=lambda r: math.inf if r[1] is None else r[1])[0]
     act = [d for lv, d in runs if lv != idle and d is not None]
     gap = gap or 4 * max(act)
     out, cur = [], []
@@ -356,9 +356,10 @@ class _Asm:
         side = "" if level is None else f" side {level}"
         self.lines.append(f"    {text}{side}" + (f" [{ticks - 1}]" if ticks > 1 else ""))
 
-    def hold(self, ticks, level=None):
-        """Let `ticks` ticks pass with the pin at `level` (None: as it is).  Uses Y."""
-        while ticks > 96:                                    # set y, then up to 256 passes of 32 ticks
+    def hold(self, ticks, level=None, plain=96):
+        """Let `ticks` ticks pass with the pin at `level` (None: as it is).  More
+        than `plain` ticks take a loop on Y, which a contract cannot see through."""
+        while ticks > plain:                                 # set y, then up to 256 passes of 32 ticks
             k = min(256, (ticks - 1) // 32)
             self.n += 1
             self.op(f"set y, {k - 1}", level)
@@ -393,35 +394,37 @@ def write_program(p, out="uo2", name="learned"):
         a.lines.append(".wrap_target")
         a.op("pull", idle)
         a.op("mov x, osr", idle)
-        a.op("out null, 16", idle)                           # empty: the bits are pulled as they are needed
+        a.op("out null, 16", idle)                           # the bits come in the words that follow ...
+        a.op("pull ifempty", idle)                           # ... and the first of them has to be here before the first edge
         for lv, d in p.header:
             a.hold(T(d), lv)
         m0, s0, m1, s1 = (T(x) for x in (p.zero[0][1], p.zero[1][1], p.one[0][1], p.one[1][1]))
         a.label("bit")
         a.op("out y, 1", act, 2)
         a.op("jmp !y mark0", act)
-        a.hold(m1 - 3, act)
+        a.label("mark1")
+        a.hold(m1 - 3, act, 256)
         a.label("space1")
-        a.hold(s1 - 1, idle)
+        a.hold(s1 - 1, idle, 256)
         a.op("jmp x-- bit", idle)
         a.label("last1")
         a.op("jmp end", idle)
         a.label("mark0")
-        a.hold(m0 - 3, act)
+        a.hold(m0 - 3, act, 256)
         a.label("space0")
-        a.hold(s0 - 1, idle)
+        a.hold(s0 - 1, idle, 256)
         a.op("jmp x-- bit", idle)
         a.label("end")
         for lv, d in p.trailer:
             a.hold(T(d), lv)
         a.hold(T(p.gap), idle)
-        if m1 <= 96:
+        if m1 <= 256:
             con.append(f"after bit space1 {m1} {m1} !mark0")
-        if m0 <= 96:
-            con.append(f"after bit space0 {m0} {m0} !space1")
-        if s1 <= 97:
+        if m0 <= 256:
+            con.append(f"after bit space0 {m0} {m0} !mark1")
+        if s1 <= 256:
             con.append(f"exact space1 bit|last1 {s1}")
-        if s0 <= 97:
+        if s0 <= 256:
             con.append(f"exact space0 bit|end {s0}")
     elif p.kind == "runs":                                   # one copy of the loop for each level
         cfg = [f".side {out} 1"]
@@ -429,6 +432,7 @@ def write_program(p, out="uo2", name="learned"):
         a.op("pull", idle)
         a.op("mov x, osr", idle)
         a.op("out null, 16", idle)
+        a.op("pull ifempty", idle)
         for lv, d in p.header:
             a.hold(T(d), lv)
         z, o = T(p.zero[0][1]), T(p.one[0][1])
@@ -437,15 +441,15 @@ def write_program(p, out="uo2", name="learned"):
             a.label(f"bit{lv}")
             a.op("out y, 1", lv, 2)
             a.op(f"jmp !y short{lv}", lv)
-            a.hold(o - 4, lv)
+            a.hold(o - 4, lv, 256)
             a.op(f"jmp x-- bit{1 - lv}", lv)
             a.label(f"last{lv}")
             a.op("jmp end", idle)
             a.label(f"short{lv}")
-            a.hold(z - 4, lv)
+            a.hold(z - 4, lv, 256)
             a.op(f"jmp x-- bit{1 - lv}", lv)
             a.op("jmp end", idle)
-            if o <= 96:
+            if o <= 256:
                 con.append(f"after bit{lv} bit{1 - lv} {min(z, o)} {max(z, o)} !end")
         a.label("end")
         a.hold(T(p.gap), idle)
@@ -459,6 +463,7 @@ def write_program(p, out="uo2", name="learned"):
         a.op("pull")
         a.op("mov x, osr")
         a.op("out null, 16")
+        a.op("pull ifempty")
         for lv, d in p.header:
             a.op(f"set pins, {lv}")
             a.hold(T(d) - 1)

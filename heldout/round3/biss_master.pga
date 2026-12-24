@@ -1,0 +1,107 @@
+; BiSS-C encoder read: MA on uo0 (idle high), SLO on ui0.
+; Host: any word starts one read.  RX gets three words: the first 16 of the 26
+; bits (position 17:2, first bit in bit 15), the other 10 right-justified
+; (position 1:0, two flags, CRC), and 1 if the CRC is right, else 0.
+; MA runs at 1 MHz, 500 ns low and 500 ns high.  SLO is sampled 650 ns after
+; each rising edge at the pin, in the middle of the time it is valid.  MA stays
+; high after the rising edge that brings the last bit, for 24 us or more.
+; The words are pushed after the last bit, so a host that reads late stretches
+; this pause and never MA.  Without an encoder (SLO stuck for 256 clocks) the
+; read ends all the same, with 0 for the CRC.
+.program biss_master
+.clkdiv  3                       ; tick = 50 ns: MA low 10 ticks, high 10
+.side    uo0 1                   ; MA
+.in      ui0                     ; SLO
+.jmp_pin ui0
+.shift   in left
+.crc     0x0C00 in               ; x^6 + x + 1, in crc[15:10]
+.timing period pause 32          ; 1.6 us a pass, 14 passes = 22.4 us of MA high
+.timing exact wl wlh|wsh 10      ; MA low 500 ns ...
+.timing exact wlh wl 10          ; ... high 500 ns, on every path through a read
+.timing exact wsh ws 10
+.timing exact ws wsh|zh 10
+.timing exact zh zl 10
+.timing exact zl b1h0 10
+.timing exact b1h0 b1 10
+.timing exact b1 s1 4            ; sampled 14 ticks after MA rises, 4 after it falls
+.timing exact b1 b1h|b2h0 10
+.timing exact b1h b1 10
+.timing exact b2h0 b2 10
+.timing exact b2 s2 4
+.timing exact b2 b2h|last 10
+.timing exact b2h b2 10
+.timing exact last s3 14         ; the last bit: also 14 ticks, MA stays high
+.wrap_target
+    set x, 13       side 1       ; MA high for the encoder's time-out, also at the
+pause:
+    jmp x-- pause   side 1 [31]  ; start: the pin has been low until now
+    pull            side 1       ; any word starts a read
+    set x, 255      side 1
+idle:
+    jmp pin go      side 1       ; SLO is high when the encoder is ready
+    jmp x-- idle    side 1 [2]   ; (wait 51 us at most)
+go:
+    set x, 255      side 1       ; clocks to wait for SLO low ...
+    set y, 255      side 1       ; ... and for the start bit
+wl:
+    nop             side 0 [3]   ; MA falls
+    jmp !pin low    side 0       ; SLO low: the encoder is at work
+    jmp x-- wlh     side 0 [4]
+wsh:
+    nop             side 1 [9]
+ws:
+    nop             side 0 [3]
+    jmp pin start   side 0       ; SLO high: the start bit
+    jmp y-- wsh     side 0 [4]
+zh:
+    nop             side 1 [9]   ; this edge brings the 0
+zl:
+    nop             side 0 [9]
+b1h0:
+    set crc, 0      side 1       ; ... and this one bit 1
+    set x, 15       side 1 [8]
+b1:
+    nop             side 0 [3]
+s1:
+    in pins, 1      side 0       ; bits 1 to 16
+    jmp x-- b1h     side 0 [4]
+b2h0:
+    mov osr, isr    side 1       ; keep them in the OSR
+    mov isr, null   side 1
+    set x, 8        side 1 [7]
+b2:
+    nop             side 0 [3]
+s2:
+    in pins, 1      side 0       ; bits 17 to 25
+    jmp x-- b2h     side 0 [4]
+last:
+    nop             side 1 [13]  ; the last edge brings bit 26
+s3:
+    in pins, 1      side 1
+    mov x, crc                   ; a right CRC, sent inverted, leaves the CRC
+    set y, 0                     ; of six ones: 000010
+    set yh, 0x08
+    jmp x!=y bad
+    set x, 1
+    jmp result
+bad:
+    set x, 0
+result:
+    mov y, isr                   ; bits 17 to 26
+    mov isr, osr
+    push
+    mov isr, y
+    push
+    mov isr, x
+    push
+.wrap
+wlh:
+    jmp wl          side 1 [9]
+low:
+    jmp wsh         side 0 [4]
+start:
+    jmp zh          side 0 [4]
+b1h:
+    jmp b1          side 1 [9]
+b2h:
+    jmp b2          side 1 [9]

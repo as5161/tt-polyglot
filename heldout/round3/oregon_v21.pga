@@ -1,0 +1,89 @@
+; Oregon Scientific v2.1 weather-sensor transmitter, uo0 = carrier on (OOK).
+; A raw bit lasts 976.6 us and is Manchester coded: raw 1 = on then off, raw 0
+; = off then on.  A data bit is two raw bits, its inverse and then itself, so
+; on the pin a data bit b is  !b, b, b, !b  in halves of 488.3 us.
+; Host: push the number of nibbles - 1 (0..65535), then the nibbles, four in a
+; word, the first in bits 3:0; what is left over in the last word is ignored.
+; The chip sends 16 data bits of 1 (preamble), the sync nibble 0xA, then the
+; nibbles, each least significant bit first, and keeps the carrier off for
+; 11.7 ms before the next message.  A message starts once its first nibbles are
+; in the FIFO; a word lasts 31 ms on air, so the host has time for the others.
+.program oregon_v21
+.clkdiv 3662.1875                ; tick = 61.04 us: half a raw bit = 8 ticks, a
+                                 ; raw bit = 16 ticks = 58595 clocks = 976.58 us
+.out     uo0 1
+.set     uo0 1
+.in      uo0                     ; reads the pin back to toggle it
+.shift   out right 16
+.fifo_join tx                    ; no RX: 8 words (header + 28 nibbles) fit
+.timing exact pre pon 8               ; preamble bit, a 1: off 488 us ...
+.timing exact pon poff 16             ; ... on 977 us ...
+.timing exact poff pre|sync 8         ; ... off 488 us: 32 ticks = 2 raw bits
+.timing exact sync sbit 8             ; the same for the sync nibble, ...
+.timing exact sbit sinv 16
+.timing exact sinv sync 8 !load
+.timing exact sinv load 5 !syncj      ; ... up to the first data bit: 5 + 3 = 8
+.timing after load bit 3 3
+.timing exact bit dbit 8              ; and for every data bit, ...
+.timing exact dbit dinv 16
+.timing exact dinv bit|off 8 !word    ; ... inside a nibble and to the end, ...
+.timing exact dinv word 6 !bitj|last  ; ... and to the next nibble: 6 + 2 = 8
+.timing after word bit 2 2
+.timing exact off idle 192            ; carrier off for 11.7 ms (at least 10 ms)
+    set pins, 0                  ; carrier off
+.wrap_target
+idle:
+    pull                         ; nibbles - 1; the carrier is off here
+    mov y, osr
+    set x, 0xA
+    mov osr, x                   ; OSR = the sync nibble
+    set x, 15                    ; 16 preamble bits
+fill:
+    jmp txne pre                 ; wait for the first nibbles
+    jmp fill
+pre:
+    set pins, 0     [7]          ; 0-7:   raw 0 = off, on ...
+pon:
+    set pins, 1     [15]         ; 8-23:  ... raw 1 = on, off
+poff:
+    set pins, 0     [5]          ; 24-29
+    jmp x-- prej                 ; 30
+    set x, 3                     ; 31
+sync:
+    mov pins, !osr  [7]          ; 0-7:   raw bit 1 = the inverse: !b, b ...
+sbit:
+    out pins, 1     [15]         ; 8-23:  ... raw bit 2 = the bit: b, !b
+sinv:
+    mov pins, !pins [3]          ; 24-27
+    jmp x-- syncj                ; 28
+load:
+    pull                         ; 29:    the first four nibbles (they are there)
+    jmp nib                      ; 30
+word:
+    pull ifempty                 ; 30:    a new word after every fourth nibble
+nib:
+    set x, 3                     ; 31
+bit:
+    mov pins, !osr  [7]          ; 0-7:   as above
+dbit:
+    out pins, 1     [15]         ; 8-23
+dinv:
+    mov pins, !pins [3]          ; 24-27
+    jmp x-- bitj                 ; 28
+    jmp y-- word                 ; 29:    more nibbles?
+last:
+    nop             [1]          ; 30-31
+off:
+    set pins, 0     [31]         ; carrier off for 6 x 32 ticks
+    nop             [31]
+    nop             [31]
+    nop             [31]
+    nop             [31]
+    nop             [31]
+.wrap
+prej:
+    jmp pre                      ; 31
+syncj:
+    jmp sync        [2]          ; 29-31
+bitj:
+    jmp bit         [2]          ; 29-31

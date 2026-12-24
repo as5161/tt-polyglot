@@ -240,6 +240,15 @@ class ChipBench(bench.Bench):
         self.mask |= 1 << core
         return prog
 
+    def swap(self, core, prog, patch=None):
+        """Give one core another program while the others run: stop it, load, start it with empty FIFOs."""
+        LIB.chip_auto(self.c, 1, 1)
+        self._frame(host.write_frame(0xA0, [self.mask & ~(1 << core)]))
+        p = self.load(core, prog, patch=patch)
+        self._frame(host.write_frame(0xA0, [self.mask | 0x1110 << core]))
+        LIB.chip_auto(self.c, 0, 0)
+        return p
+
     def push(self, core, *words):
         if getattr(self, "_started", False):
             for w in words:
@@ -266,7 +275,9 @@ class ChipBench(bench.Bench):
         self.m.pout, self.m.poe = LIB.chip_pout(self.c), LIB.chip_poe(self.c)
         self._started = True
 
-    def run(self, cycles, record=(), pop=True, every=1):
+    def run(self, cycles, record=(), pop=True, every=1, drain=True):
+        """Run for `cycles`.  Tests size that window for a host that delivers at
+        once; `drain` keeps the clock running until this host has delivered everything."""
         self.chans = [bench.pin(p) for p in record]
         assert len(self.chans) <= 16
         self._w = 1 if len(self.chans) <= 8 else 2
@@ -282,10 +293,10 @@ class ChipBench(bench.Bench):
         LIB.chip_stream(self.c, 1 if self.stream else 0)
         LIB.chip_auto(self.c, 1, 1 if pop else 0)
         self._adv(cycles)
-        if LIB.chip_queued(self.c):              # the window was set for a host that delivers at once:
+        if drain and LIB.chip_queued(self.c):
             limit = self.t + cycles + self.HOST * LIB.chip_queued(self.c)
             while (LIB.chip_queued(self.c) or LIB.chip_busy(self.c) and LIB.chip_fed(self.c) == 0) and self.t < limit:
-                self._adv(256)                   # let this one finish, then give the program the window again
+                self._adv(256)                   # let it finish, then give the program the window again
             self._adv(cycles)
         if pop:                                  # words received inside the window belong to it
             end, limit = LIB.chip_time(self.c), self.t + 20 * self.HOST

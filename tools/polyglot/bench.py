@@ -256,7 +256,7 @@ class Bench:
         assert [pin(p) for _, p in channels] == self.chans, "record= must match channels"
         dec = decoder
         for i, (name, _) in enumerate(channels):
-            dec = re.sub(rf"=({re.escape(name)})(?=:|$)", f"={i}", dec)
+            dec = re.sub(rf"=({re.escape(name)})(?=[:,]|$)", f"={i}", dec)
         rate = F_CLK // getattr(self, "every", 1)
         w = getattr(self, "_w", 1)
         with tempfile.NamedTemporaryFile(suffix=".sr" if srzip else ".bin", delete=False) as f:

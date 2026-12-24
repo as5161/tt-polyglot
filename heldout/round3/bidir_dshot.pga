@@ -1,0 +1,95 @@
+; Bidirectional DShot600 on uio0 (idle high, pull-up): sends a frame, releases
+; the wire and samples the ESC's telemetry answer from the same wire.
+; Bit = 100 clocks (1.667 us): low for 75 clocks for a 1, 38 for a 0, then high.
+; The line is driven high from the program's start, released 0.5 us after the end
+; of the last bit, and taken back when it has been high for 8 us.
+; Host: one 16-bit frame a word, sent MSB first (the host makes the CRC).
+; RX for every frame: the 21 levels of the answer, sampled in the middle of each
+; 80-clock bit: the first 16 in one word (first level in bit 15), then the other
+; 5 in bits 4:0 of the next; or the single word 0xFFFF if the line has not
+; fallen 90 us after the last bit.
+; All 21 levels are taken before the first push, so a host that is slow to empty
+; the RX FIFO only delays the next frame.
+.program bidir_dshot
+.clkdiv 1
+.out     uio0 1
+.set     uio0 1
+.in      uio0
+.jmp_pin uio0
+.shift   out left
+.shift   in left
+.timing exact quiet take 480     ; taken back after 480 clocks = 8 us high (>= 5 us)
+.timing period bit 100 !rel      ; 1.667 us a bit: 600 kbit/s
+.timing exact bit t0h 38         ; a 0 is low for 38 clocks
+.timing exact bit t1h 75         ; a 1 is low for 75 clocks
+.timing exact bit rel 132        ; released 32 clocks = 0.53 us after the end of the last bit
+.timing period poll 2 !got       ; 2683 polls: 90 us; the falling edge is seen within 2 clocks
+.timing exact got s1 38          ; edge + 1..2 + 38 clocks: the middle of the first bit
+.timing exact s1 s1|s2 80        ; 80 clocks a level, also from the 16th to the 17th
+.timing period s2 80
+    set pins, 1                  ; the level first, then the direction: no low glitch
+    set pindirs, 1
+.wrap_target
+quiet:                           ; 15 looks, 32 clocks apart, all high (a low lasts 79 or more)
+    jmp !pin quiet  [31]         ; low: start again
+    jmp !pin quiet  [31]
+    jmp !pin quiet  [31]
+    jmp !pin quiet  [31]
+    jmp !pin quiet  [31]
+    jmp !pin quiet  [31]
+    jmp !pin quiet  [31]
+    jmp !pin quiet  [31]
+    jmp !pin quiet  [31]
+    jmp !pin quiet  [31]
+    jmp !pin quiet  [31]
+    jmp !pin quiet  [31]
+    jmp !pin quiet  [31]
+    jmp !pin quiet  [31]
+    jmp !pin quiet  [31]
+take:
+    set pindirs, 1               ; drive the line high (pin value is 1 since the last bit)
+    pull                         ; the frame
+    mov osr, !osr                ; a 1 is low for longer: send the complement
+    set x, 15
+bit:
+    set pins, 0     [31]         ; clocks 0-37: low
+    nop             [5]
+t0h:
+    out pins, 1     [31]         ; 38: a 0 goes high, a 1 stays low
+    nop             [4]
+t1h:
+    set pins, 1     [23]         ; 75: high to the end of the bit
+    jmp x-- bit                  ; 99
+    nop             [31]         ; the last bit is over
+rel:
+    set pindirs, 0               ; release: the pull-up holds the line
+    set x, 0x7A
+    set xh, 0x0A                 ; 0x0A7A + 1 polls x 2 clocks: 90 us after the last bit
+poll:
+    jmp !pin got
+    jmp x-- poll
+    mov isr, !null               ; no answer
+    push                         ; 0xFFFF
+    jmp quiet
+got:
+    set y, 15       [31]         ; the line fell 1 or 2 clocks ago
+    nop             [5]
+s1:
+    in pins, 1      [31]         ; the first 16 levels ...
+    jmp y-- s1n     [31]
+    mov x, isr                   ; ... wait in X
+    mov isr, null
+    set y, 4        [13]
+s2:
+    in pins, 1      [31]         ; the other 5
+    jmp y-- s2n     [31]
+    mov y, isr
+    mov isr, x
+    push                         ; the first 16 levels
+    mov isr, y
+    push                         ; the other 5
+.wrap
+s1n:
+    jmp s1          [15]
+s2n:
+    jmp s2          [15]

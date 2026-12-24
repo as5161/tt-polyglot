@@ -1,0 +1,41 @@
+; SSI absolute encoder reader, 13 bits at 500 kHz: uo0 = CLK (idle high), ui0 = DATA.
+; Push any word to start one read.  RX gets one word per read: the 13 bits, most
+; significant first on the wire, right-justified (Gray code, as received).
+; The encoder latches its position on the first falling edge of CLK.  The first
+; 13 rising edges each bring a bit, within 0.3 us; it lasts until the next one,
+; 2 us later, and is sampled in the middle, 1.15 us after its edge.  The 14th
+; rising edge ends the transfer.  CLK then stays high for 26 us (the encoder
+; needs 25), also before the first read: the pin is low until the program starts.
+; If the host does not fetch the results the program waits with CLK high.
+.program ssi_master
+.clkdiv 12                       ; tick = 0.2 us: half a CLK period is 5 ticks
+.side    uo0 1                   ; CLK
+.in      ui0                     ; DATA
+.shift   in left
+.timing exact latch bit 5         ; first low pulse 1 us, then
+.timing exact bit fall 5          ; CLK high 1 us
+.timing exact fall bit|last 5     ; and low 1 us: 500 kHz
+.timing exact bit smp 6           ; sampled 1.2 us after the edge (less 3 clocks of pin delay)
+.timing exact pause getw 128      ; CLK high 25.6 us before the first read,
+.timing after last getw 129 129   ; 25.8 us between two reads,
+.timing after getw latch 1 1      ; and one tick more
+.wrap_target
+pause:
+    mov isr, null   side 1 [31]  ; CLK high: 4 x 6.4 us
+    nop             side 1 [31]
+    nop             side 1 [31]
+    nop             side 1 [31]
+getw:
+    pull            side 1       ; wait for a word; its value does not matter
+latch:
+    set x, 12       side 0 [4]   ; 1st falling edge: the position is latched
+bit:
+    nop             side 1 [4]   ; rising edge: the encoder puts out a bit
+fall:
+    nop             side 0
+smp:
+    in pins, 1      side 0 [2]
+    jmp x-- bit     side 0
+last:
+    push            side 1       ; 14th rising edge
+.wrap
