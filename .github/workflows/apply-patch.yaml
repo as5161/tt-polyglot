@@ -6,6 +6,7 @@ on:
     paths: ['patches/**']
 permissions:
   contents: write
+  actions: read
 concurrency:
   group: apply-patch
   cancel-in-progress: false
@@ -17,15 +18,23 @@ jobs:
         with:
           ref: v3.5
       - name: Apply and commit
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name as5161
           git config user.email as5161@rit.edu
           for try in 1 2 3; do
             git fetch -q origin v3.5 && git reset -q --hard origin/v3.5
-            ls patches/*.patch >/dev/null 2>&1 || { echo "nothing to apply"; exit 0; }
-            for p in $(ls patches/*.patch | sort); do
+            [ -d patches ] || { echo "nothing to apply"; exit 0; }
+            for p in $(ls patches/*.patch 2>/dev/null | sort); do
               git apply --index --recount --whitespace=nowarn "$p" || exit 1
             done
+            # FETCH: run artifact file destination
+            if [ -f patches/FETCH ]; then
+              while read -r run name file to; do
+                rm -rf /tmp/a && gh run download "$run" -n "$name" -D /tmp/a && cp "/tmp/a/$file" "$to" && git add "$to" || exit 1
+              done < patches/FETCH
+            fi
             msg=$(cat patches/MESSAGE)
             git rm -r -q -f patches
             git commit -q -m "$msg"
