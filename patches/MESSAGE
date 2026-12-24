@@ -1,1 +1,0 @@
-tools/prove: every program's timing contracts proved on the whole chip's RTL, core isolation, whole transfers for every data word; sbus_rx ran off its end after a framing error

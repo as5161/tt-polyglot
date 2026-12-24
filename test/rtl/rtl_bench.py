@@ -12,6 +12,7 @@ SPDX-License-Identifier: Apache-2.0
 """
 import ctypes as C
 import os
+import random
 import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
@@ -226,6 +227,9 @@ class ChipBench(bench.Bench):
         self.used |= pins_of(prog)
         r = prog.regs(origin)
         w = prog.relocated(origin)
+        if not self.mask >> core & 1:            # the SRAM powers up with anything in it
+            rnd = random.Random(f"{prog.name} {core}")
+            self._frame(host.write_frame(host.imem(core, 0), [rnd.getrandbits(24) for _ in range(256)]), 0)
         self._frame(host.write_frame(host.imem(core, origin), w), len(w))
         self._frame(host.write_frame(host.creg(core, 0), [r[n] for n in range(5)]), 5)
         self._frame(host.write_frame(host.R_POLY + core, [prog.cfg["poly"]]))

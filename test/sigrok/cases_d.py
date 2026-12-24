@@ -310,3 +310,23 @@ def _can_fd_strict(patch):
 
 
 extend("can_fd_tx", _can_fd_strict)
+
+
+# ------------------------------------------------------------------ S.BUS receiver --
+def _sbus_framing(patch):
+    """A byte whose stop bits are missing (the inverted line stays high for 6
+    more bits), then idle and two good bytes: the receiver must flag it, wait
+    for the idle line and receive the rest."""
+    bit = 600
+    ev, t = uart_wave([0x0F, 0x3C], bit, 1200, parity="even", stop=2, invert=True)
+    ev = [e for e in ev if e[0] < t - 2 * bit] + [(t - 2 * bit, 1), (t + 4 * bit, 0)]
+    e2, t = uart_wave([0xA5, 0x18], bit, t + 8 * bit, parity="even", stop=2, invert=True)
+    b = Bench(stim=Steps([(t0, {pin_n("ui0"): lv}) for t0, lv in ev + e2], {pin_n("ui0"): 0}))
+    b.load(0, P + "sbus_rx.pga", patch=patch)
+    b.run(t + 4 * bit)
+    got = [w & 0xFF for w in b.rx[0]]
+    fl = b.flags & 1
+    return got == [0x0F, 0x3C, 0xA5, 0x18] and fl == 1, f"missing stop bits, then two good bytes: {hexs(got)}, framing flag {fl}"
+
+
+extend("sbus_rx", _sbus_framing)

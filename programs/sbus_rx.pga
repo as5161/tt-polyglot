@@ -13,6 +13,7 @@
 .crc     0x0001 reflect in
     wait 0 pin 0                 ; idle (low)
 .wrap_target
+start:
     wait 1 pin 0                 ; start bit (high)
     set crc, 0      [9]
     set x, 7                     ; 12 ticks: middle of bit 0
@@ -39,3 +40,4 @@ perr:
 ferr:
     flag set 0
     wait 0 pin 0
+    jmp start
