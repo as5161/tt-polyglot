@@ -364,7 +364,7 @@ function layout(t) {
   }
   const v = ease(t, G1 + 7, G1 + 7.8);
   title(t, G1 + 7, LENGTH + 9, ["Polyglot"], { y: 912, size: 92, c: "#fff" });
-  text("34,418 cells and four SRAMs on 8x4 Tiny Tapeout tiles, IHP 130 nm", 112, 966, 32, { c: "#cfdcd8", a: v });
+  text("34,417 cells and four SRAMs on 8x4 Tiny Tapeout tiles, IHP 130 nm", 112, 966, 32, { c: "#cfdcd8", a: v });
   g.font = "760 42px Rec";
   const url = "as5161.github.io/tt-polyglot", uw = g.measureText(url).width;
   g.globalAlpha = v; g.fillStyle = GO; g.fillRect(1808 - uw - 48, 838, uw + 48, 84); g.globalAlpha = 1;
