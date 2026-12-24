@@ -20,6 +20,8 @@ CS_n low
 CS_n high
 ```
 
+`MISO` is always driven, and low unless a word is being read. A reset clears every
+register at once (only `WRAP_TOP` starts at 127) and leaves the SRAMs as they are.
 The address auto-increments after every word, **except** at the per-core
 FIFO registers. Each core owns a 256-word instruction bank (an IHP `256x32` SRAM
 macro): loading or patching one core never disturbs the others, and a bank

@@ -1,0 +1,75 @@
+name: proofs
+
+# SAT proofs on the RTL of the whole chip (tools/prove): what every program
+# relies on (the lemmas), every timing contract of every program in all four
+# cores, whole transfers for every data word at once, and bugs planted in the
+# RTL to show that the prover notices.  `learn` takes unknown signals from
+# waveform to proved program.
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'programs/**'
+      - 'heldout/**'
+      - 'tools/**'
+      - 'test/learn/**'
+      - 'test/rtl/**'
+      - '.github/workflows/proofs.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PIP: python-sat==1.9.dev27
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y yosys && pip install --break-system-packages $PIP
+      - run: tools/prove/chip_aig.sh chip.aag
+      - name: Lemmas, then every contract of every program in every core
+        run: set -o pipefail; python3 tools/prove/prove.py chip.aag | tee contracts.txt
+      - name: Whole transfers, every data word at once
+        run: set -o pipefail; python3 tools/prove/wave.py chip.aag | tee transfers.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: proofs
+          path: |
+            contracts.txt
+            transfers.txt
+
+  planted:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y yosys && pip install --break-system-packages $PIP
+      - name: Bugs planted in the RTL
+        run: set -o pipefail; python3 tools/prove/plant.py | tee planted.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: planted
+          path: planted.txt
+
+  learn:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y yosys verilator sigrok-cli && pip install --break-system-packages $PIP
+      - run: tools/prove/chip_aig.sh chip.aag && test/rtl/build.sh build/rtl
+      - name: Unknown signals, learned, proved and spoken
+        run: set -o pipefail; python3 test/learn/run.py build/rtl --aig chip.aag | tee learned.txt
+      - name: Protocols that do not exist, other ones in every run
+        run: set -o pipefail; python3 test/learn/invent.py build/rtl --aig chip.aag --n 300 --seed ${{ github.run_number }}000 | tee -a learned.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: learned
+          path: learned.txt

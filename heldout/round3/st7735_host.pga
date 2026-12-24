@@ -1,0 +1,56 @@
+; ST7735 display, 4-line serial interface (write only), SCK = 10 MHz.
+; uo0 = SCK (idle low), uo1 = SDA, uo2 = D/C, uo3 = CS# (idle high).
+; Host: one word per byte:
+;   bits 7:0  the byte, sent most significant bit first
+;   bit 8     D/C: 0 = command, 1 = data
+;   bit 9     1 = last byte of the transaction: CS# rises after it
+; (bits 15:10 are ignored).  Nothing is returned.
+; SDA changes as SCK falls and is sampled as it rises, 3 clocks (50 ns)
+; later.  D/C changes only before the first bit of a byte, with SCK low.
+; While the next byte of a transaction is not there yet the program waits
+; with CS# and SCK low.
+.program st7735_host
+.clkdiv 1                        ; tick = 16.7 ns
+.side    uo0 1                   ; SCK
+.out     uo1 1                   ; SDA
+.set     uo2 2                   ; bit0 = D/C, bit1 = CS#
+.shift   out left                ; MSB first; OSR empty = the byte is out
+.timing period bit 6 !tail       ; SCK period 6 clocks = 10 MHz
+.timing exact bit hi 3           ; SDA set up 50 ns before SCK rises
+.timing exact hi bit|tail 3      ; SCK high, SDA and D/C held for 50 ns
+.timing exact dat hi 6           ; CS# low and D/C valid 100 ns before the first rising edge
+.timing exact cmd hi 6
+.timing exact tail dend|cend 4 !next     ; CS# rises 67 ns after the last falling edge of SCK
+.timing exact tail next 3 !dend|cend     ; or stays low for the next byte
+.timing exact init next 5        ; CS# high for 5 clocks here ...
+.timing exact dend next 5
+.timing exact cend next 5
+.timing after next dat|cmd 5 5   ; ... and 5 more: at least 167 ns between transactions
+init:
+    set pins, 2     side 0 [4]   ; CS# high from the first clock on
+.wrap_target
+next:
+    pull            side 0       ; wait for a byte; CS# stays as it is
+    out null, 6     side 0
+    out y, 1        side 0       ; Y = last byte of the transaction
+    out x, 1        side 0       ; X = D/C
+    jmp !x cmd      side 0
+dat:
+    set pins, 1     side 0 [1]   ; CS# low, D/C = 1
+    jmp bit         side 0
+cmd:
+    set pins, 0     side 0 [2]   ; CS# low, D/C = 0
+bit:
+    out pins, 1     side 0 [2]   ; SDA changes while SCK is low
+hi:
+    jmp !osre bit   side 1 [2]   ; the display samples on the rising edge
+tail:
+    nop             side 0 [1]
+    jmp !y next     side 0       ; more to come: CS# stays low
+    jmp !x cend     side 0
+dend:
+    set pins, 3     side 0 [3]   ; CS# high, D/C stays 1
+    jmp next        side 0
+cend:
+    set pins, 2     side 0 [4]   ; CS# high, D/C stays 0
+.wrap

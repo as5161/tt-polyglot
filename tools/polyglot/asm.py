@@ -169,6 +169,12 @@ def assemble(src, name="prog"):
     return prog
 
 
+def _no_miso(d, base, count):
+    """uo7 is the host port's MISO: a window that covers it would lose that bit."""
+    if any((base + i) & 31 == 15 for i in range(count)):
+        raise AsmError(f"{d} window includes uo7, which is the host's MISO: that bit never reaches a pin")
+
+
 def _directive(prog, line, defines, pc):
     t = line.replace(",", " ").split()
     d = t[0].lower()
@@ -224,12 +230,15 @@ def _directive(prog, line, defines, pc):
         c["fifo_join"] = modes[k]
     elif d == ".out":
         c["out_base"], c["out_cnt"] = n(1), n(2)
+        _no_miso(d, c["out_base"], c["out_cnt"])
     elif d == ".set":
         c["set_base"], c["set_cnt"] = n(1), n(2)
+        _no_miso(d, c["set_base"], c["set_cnt"])
     elif d == ".in":
         c["in_base"] = n(1)
     elif d == ".side":
         c["side_base"], c["side_cnt"] = n(1), n(2)
+        _no_miso(d, c["side_base"], c["side_cnt"])
         if len(t) > 3 and t[3].lower() == "pindirs":
             c["side_pindir"] = 1
     elif d == ".jmp_pin":

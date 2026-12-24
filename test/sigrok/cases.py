@@ -429,14 +429,16 @@ def _(patch):
 @case("usb_fs_tx", P + "usb_fs_tx.pga", "sigrok:usb_signalling,usb_packet", "USB 12 Mbit/s NRZI via LCU")
 def _(patch):
     from test_usb_fs_enum import make_data, make_token
-    pkts = [make_token(0x2D, 0x00, 0), make_data(0xC3, [0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x40, 0x00])]
+    from cases_e import usb_fs_words
+    pkts = [make_token(0x2D, 0x00, 0), make_data(0xC3, [0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x40, 0x00]),
+            make_data(0x4B, [0xFF, 0xFF, 0x7E])]
     b = Bench()
     b.load(0, P + "usb_fs_tx.pga", patch=patch)
     for p in pkts:
-        b.push(0, 0x80, *p)
+        b.push(0, *usb_fs_words(p))
         b.run(5 * 8 * (len(p) + 3) + 400, record=["uo4", "uo5"])
     d = ann(b, [("DP", "uo4"), ("DM", "uo5")], "usb_signalling:dp=DP:dm=DM:signalling=full-speed,usb_packet:signalling=full-speed", "usb_packet")
-    ok = "SETUP ADDR 0 EP 0" in d and "DATA0 [ 80 06 00 01 00 00 40 00 ]" in d and \
+    ok = "SETUP ADDR 0 EP 0" in d and "DATA0 [ 80 06 00 01 00 00 40 00 ]" in d and "DATA1 [ FF FF 7E ]" in d and \
         not any("ERROR" in x for x in d)
     return ok, f"{[x for x in d if 'SETUP' in x or 'DATA0' in x or 'CRC' in x][:6]}"
 
@@ -469,35 +471,6 @@ def _(patch):
     d = ann(b, [("IR", "uo2")], "ir_nec:ir=IR:polarity=active-high:cd_freq=38000", "ir_nec")
     ok = any("Address: 0x59" in x for x in d) and any("Command: 0x16" in x for x in d)
     return ok, f"{[x for x in d if 'Address' in x or 'Command' in x][:4]}"
-
-
-# ------------------------------------- programs checked by their own models --
-import subprocess  # noqa: E402
-
-PROTO = [
-    ("swd", "test_swd.py", "ARM SWD host vs an ADIv5 SW-DP model"),
-    ("dshot600", "test_dshot.py", "DShot600, fractional divider"),
-    ("eth_10baset_tx", "test_eth_10baset.py", "10BASE-T 10 Mbit/s TX, CRC-32 FCS vs zlib"),
-    ("mil1553_rt", "test_mil1553.py", "MIL-STD-1553B remote terminal"),
-    ("edge_capture", "test_edge_capture.py", "logic analyser: (state, timestamp) per edge"),
-    ("usb_ls_rx", "test_usb_ls_rx.py", "USB 1.5 Mbit/s receive, unstuffing, EOP"),
-    ("usb_fs_rx", "test_usb_fs_enum.py", "USB 12 Mbit/s receive and enumeration"),
-]
-
-
-def _proto(script):
-    def fn(patch):
-        if patch:
-            return True, "mutants: see the model test"
-        r = subprocess.run([sys.executable, os.path.join(ROOT, "test", "proto", script)],
-                           capture_output=True, text=True, timeout=900)
-        return r.returncode == 0, (r.stdout.strip().splitlines() or ["?"])[-1][:70]
-    fn.wrapped = True          # mutation testing lives in the model test itself
-    return fn
-
-
-for _n, _s, _w in PROTO:
-    case(_n, P + _n + ".pga", f"model ({_s})", _w)(_proto(_s))
 
 
 @case("manchester_tx", P + "manchester_tx.pga", "model (IEEE 802.3 Manchester decoder)", "10 Mbit/s Manchester, differential")

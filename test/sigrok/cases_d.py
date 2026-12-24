@@ -154,32 +154,35 @@ extend("nes_gamepad", _nes_twice)
 
 
 # ------------------------------------------------------------------ 1553 BC: no response, exact parity --
-def _bc_noresp(patch):
-    b = Bench(nets=[("uo2", "ui0"), ("uo4", "ui1")])
-    b.load(0, P + "mil1553_bc.pga", patch=patch)
-    b.push(0, 2, 0)                          # listen: no RT on the bus
-    b.run(60 * 200)
-    got = [w & 0xFFFF for w in b.rx[0]]
-    b2 = Bench(nets=[("uo2", "ui0"), ("uo4", "ui1")])
-    b2.load(0, P + "mil1553_bc.pga", patch=patch)
-    b2.load(1, P + "mil1553_rt.pga")
-    cmd, status = 0x0C21, 0x0800
-    b2.push(0, 0, cmd, 2, 0)
-    sent = False
-    for _ in range(200):
-        b2.run(60)
-        if not sent and len(b2.rx[1]) >= 2:
-            b2.push(1, status, ((bin(status).count("1") + 1) & 1) << 15)
-            sent = True
-    rt = [w & 0xFFFF for w in b2.rx[1]][:2]
-    bc = [w & 0xFFFF for w in b2.rx[0]][:2]
-    want_rt = [cmd, (bin(cmd).count("1") + 1) & 1]
-    want_bc = [status, (bin(status).count("1") + 1) & 1]
-    ok = got == [0xFFFF, 2] and rt == want_rt and bc == want_bc
-    return ok, f"no response -> {hexs(got)}; exact parity words RT {hexs(rt)} BC {hexs(bc)}"
+def _bc_errors(patch):
+    """The controller against a terminal that answers late, with bad parity, or 18 us after the command."""
+    from test_mil1553 import encode, steps
+    res = []
+    end_cmd = 20 * 60                             # the command takes 20 us, its parity bit ends with it
+    for at, words, bad, want, err in [(9.0, [(1, 0x0800), (0, 0x1357), (0, 0x8001)], None, [0x0800, 0x1357, 0x8001, 3], 0),
+                                      (3.0, [(1, 0x0800)], None, [0x0800, 1], 0),
+                                      (3.0, [(1, 0x0800), (0, 0x1357)], 1, [0x0800, 1], 8),
+                                      (3.0, [(1, 0x0800)], 0, [0], 8),
+                                      (18.0, [(1, 0x0800)], None, [0], 0)]:
+        b = Bench()
+        t0 = {}
+
+        def stim(t, b=b, t0=t0, words=words, bad=bad, at=at):
+            if "s" not in t0:
+                if (b.m.pout >> 10) & 1:          # the command begins
+                    ev, _ = steps(encode(words, bad), t + end_cmd + int(at * 60), 17)
+                    t0["s"] = Steps(ev, {17: 0})
+                return {17: 0}
+            return t0["s"](t)
+        b.stim = stim
+        b.load(0, P + "mil1553_bc.pga", patch=patch)
+        b.push(0, 0, 0x0C22)
+        b.run(60 * 115)
+        res.append([w & 0xFFFF for w in b.rx[0]] == want and b.flags & 8 == err)
+    return all(res), f"answers after 9 us, 3 us, with bad data parity, with bad status parity, too late: {res}"
 
 
-extend("mil1553_bc", _bc_noresp)
+extend("mil1553_bc", _bc_errors)
 
 
 def _rc5_held(patch):
@@ -307,3 +310,23 @@ def _can_fd_strict(patch):
 
 
 extend("can_fd_tx", _can_fd_strict)
+
+
+# ------------------------------------------------------------------ S.BUS receiver --
+def _sbus_framing(patch):
+    """A byte whose stop bits are missing (the inverted line stays high for 6
+    more bits), then idle and two good bytes: the receiver must flag it, wait
+    for the idle line and receive the rest."""
+    bit = 600
+    ev, t = uart_wave([0x0F, 0x3C], bit, 1200, parity="even", stop=2, invert=True)
+    ev = [e for e in ev if e[0] < t - 2 * bit] + [(t - 2 * bit, 1), (t + 4 * bit, 0)]
+    e2, t = uart_wave([0xA5, 0x18], bit, t + 8 * bit, parity="even", stop=2, invert=True)
+    b = Bench(stim=Steps([(t0, {pin_n("ui0"): lv}) for t0, lv in ev + e2], {pin_n("ui0"): 0}))
+    b.load(0, P + "sbus_rx.pga", patch=patch)
+    b.run(t + 4 * bit)
+    got = [w & 0xFF for w in b.rx[0]]
+    fl = b.flags & 1
+    return got == [0x0F, 0x3C, 0xA5, 0x18] and fl == 1, f"missing stop bits, then two good bytes: {hexs(got)}, framing flag {fl}"
+
+
+extend("sbus_rx", _sbus_framing)

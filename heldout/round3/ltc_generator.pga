@@ -1,0 +1,49 @@
+; SMPTE 12M linear time code (LTC) generator, 25 frames/s, on uo0.
+; 80 bits a frame, 500 us a bit, biphase mark from the line-coding unit: the
+; level changes at the start of every bit and again in the middle of a 1.
+; Host: push bits 0 to 63 of a frame as four words, first bit in bit 0; the
+; program adds bits 64 to 79, the sync word 0011 1111 1111 1101 as sent.
+; If a word is queued when a frame ends, the next frame follows without a gap
+; (its other words have 8 ms each to arrive).  If none is, the line rests at its
+; level, without a closing edge, until all four words of a frame are queued.
+; The FIFO holds two frames.
+.program ltc_generator
+.clkdiv  500                     ; tick = 8.33 us: 60 ticks a bit
+.out     uo0 1
+.set     uo0 1
+.shift   out right 16
+.fifo_join tx
+.linecode bmc
+.timing exact bit mid 30         ; first half of a bit: 250 us
+.timing exact mid bit 30 !idle   ; second half: 250 us (idle: no word is queued)
+.timing exact mid word 29 !idle  ; second half when the next word is pulled, inside
+.timing after word bit 1 1       ; a frame or for the next one: 29 ticks + the pull
+    set pins, 0                  ; line low, arms the coder
+    set x, 0xFC
+    set xh, 0xBF                 ; the sync word, first bit in bit 0
+.wrap_target
+idle:
+    mov osr, status              ; bits 2:0 = words in the FIFO (7 = 7 or 8)
+    out null, 2
+    out y, 1                     ; 1: four or more, a whole frame
+    jmp !y idle
+    set y, 4                     ; data words in a frame
+word:
+    pull                         ; 59:    the next word (59 = last tick of a bit)
+bit:
+    out pins, 1     [29]         ; 0-29:  always a transition
+mid:
+    out pins, 1                  ; 30:    a transition if the bit is 1
+    jmp !osre more               ; 31:    bits left in this word?
+    jmp y-- next                 ; 32:    words left in this frame?
+    set y, 4        [24]         ; 33-57: no, that was the sync word
+    jmp txne word                ; 58:    a word is queued: the next frame, no gap
+.wrap
+more:
+    jmp bit         [27]         ; 32-59
+next:
+    jmp !y sync     [24]         ; 33-57: the sync word follows the 4th data word
+    jmp word                     ; 58
+sync:
+    mov osr, x                   ; 58
+    jmp bit                      ; 59

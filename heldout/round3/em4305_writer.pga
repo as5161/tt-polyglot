@@ -1,0 +1,48 @@
+; EM4205 / EM4305 125 kHz RFID reader, forward link: sends a command to the tag
+; by switching the reader's field, uo0 = field on (idle on).  Tc = 8 us.
+; Push: number of bits - 1, then the bits, 16 in a word, first bit in bit 0
+; (the rest of the last word is ignored; 8 words can be queued).
+; A command: field off 55 Tc, on 18 Tc, then for every bit
+;   1: on 32 Tc              0: off 23 Tc, on 18 Tc
+; and on for at least 400 Tc after the last bit (405 here).  The pin is low,
+; the field off, until the program starts, so the tag gets 400 Tc of field
+; before the first command too.  A command starts when its first 16 bits are
+; here; every later word has 4 ms to arrive.
+.program em4305_writer
+.clkdiv 480                      ; tick = Tc = 8 us
+.set     uo0 1
+.shift   out right autopull 16
+.fifo_join tx
+.timing period hold 31           ; 13 x 31 = 403 Tc between commands
+.timing exact stop on 55         ; first field stop: 55 Tc off ...
+.timing exact on bit 16          ; ... 18 Tc on (16, and 2 to read the bit)
+.timing after bit zero|one 2 2
+.timing after bit bit 32 32 !zero|gap ; a 1: 32 Tc on
+.timing exact zero zon 23        ; a 0: 23 Tc off ...
+.timing exact zon bit 16 !gap    ; ... 18 Tc on (16, and 2 for the next bit)
+    set pins, 1                  ; field on
+.wrap_target
+gap:
+    set x, 12
+hold:
+    jmp x-- hold    [30]         ; 403 Tc on
+    pull                         ; number of bits - 1 (waits with the field on)
+    mov y, osr
+    pull                         ; the first bits, before the field goes off
+stop:
+    set pins, 0     [31]         ; 0-54: off
+    nop             [22]
+on:
+    set pins, 1     [15]         ; 55-72: on, with the next two
+bit:
+    out x, 1                     ; the last 2 Tc before a bit: what is it?
+    jmp !x zero
+one:
+    jmp next        [28]         ; 1: 0-28, the field stays on
+zero:
+    set pins, 0     [22]         ; 0: 0-22 off
+zon:
+    set pins, 1     [14]         ; 23-37 on
+next:
+    jmp y-- bit                  ; 29 of 32 (a 1) or 38 of 41 (a 0)
+.wrap

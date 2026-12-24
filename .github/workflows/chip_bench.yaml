@@ -1,0 +1,154 @@
+name: chip_bench
+
+# Every library program and held-out program on the chip through its 24 pins
+# (test/rtl): programs loaded and FIFOs served over the real SPI port at clk/8,
+# the pins judged by sigrok, independent decoders and device models.
+# `rtl` runs the RTL, plain and with random levels on every unused pin, and
+# random traffic (fuzz.py, host.py).  `netlist` runs the tapeout netlist of a gds run
+# beside the RTL and compares every output pin on every clock.
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'programs/**'
+      - 'heldout/**'
+      - 'tools/polyglot/**'
+      - 'test/rtl/**'
+      - 'test/sigrok/**'
+      - 'test/proto/**'
+      - 'test/learn/**'
+      - 'fpga/replay/**'
+      - 'fpga/basys3/remote.py'
+      - '.github/workflows/chip_bench.yaml'
+  workflow_run:
+    workflows: [gds]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      gds_run_id:
+        description: 'gds run whose tt_submission netlist to run (empty: latest successful gds run on main)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: chip_bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rtl:
+    if: github.event_name != 'workflow_run'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y verilator sigrok-cli
+      - run: test/rtl/build.sh build/rtl
+      - name: The library and the three blind rounds, judged on the pins
+        run: set -o pipefail; python3 test/rtl/run.py build/rtl --json rtl.json | tee rtl.txt
+      - name: Again with random levels on every unused pin
+        run: set -o pipefail; python3 test/rtl/run.py build/rtl --noise | tee noise.txt
+      - name: Random SPI frames against the register map
+        run: python3 test/rtl/host.py build/rtl --n 20000
+      - name: Random frames through the bit-stuffing protocols
+        run: set -o pipefail; python3 test/rtl/fuzz.py build/rtl 300 | tee fuzz.txt
+      - name: The board's remote control script, with the RTL for a board and recorded remotes for a hand
+        run: set -o pipefail; python3 fpga/basys3/remote.py --sim build/rtl | tee remote.txt
+      - name: Everything that goes into the chip, recorded for the Basys 3, and played on a simulated board (fpga/replay)
+        run: |
+          set -o pipefail
+          python3 fpga/replay/make.py build/replay.bin --invented 100 | tee replay.txt
+          fpga/replay/sim.sh build/board
+          python3 fpga/replay/replay.py build/replay.bin --sim build/board --log board.txt | tail -2
+      - uses: actions/upload-artifact@v7
+        with:
+          name: replay
+          path: build/replay.bin
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: chip-rtl-results
+          path: |
+            rtl.txt
+            rtl.json
+            noise.txt
+            fuzz.txt
+            replay.txt
+            remote.txt
+            board.txt
+
+  build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y verilator yosys
+      - name: The tapeout netlist and the liberty it was built with
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id="${{ github.event.workflow_run.id || inputs.gds_run_id }}"
+          [ -n "$id" ] || id=$(gh run list -R ${{ github.repository }} -w gds.yaml -b main -s success -L 1 --json databaseId -q '.[0].databaseId')
+          echo "gds run $id ($(gh run view -R ${{ github.repository }} $id --json headSha -q .headSha))"
+          gh run download $id -R ${{ github.repository }} -n tt_submission -D sub
+          pdk=$(jq -r .PDK_VERSION sub/tt_submission/pdk.json)
+          git clone -q --filter=blob:none --no-checkout https://github.com/IHP-GmbH/IHP-Open-PDK.git pdk
+          lib=ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib
+          git -C pdk checkout -q $pdk -- $lib
+          sha256sum sub/tt_submission/tt_um_polyglot.v
+          test/rtl/build.sh build/gate sub/tt_submission/tt_um_polyglot.v pdk/$lib
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libchip-gate
+          path: build/gate/libchip.so
+          retention-days: 3
+
+  netlist:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y sigrok-cli
+      - uses: actions/download-artifact@v8
+        with:
+          name: libchip-gate
+          path: build/gate
+      - name: Programs on the netlist, every output pin equal to the RTL's on every clock
+        run: set -o pipefail; python3 test/rtl/run.py build/gate --gate --shard ${{ matrix.shard }}/12 --json gate${{ matrix.shard }}.json | tee gate${{ matrix.shard }}.txt
+      - if: matrix.shard == 0
+        run: python3 test/rtl/host.py build/gate --gate
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: chip-netlist-results-${{ matrix.shard }}
+          path: |
+            gate${{ matrix.shard }}.txt
+            gate${{ matrix.shard }}.json
+
+  invented:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: libchip-gate
+          path: build/gate
+      - name: Protocols that do not exist, learned and spoken by the netlist
+        run: set -o pipefail; python3 test/learn/invent.py build/gate --gate --n 24 --seed ${{ github.run_number }}000 | tee invented.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: chip-netlist-invented
+          path: invented.txt

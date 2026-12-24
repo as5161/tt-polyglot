@@ -1,8 +1,8 @@
 # Physical design: how Polyglot reached 76.6 MHz
 
-The closure history of the GDS, moved here from the README. The current
-sign-off numbers are in the [README](../README.md#physical-closed-gds-librelane--ihp-sg13cmos5l-8x4-tiles)
-and the full per-run table is in [verification.md](verification.md#physical-evolution-and-closed-gds-results).
+The tapeout is gds run [50008362078](https://github.com/as5161/tt-polyglot/actions/runs/50008362078) on main `ea05589`. Its netlist, LEF and OASIS
+are byte for byte those of the v3.3 run 48688253512 (`147061b`); the RTL has not changed since. The numbers are in the table at the end, and
+every run that led there is in [verification-log.md](verification-log.md#physical-evolution-and-closed-gds-results).
 
 Moving from a shared flop-based IMEM (v1) to four dedicated IHP `256x32` SRAM
 macros (v2) eliminated 768 instruction flops and their shared read muxes,
@@ -49,7 +49,7 @@ v3.2 (toolchain move to LibreLane 3.1.0.dev8) first cost 0.07 ns at 13.70 ns (-0
 
 The **tapeout netlist** is main `147061b` (v3.3: same constraints, LibreLane 3.1.0rc1 from the TT action, and a one-line declaration-order fix in `pg_cluster.v`), gds run 48688253512: worst path **13.063 ns (76.6 MHz at 1.08 V / 125 C)**, setup slack **+0.267 ns** (slow) / +5.193 ns (typ), hold slack **+0.069 ns** (fast) / +0.248 / +0.532 ns (typ / slow), 0 setup or hold violations in any corner, DRC / LVS / antenna **0 / 0 / 0**, 34,418 standard cells + 4 SRAM macros, 19.7 mW (typ), `gl_test`, `precheck` and the RTL-vs-netlist lock-step (`gl_lockstep`, run 48709498902) green.
 
-| metric | post-PnR result (v3.3 tapeout netlist, main `147061b`, gds run 48688253512, LibreLane 3.1.0rc1) |
+| metric | post-PnR result (tapeout netlist, gds run 50008362078, LibreLane 3.1.0rc1) |
 |---|---|
 | DRC / LVS / antenna violations | **0 / 0 / 0** (308 antenna cells, 82 diodes) |
 | standard cells + macros | 34,418 cells + 4 SRAM macros (`55.6%` utilization, `46.9%` stdcell, 2,329 sequential) |
@@ -63,5 +63,5 @@ Clock: `info.yaml` declares **60 MHz**, the board clock Tiny Tapeout has
 confirmed, which leaves **3.60 ns** of setup margin at the slow corner (the
 tapeout netlist closes at 76.6 MHz). The example programs quote `clkdiv` values for 60 MHz.
 
-See [verification.md](verification.md) for the full routing and
+See [verification-log.md](verification-log.md) for the full routing and
 signal-integrity closure history.

@@ -1,0 +1,39 @@
+; SPI flash on the Basys 3, one command at a time, mode 0, 3.75 MHz:
+; SCK uio2, CS# uio3, DQ0 uio4 (to the flash), DQ1 uio5 (from the flash).
+; Push: the number of bits to send - 1, the number of 16-bit words to fetch,
+; then the bits to send, the first one in bit 15.  Whoever is late, the clock
+; waits for them with CS# low; the flash does not mind.
+.program flash
+.clkdiv  4                       ; tick = 66.7 ns
+.side    uio2 2                  ; bit0 = SCK, bit1 = CS#
+.set     uio2 3                  ; pindirs: SCK, CS#, DQ0
+.out     uio4 1
+.in      uio5
+.shift   out left autopull 16
+.shift   in left autopush 16
+.timing after cmd up 2 2         ; DQ0 is there 133 ns before the flash reads it
+.timing exact up cmd 2 !turn
+.timing after rx low 2 2         ; SCK 133 ns high, 133 ns low
+.timing exact low rx 2 !word|over
+    set pindirs, 7  side 2
+.wrap_target
+    pull            side 2       ; CS# high: idle
+    out x, 16       side 2
+    out y, 16       side 2
+cmd:
+    out pins, 1     side 0 [1]
+up:
+    jmp x-- cmd     side 1 [1]
+turn:
+    jmp !y over     side 0       ; SCK falls: the flash shows its first bit
+    jmp y-- word    side 0
+word:
+    set x, 15       side 0
+rx:
+    in pins, 1      side 1 [1]
+low:
+    jmp x-- rx      side 0 [1]
+    jmp y-- word    side 0
+over:
+    nop             side 2 [3]
+.wrap

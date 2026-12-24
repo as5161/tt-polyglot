@@ -1,0 +1,64 @@
+; ADNS-5020 optical mouse sensor, host side of its 3-wire serial port:
+; uo0 = SCLK (idle high), uio0 = SDIO (both ways), uo1 = NCS (idle high).
+; Push one word per access: bit 15 = 1 write, 0 read; bits 14:8 register;
+; bits 7:0 data for a write.  RX gets the byte of a read (nothing for a write).
+; SCLK is 625 kHz (800 ns + 800 ns), most significant bit first.  SDIO changes
+; 100 to 200 ns after SCLK falls and is sampled as SCLK rises.
+; Read: SDIO is released 900 ns after the 8th rising edge, SCLK stays high for
+; 5 us, then the 8 bits of the sensor are clocked in.  SDIO is driven from the
+; first falling edge of an access on, never while the sensor may drive it.
+; NCS is high for at least 2.7 us between accesses and 2.6 us before the first.
+.program adns5020_host
+.clkdiv 6                        ; tick = 100 ns
+.side    uo0 2                   ; bit 0 = SCLK, bit 1 = NCS
+.out     uio0 1
+.set     uio0 1
+.in      uio0
+.shift   out left
+.shift   in left
+.timing exact idle word 20       ; NCS high for 2 us ...
+.timing after word sel 6 7       ; ... and 600 ns
+.timing exact sel bit 8          ; NCS falls 800 ns before SCLK
+.timing exact bit hi 8           ; SCLK low for 800 ns ...
+.timing period bit 16 !last      ; ... of 1.6 us
+.timing exact hi wrdone 9 !bit|read ; write: NCS rises 900 ns after the last edge
+.timing exact hi read 9 !bit     ; read: SDIO off 900 ns after the 8th edge ...
+.timing exact hi rbit 50 !bit    ; ... and SCLK high for 5 us
+.timing exact rbit smp 8         ; sampled 800 ns after SCLK falls
+.timing period rbit 16
+.timing exact smp rddone 8 !rbit ; NCS rises 800 ns after the last edge
+.wrap_target
+idle:
+    set pindirs, 0  side 3 [19]  ; NCS and SCLK high (low until here), SDIO released
+word:
+    pull            side 3
+    mov x, osr      side 3
+    out y, 1        side 3       ; Y = 1: write
+    mov osr, x      side 3       ; all 16 bits again
+    set x, 7        side 3       ; read: 8 bits to send
+    jmp !y sel      side 3
+    set x, 15       side 3       ; write: 16
+sel:
+    nop             side 1 [7]   ; NCS falls
+bit:
+    nop             side 0       ; SCLK falls
+    out pins, 1     side 0       ; the next bit, 100 ns later;
+    set pindirs, 1  side 0 [5]   ; from the first bit on SDIO is driven
+hi:
+    jmp x-- bit     side 1 [7]   ; SCLK rises: the sensor samples
+last:
+    jmp !y read     side 1
+wrdone:
+    nop             side 3       ; NCS rises, then SDIO is released
+    jmp idle        side 3
+read:
+    set pindirs, 0  side 1 [31]  ; SDIO is the sensor's now
+    set x, 7        side 1 [8]
+rbit:
+    nop             side 0 [7]   ; SCLK falls: the sensor puts a bit out
+smp:
+    in pins, 1      side 1       ; sampled as SCLK rises
+    jmp x-- rbit    side 1 [6]
+rddone:
+    push            side 3       ; NCS rises; the byte to the host
+.wrap

@@ -16,7 +16,7 @@ def _decode_node(w, pc, n, wb, wt):
     a = w & 0x7FF
     ticks = 1 + ((w >> 11) & 31)
     is_sync = (op == 1) or (op == 4 and bool((a >> 8) & 1))
-    fall = wb if pc == wt else (pc + 1) % n
+    fall = wb if pc == wt else pc + 1            # == n: runs off the end (an error)
     dynamic = False
     if op == 0:  # jmp
         cond = (a >> 7) & 0xF
@@ -45,7 +45,9 @@ def analyze(prog, clock_hz=50_000_000):
     # 1. Check jump bounds
     for nd in nodes:
         for s in nd["succs"]:
-            if s >= n:
+            if s == n and nd["pc"] == n - 1 and not (nd["op"] == 0 and prog.words[-1] & 0x7F == n):
+                errors.append(f"pc {nd['pc']:02x}: execution runs off the end of the program")
+            elif s >= n:
                 errors.append(f"pc {nd['pc']:02x}: jump target {s:02x} out of range (len={n})")
 
     # 2. Reachability and true loop-header discovery (DFS back-edge targets)

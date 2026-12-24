@@ -1,0 +1,100 @@
+; TI HDQ battery-gauge host (bq27xxx and similar), register read, on uio0,
+; open drain with the bus pull-up.
+; Host: one word a read, the register address in bits 6:0 (the other bits are
+; ignored: the program always sends a 0 = read as the 8th command bit).
+; RX: the register's byte, in bits 7:0.
+; Break 288 us low, 70 us high.  Command bits every 240 us, LSB first: low for
+; 41 us for a 1, 115 us for a 0.  The gauge's 8 bits are sampled 64 to 66 us
+; after each falling edge (low 32-50 us = 1, 80-145 us = 0).  A break is sent
+; only when the line has been high for 465 us.
+; If no falling edge comes for 2 ms the gauge has not answered: the program
+; sends nothing to the host and goes on with the next address.
+.program hdq_host
+.clkdiv 60                       ; tick = 1 us
+.opendrain
+.out     uio0 1
+.set     uio0 1
+.in      uio0
+.jmp_pin uio0
+.shift   out right
+.shift   in right
+.timing after free getw 465 465 !idle  ; high for 465 us before the next break (>= 200 us)
+.timing exact brk brh 288        ; break: 190 to 400 us low
+.timing exact brh bit 70         ; 40 to 100 us high
+.timing exact bit t1h 41         ; a 1: 32 to 50 us low
+.timing exact bit t0h 115        ; a 0: 86 to 145 us low
+.timing period bit 240           ; a command bit every 190 to 300 us
+.timing exact bit rbit 118       ; listening 118 us after the last command bit's falling edge (< 190 us)
+.timing period fall 2            ; the gauge's falling edge is seen within 2 us
+.timing exact low smp 63         ; edge + 1..3 + 63 us: between 50 and 80 us
+.wrap_target
+idle:
+    set pins, 1                  ; line released
+free:
+    wait 1 pin 0    [30]         ; the last answer bit is over
+    jmp !pin idle   [30]         ; low again (every low lasts >= 32 us): start over
+    jmp !pin idle   [30]
+    jmp !pin idle   [30]
+    jmp !pin idle   [30]
+    jmp !pin idle   [30]
+    jmp !pin idle   [30]
+    jmp !pin idle   [30]
+    jmp !pin idle   [30]
+    jmp !pin idle   [30]
+    jmp !pin idle   [30]
+    jmp !pin idle   [30]
+    jmp !pin idle   [30]
+    jmp !pin idle   [30]
+    jmp !pin idle   [30]
+getw:
+    pull                         ; register address
+    out x, 7                     ; 7 address bits, the 8th bit = 0: read
+    mov osr, x
+    mov isr, null
+    set y, 7
+brk:
+    set pins, 0     [31]         ; break
+    nop             [31]
+    nop             [31]
+    nop             [31]
+    nop             [31]
+    nop             [31]
+    nop             [31]
+    nop             [31]
+    nop             [31]
+brh:
+    set pins, 1     [31]         ; break recovery
+    nop             [31]
+    nop             [5]
+bit:
+    set pins, 0     [31]         ; every bit starts low
+    nop             [8]
+t1h:
+    out pins, 1     [31]         ; 41 us: a 1 releases the line, a 0 holds it low
+    nop             [31]
+    nop             [9]
+t0h:
+    set pins, 1                  ; 115 us
+    jmp y-- more
+    set y, 7                     ; the last bit has gone out: 8 answer bits
+rbit:
+    wait 1 pin 0    [15]         ; the line is high again
+    set x, 0
+    set xh, 4                    ; 1025 polls x 2 us: 2 ms
+fall:
+    jmp !pin low
+    jmp x-- fall
+    jmp idle                     ; no answer
+low:
+    nop             [31]
+    nop             [30]
+smp:
+    in pins, 1                   ; high again: 1, still low: 0
+    jmp y-- rbit
+    push                         ; the byte
+.wrap
+more:
+    nop             [31]
+    nop             [31]
+    nop             [31]
+    jmp bit         [26]         ; 240 us a bit

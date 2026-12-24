@@ -1,0 +1,50 @@
+; The four digits of the Basys 3: segments a..g on uo0..uo6 and anodes on
+; uio2..uio5, both active low.  Each digit is lit for exactly 1 ms with all
+; anodes off for 62.5 us while the segments change: 235 Hz.
+; Push two words: digit 1 << 8 | digit 0 (the right one), digit 3 << 8 | digit 2.
+; The digits stay until the next pair.  After programs/seven_seg_mux.pga.
+.program digits
+.clkdiv 1875                     ; tick = 31.25 us
+.out     uo0 7
+.set     uio2 4
+.shift   out right
+.timing exact d0 d0x 32
+.timing exact d1 d1x 32
+.timing exact d2 d2x 32
+.timing exact d3 d3x 32 !load
+    set pins, 15                 ; all anodes off ...
+    set pindirs, 15              ; ... before they are driven
+    mov x, !null                 ; dark until the first pair comes
+    mov y, !null
+.wrap_target
+    jmp txne load
+show:
+    mov osr, x
+d3x:
+    set pins, 15
+    out pins, 8
+d0:
+    set pins, 14    [31]         ; digit 0: 1 ms
+d0x:
+    set pins, 15
+    out pins, 8
+d1:
+    set pins, 13    [31]
+d1x:
+    set pins, 15
+    mov osr, y
+    out pins, 8
+d2:
+    set pins, 11    [31]
+d2x:
+    set pins, 15
+    out pins, 8
+d3:
+    set pins, 7     [29]         ; and 2 ticks at the top of the loop
+.wrap
+load:
+    pull
+    mov x, osr
+    pull
+    mov y, osr
+    jmp show

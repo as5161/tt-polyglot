@@ -22,6 +22,7 @@ import hashlib
 import os
 import re
 import subprocess
+import sys
 import tempfile
 
 from .asm import assemble
@@ -45,6 +46,9 @@ def pin(name):
 
 
 class Bench:
+    HOST = 20            # clocks the host may take to deliver or fetch a word (test/rtl: the real SPI port)
+    stream = False       # the host may stream TX words in one burst (it knows the program keeps up)
+
     def __init__(self, nets=(), stim=None, loop=0):
         self.m = Cluster(aw=8)
         self.nets = [tuple(pin(p) for p in n) for n in nets]
@@ -137,6 +141,7 @@ class Bench:
         if not self.t or not getattr(self, "_started", False):
             self.start()
             self._started = True
+            self.t0 = self.t                     # bench time of the first recorded sample
         self.chans = [pin(p) for p in record]
         assert len(self.chans) <= 16
         self._w = 1 if len(self.chans) <= 8 else 2       # bytes per sample
@@ -252,7 +257,7 @@ class Bench:
         assert [pin(p) for _, p in channels] == self.chans, "record= must match channels"
         dec = decoder
         for i, (name, _) in enumerate(channels):
-            dec = re.sub(rf"=({re.escape(name)})(?=:|$)", f"={i}", dec)
+            dec = re.sub(rf"=({re.escape(name)})(?=[:,]|$)", f"={i}", dec)
         rate = F_CLK // getattr(self, "every", 1)
         w = getattr(self, "_w", 1)
         with tempfile.NamedTemporaryFile(suffix=".sr" if srzip else ".bin", delete=False) as f:
@@ -304,6 +309,22 @@ class Steps:
     def next_change(self, t):
         i = self._bisect(self.ts, t)
         return self.ts[i] if i < len(self.ts) else 1 << 62
+
+
+def on_chip():
+    """`Bench` on the chip itself: the same interface, but the program runs on the
+    RTL of the whole chip behind its 24 pins.  Programs and words go through the SPI
+    port at clk/8 from a host that polls, and inputs pass the synchronisers.
+    Builds test/rtl with Verilator the first time."""
+    root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    sys.path.insert(0, os.path.join(root, "test", "rtl"))
+    import rtl_bench
+    build = os.path.join(root, "build", "rtl")
+    if not os.path.exists(os.path.join(build, "libchip.so")):
+        subprocess.run([os.path.join(root, "test", "rtl", "build.sh"), build], check=True)
+    if rtl_bench.LIB is None:
+        rtl_bench.open_lib(build)
+    return rtl_bench.ChipBench
 
 
 class _Shim:

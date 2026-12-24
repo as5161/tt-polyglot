@@ -4,7 +4,9 @@
 ;          (data[7:0] then ACK bit; write: ack=1 releases SDA, read: data=0xFF,
 ;           ack=0 => ACK, 1 => NACK).
 ; RX word: 9 bits sampled (data << 1 | ack).  0 in bit 0 after a write = ACKed.
-; 14 ticks per bit: clkdiv 43 => 100 kHz at 60 MHz.
+; 14 ticks per bit: clkdiv 43 => 100 kHz at 60 MHz.  A tick is 0.72 us; the
+; minimum times of standard mode (100 kHz) are kept everywhere: SCL low 4.7 us, high
+; 4.0, START set-up 4.7 and hold 4.0, STOP set-up 4.0, 4.7 between STOP and START.
 .program i2c_master
 .clkdiv 43
 .opendrain
@@ -18,16 +20,24 @@
 .timing exact bit rel 6               ; SDA set up 6 ticks before SCL is released
 .timing after sclh smp 1 1
 .timing after smp bit 6 6             ; SCL low 7 ticks, high 7 (with the 1-tick release): 14 ticks = 100 kHz
+.timing exact low sclr 7              ; SCL low before a START: 5.0 us
+.timing exact sclr stw 6              ; SCL high (7 ticks with the wait) before SDA falls: 5.0 us
+.timing exact sta byte 6              ; START hold: 4.3 us
+.timing exact stor stow 5             ; SCL high (6 ticks with the wait) before the STOP: 4.3 us
 .wrap_target
 top:
     pull                         ; no side-set: SCL stays where it is
     out x, 1                     ; START flag
     out y, 1                     ; STOP flag
     jmp !x byte
-    set pins, 1     side 0 [3]   ; (repeated) START: release SDA with SCL low
-    nop             side 1 [3]   ; SCL high
+low:
+    set pins, 1     side 0 [6]   ; (repeated) START: release SDA with SCL low
+sclr:
+    nop             side 1 [5]   ; SCL high
+stw:
     wait 1 gpio SCL
-    set pins, 0     side 1 [3]   ; SDA falls while SCL high
+sta:
+    set pins, 0     side 1 [5]   ; SDA falls while SCL high
 byte:
     set x, 8        side 0       ; 9 bits
 bit:
@@ -41,7 +51,9 @@ smp:
     jmp x-- bit     side 0       ; SCL low
     jmp !y top      side 0 [3]   ; no STOP: hold SCL low between bytes
     set pins, 0     side 0 [3]   ; STOP: SDA low, SCL high, SDA high
-    nop             side 1 [3]
+stor:
+    nop             side 1 [4]
+stow:
     wait 1 gpio SCL
-    set pins, 1     side 1 [3]
+    set pins, 1     side 1 [6]   ; and quiet for 7 ticks: 5.0 us
 .wrap

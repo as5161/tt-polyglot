@@ -1,0 +1,114 @@
+; Smart card reader, ISO 7816-3 T = 0 characters, on uio0 = I/O (open drain,
+; external pull-up).  1 etu = 5952 clocks = 99.2 us = 64 ticks.
+; Character: start bit (low), 8 data bits LSB first, even parity, released.
+; Host word, bit 8 = 0: send bits 7:0.  I/O is looked at 11 etu after the start
+;   edge; low = the card refused the character, it is sent again 4 etu later.
+;   RX gets the number of times it was sent (1 = accepted at once).
+; Host word, bit 8 = 1: receive one character, whenever the card starts it.
+;   A parity error is answered with I/O low from 10.5 to 12 etu and the
+;   program waits for the repeat.  RX gets the first good byte.
+; (Bits 15:9 are ignored.)  A character sent starts at least 12 etu after the
+; start of the last one, sent or received.  Queue a receive word before the
+; card starts: the program listens from 11.1 etu after the last start on.
+.program iso7816_reader
+.clkdiv 93                       ; tick = 1.55 us
+.opendrain
+.side    uio0 1                  ; I/O: 0 = pull low, 1 = release
+.out     uio0 1
+.in      uio0
+.jmp_pin uio0
+.shift   out right 8             ; LSB first; OSR "empty" after 8 bits
+.shift   in right
+.crc     0x0001 reflect out in   ; crc[0] = XOR of the bits sent or received
+; send: every edge is 64 ticks = 1 etu after the one before
+.timing exact st bit 64          ; start bit
+.timing period bit 64 !par       ; data bits
+.timing exact bit par 64 !bit
+.timing exact par rel 64         ; parity bit
+.timing exact rel look 64        ; I/O looked at 11 etu after the start edge
+.timing exact look st 256        ; refused: again 4 etu after that (2 to 6)
+.timing after getw st 68 68      ; else 11 etu + more than 1 from start to start
+; receive
+.timing after fall rbit 96 96    ; middle of bit 0: 1.5 etu after the start edge
+.timing period rbit 64 !rpar     ; data bits
+.timing exact rbit rpar 64 !rbit ; middle of the parity bit: 9.5 etu
+.timing exact rpar rlow 64       ; parity error: I/O low from 10.5 etu
+.timing exact rlow rrel 96       ;   for 1.5 etu
+.timing exact rpar rend 80       ; good: I/O high again at 10.75 etu?
+.timing after rpush getw 17 17   ;   and 11 etu are over before the next word
+    wait 1 pin 0    side 1       ; a line that is low now is not a start bit
+.wrap_target
+getw:
+    pull            side 1       ; host word
+    out y, 8        side 1       ; Y = the byte
+    out x, 1        side 1       ; X = bit 8
+    jmp !x send     side 1
+fall:
+    wait 0 pin 0    side 1       ; start edge of the card's character
+    mov isr, null   side 1
+    set crc, 0      side 1 [29]
+    jmp pin fall    side 1       ; 0.5 etu: high again, that was no start bit
+    set x, 7        side 1 [31]
+    nop             side 1 [30]
+rbit:
+    in pins, 1      side 1 [31]  ; 1.5 to 8.5 etu: the data bits
+    jmp x-- rbit    side 1 [31]
+rpar:
+    mov y, crc      side 1       ; 9.5 etu: XOR of the data bits
+    jmp pin rp1     side 1
+    jmp !y rok      side 1       ; parity bit 0: right if the XOR is 0
+rbad:
+    nop             side 1 [31]
+    nop             side 1 [28]
+rlow:
+    nop             side 0 [31]  ; 10.5 etu: refuse the character
+    nop             side 0 [31]
+    nop             side 0 [31]
+rrel:
+    nop             side 1       ; 12 etu: release I/O
+    wait 1 pin 0    side 1
+    jmp fall        side 1       ; wait for the repeat
+rp1:
+    jmp !y rbad     side 1       ; parity bit 1: right if the XOR is 1
+rok:
+    nop             side 1 [31]
+    nop             side 1 [31]
+    nop             side 1 [12]
+rend:
+    jmp !pin rrel   side 1       ; I/O still low (card without power): no character
+rpush:
+    push            side 1 [15]  ; RX: the byte
+    jmp getw        side 1
+send:
+    nop             side 1 [31]  ; X = 0: times sent
+    nop             side 1 [29]
+again:
+    mov osr, y      side 1       ; the byte
+    add x, 1        side 1
+st:
+    set crc, 0      side 0 [31]  ; start bit
+    nop             side 0 [31]
+bit:
+    out pins, 1            [31]  ; data bit, feeds the parity
+    jmp !osre bit          [31]
+par:
+    mov pins, crc          [31]  ; parity bit = XOR of the data bits
+    nop                    [31]
+rel:
+    nop             side 1 [31]  ; 10 etu: release
+    nop             side 1 [31]
+look:
+    jmp pin sent    side 1       ; 11 etu: high = accepted
+    nop             side 1 [31]  ; refused
+    nop             side 1 [31]
+    nop             side 1 [31]
+    nop             side 1 [31]
+    nop             side 1 [31]
+    nop             side 1 [31]
+    nop             side 1 [31]
+    nop             side 1 [27]
+    jmp again       side 1
+sent:
+    in x, 16        side 1
+    push            side 1       ; RX: times sent
+.wrap

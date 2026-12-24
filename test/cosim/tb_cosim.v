@@ -26,7 +26,8 @@ module tb_cosim;
   u.g_core[i].u_core.isr, u.g_core[i].u_core.osr, u.g_core[i].u_core.crc, \
   u.g_core[i].u_core.isr_cnt, u.g_core[i].u_core.osr_cnt, u.g_core[i].u_core.dly, \
   u.g_core[i].u_fifos.tx_cnt, u.g_core[i].u_fifos.rx_cnt, u.g_core[i].exec_pend, \
-  (u.g_core[i].u_fifos.rx_empty ? 16'h0 : u.g_core[i].u_fifos.rx_rdata), u.g_core[i].bank_q[23:0]
+  (u.g_core[i].u_fifos.rx_empty ? 16'h0 : u.g_core[i].u_fifos.rx_rdata), u.g_core[i].bank_q[23:0], \
+  {u.g_core[i].u_core.lc_run, u.g_core[i].u_core.lc_err, u.g_core[i].u_core.lc_half, u.g_core[i].u_core.lc_prev}
 
   initial begin
     if (!$value$plusargs("N=%d", n)) n = 1000;
@@ -35,14 +36,15 @@ module tb_cosim;
     #5 rst_n = 1;
     for (k = 0; k < n; k = k + 1) begin
       {hr_peek, hw_en, hr_en, haddr, hwdata, pins} = stim[k][73:0];
+      rst_n = ~stim[k][74];
       #4 rd = hrdata;
       #1 clk = 1;
       #1;
       $fwrite(f, "%h %h %h %h %h", rd, pout, poe, u.flags, u.en);
-      $fwrite(f, " %h %h %h %h %h %h %h %h %h %h %h %h %h %h", `CORE(0));
-      $fwrite(f, " %h %h %h %h %h %h %h %h %h %h %h %h %h %h", `CORE(1));
-      $fwrite(f, " %h %h %h %h %h %h %h %h %h %h %h %h %h %h", `CORE(2));
-      $fwrite(f, " %h %h %h %h %h %h %h %h %h %h %h %h %h %h\n", `CORE(3));
+      $fwrite(f, " %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h", `CORE(0));
+      $fwrite(f, " %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h", `CORE(1));
+      $fwrite(f, " %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h", `CORE(2));
+      $fwrite(f, " %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h\n", `CORE(3));
       #4 clk = 0;
     end
     $fclose(f);

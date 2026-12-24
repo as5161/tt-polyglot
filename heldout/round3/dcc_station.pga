@@ -1,0 +1,64 @@
+; NMRA DCC command station, track signal: uo0 and its inverse uo1 (the two
+; inputs of an H-bridge booster).
+; A bit is a high and an equal low half on uo0: 2 x 58 us for a 1,
+; 2 x 100 us for a 0.
+; Host: one word per packet, address << 8 | instruction.  Nothing is returned.
+; Packet: 15 ones or more, 0, address, 0, instruction, 0, error byte, 1;
+; bytes most significant bit first, error byte = address XOR instruction.
+; Between packets the line goes on with ones.  The program only tests the TX
+; FIFO, once per bit, and never waits for it, so no half bit is stretched.
+.program dcc_station
+.clkdiv 120                      ; tick = 2 us: 29 ticks = 58 us, 50 ticks = 100 us
+.side    uo0 2                   ; bit0 = uo0, bit1 = uo1: 1 = high half, 2 = low half
+.shift   out left 8              ; MSB first; OSR "empty" after each 8 bits
+.crc     0x0100 out              ; x^8 + 1: crc[15:8] ^= every byte shifted out
+.timing exact first pl 29        ; the first half bit after the start
+.timing exact ph pl 29           ; ones after a packet: both halves 58 us
+.timing exact pl ph|ih 29
+.timing exact ih il 29           ; ones while waiting for a word
+.timing exact il ih|zh 29        ; also into the start bit of a packet
+.timing exact oh ol 29           ; a 1 in a packet
+.timing exact ol oh|zh|ph 29
+.timing exact zh zl 50           ; a 0: both halves 100 us
+.timing exact zl oh|zh|ph 50
+first:
+    set y, 14       side 1 [27]  ; high half of the first 1
+    jmp pl          side 1
+ph:
+    nop             side 1 [28]  ; Y + 1 ones: the end bit and 14 of the
+pl:
+    jmp y-- ph      side 2 [28]  ;   next packet's preamble
+ih:
+    nop             side 1 [28]  ; ... and one more until a word is there
+il:
+    jmp txne go     side 2 [25]
+    jmp ih          side 2 [2]
+go:
+    pull noblock    side 2       ; never empty here: address, instruction
+    mov crc, null   side 2
+    set y, 2        side 2       ; 3 bytes, a start bit 0 before each
+zh:
+    nop             side 1 [31]  ; a 0
+    nop             side 1 [17]
+zl:
+    nop             side 2 [31]
+    jmp bit         side 2 [12]
+more:
+    out x, 1        side 2 [2]   ; the next bit of the byte
+    jmp !x zh       side 2
+oh:
+    nop             side 1 [28]  ; a 1
+ol:
+    nop             side 2 [23]
+bit:                             ; what follows?  5 ticks on every path
+    jmp !osre more  side 2
+    jmp y-- byte    side 2
+    set y, 14       side 2 [1]   ; packet done
+    jmp ph          side 2
+byte:
+    jmp !y err      side 2
+    mov osr, osr    side 2       ; the instruction is on top: 8 bits to go
+    jmp zh          side 2
+err:
+    mov osr, crc    side 2       ; address XOR instruction
+    jmp zh          side 2

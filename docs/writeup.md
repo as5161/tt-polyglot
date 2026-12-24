@@ -1,110 +1,190 @@
-# Polyglot: competition write-up
+# Polyglot: the write-up
 
-## The idea
+Most of a wire protocol is a promise about time. A 1 is high for 800 ns, the clock rises 100 ns after the data, the answer
+comes within 12 µs. A chip that is to speak protocols nobody has thought of yet has to keep promises that nobody
+can test in advance. So the question behind Polyglot is not how many protocols fit in it, but this one: **can you know,
+before you connect the wire, that a new program will be on time?**
 
-**A protocol is a program with a proven clock.** Polyglot has no protocol in
-hardware. Four small processors (cores), each with its own 256-word SRAM bank,
-move bits between pins and FIFOs at exact clock ticks. A protocol is a short
-program, and the cycle on which each pin changes is fixed by the program text.
+The answer is a chain of proofs from a line in the program to the layout. Two things grew out of it: the chip can be
+handed a program that a computer wrote a moment ago, for a protocol it has only just heard, and it can be programmed by
+people who have never seen its RTL.
 
-That last sentence is a property of the *hardware*, proved for *every*
-program, not a property of the programs we happened to test. It is what makes
-a programmable chip trustworthy for protocols that did not exist when it was
-taped out, and the rest of the design follows from it:
+[Try it while you read](https://as5161.github.io/tt-polyglot/): the page runs the chip's Verilog.
 
-* **Proved for any program** (SymbiYosys, unbounded k-induction, the
-  instruction memory a free input): every instruction takes exactly
-  `1 + delay` ticks; it can only be held up by a WAIT whose condition is not
-  met, a full RX FIFO or an empty TX FIFO, which are the program's own
-  synchronisation points; a held-up instruction has no side effect; and every
-  delay tick counts down by exactly one.
-* **Checked for each program before it runs**: `.timing` contracts in the
-  source (`period bit 4`, `exact bit sck_trail 2`, ...) are proved by a static
-  control-flow and cycle analysis (`pgasm --check-timing`): 225 contracts on
-  all 100 programs, all proved, and CI rejects a program without one.
-* **Judged from outside**: every program's pin trace is decoded by something
-  that shares no code with Polyglot (sigrok, a decoder written from the
-  spec, or a reactive device model), including protocols drawn at random
-  after the hardware was frozen.
+## 1. A clock you can reason about
 
-What software cannot do in time is in hardware, per core: a 16/32-bit serial
-CRC fed by the shifts, a line-coding unit (NRZ, NRZI, Manchester, BMC,
-bit-stuffing, differential drive), a 16.8 fractional divider with an edge-sync
-DPLL, joinable FIFOs, side-set, open-drain and multi-pin `wait match`.
+A program is a list of steps, and a step takes `1 + delay` clock ticks. This is all of WS2812, the protocol of LED strips:
 
-## 1. Architecture
+```asm
+.timing after bit bit 12 12      ; a bit is 12 ticks
+.timing exact hi zero 4          ; a 0 is high for 4 of them
+.timing exact hi one 4           ; a 1 is high for 4 ...
+.timing exact one bit 4          ; ... and 4 more
+bit:
+    out x, 1        side 0 [3]   ; take the next bit, wire low
+hi:
+    jmp !x zero     side 1 [3]   ; wire high
+one:
+    jmp bit         side 1 [3]   ; a 1: still high
+zero:
+    nop             side 0 [3]   ; a 0: low again
+```
 
-* **4 cycle-exact cores**, 256 x 24-bit instructions each in an IHP `256x32`
-  SRAM (the spare 8 bits hold a predecode of each instruction, written by the
-  host, which is what lets the core close at 76.6 MHz).
-* **Protocol-native datapath.** X/Y registers, 16-bit shift registers with
-  autopush/autopull, joinable FIFOs (4+4, or 8 deep one way), side-set on up to
-  3 pins with any instruction, open-drain mode, `wait match` on a multi-pin
-  pattern, 8 inter-core flags and a free-running timer.
-* **Host debug** over SPI (`ID 0x504702` at `0xA5`): load banks, start/stop,
-  single-step, inject instructions, read registers and CRC, internal
-  core-to-core loopback.
+The four `.timing` lines are **contracts**. They say what the wire needs, and the assembler checks them on every path through
+the program. Change one `[3]` to `[4]` and three of them break before anything has been simulated:
 
-Against the RP2040 PIO, which inspired it: PIO's four state machines share 32
-instructions and have no CRC, line coding, DPLL or multi-pin `wait match`, so
-USB, CAN, Ethernet, BMC and HDLC need a CPU beside them. On Polyglot each runs
-alone on one core.
+```
+FAIL .timing exact hi zero 4: path takes 5 ticks, contract 4..4
+```
 
-## 2. The program library: 100 programs, plus held-out rounds
+That check is about the program. It takes something for granted about the chip: that the step really takes that
+time, that the jump goes only where it says, that nothing else can hold it up. For this **we ask the chip itself**.
 
-`programs/` holds **100 protocol programs**: UART family (8N1, parity, 9-bit,
-RS-485, LIN, DMX512, MIDI, S.BUS, Modbus RTU), SPI (modes 0-3, 16-bit, QSPI,
-target), I2C master and clock-stretching target, 1-Wire, CAN 2.0A/B TX/RX,
-CAN FD, USB 1.1 low- and full-speed TX/RX, USB-PD BMC, S/PDIF, 10BASE-T with
-CRC-32, MIL-STD-1553B, ARM SWD, JTAG, DShot600, WS2812, IR remotes, DALI,
-ARINC 429, AX.25 HDLC, VGA sync and a logic-analyser edge capture.
+![From a line in a program to the layout](figures/chain.svg)
 
-**Held-out rounds.** For each round a pool of protocols and the draw rule were
-committed first; a public random beacon (drand) then drew four, which were
-written on the frozen hardware with no change to the chip, the assembler or the
-model, and judged with a negative control each. Round 1 (drand round 6728181):
-SAE J2716 SENT, Atmel PDI, Sega Maple Bus, Commodore IEC. Round 2 (drand round
-6735409): STM8 SWIM, Tridonic DSI, IEEE-488 GPIB, SDI-12. 8 of 8 pass ([`heldout/RESULTS.md`](../heldout/RESULTS.md)).
+The RTL of the whole chip, 2,410 registers and 68,216 gates, is given to a SAT solver with one program loaded in one
+core. Everything else is left open: the pins, the host, the FIFOs, what the other three cores are doing and what they did
+before. The solver has to find any state in which some instruction of this program does something other than
+the contract check assumed. If it finds none, the contract holds on the chip, for as long as it runs. All 436 contracts of the 126
+programs go through this in each of the four cores in 42 seconds on one CPU. The rest of the chain is
+more usual: the tapeout netlist is proved equal to that RTL (7,627 of 7,627 points), and static timing says that the
+layout runs at 76.6 MHz in the worst corner where 60 is needed.
 
-## 3. Evidence
+One of the lemmas is worth more than the others. **Nothing that the host does to one core moves a register of another**:
+461 register bits, shown for every state. Four programs that work alone work together, and one of them can be replaced
+while the other three run.
 
-| claim | scope | result |
-| --- | --- | --- |
-| Never late, any program | timing contract of the core, instruction memory free (`formal/pg_core.sby`) | proved (unbounded) |
-| The tapeout netlist is the RTL | 7,627 points: 24 pins, all SRAM macro inputs, and next state, clock and reset of all 2,329 flops; RTL don't-cares honoured (`tools/gl/lec`, CI after every gds run) | **7,627 / 7,627 proved**; 13 / 13 planted netlist bugs caught |
-| Outside judges | all 100 programs vs `sigrok-cli`, independent decoders or reactive device models (`protocols.yaml`) | **100 / 100** |
-| Per-program timing | 225 `.timing` contracts, static; and against the model in every case (`PG_TIMING_XCHECK=1`) | **225 / 225 proved**; 646,796 intervals observed, 0 disagree |
-| Held-out protocols | drawn by drand from sealed pools | **8 of 8** in two rounds |
-| RTL vs golden model | lock-step co-simulation, random programs, host traffic and pins | 2.5 M cycles, 0 mismatches; 42/42 RTL mutants caught |
-| Other formal | FIFO, SPI and pin-retiming invariants; every timing rewrite RTL-vs-RTL equivalent; Hardcaml re-implementation equivalent (7 proofs) | proved |
-| Gate level | cocotb suite on the netlist; RTL vs netlist lock-step through the SPI port | pass; 6.4 M cycles, 0 mismatches |
-| Basys 3 FPGA, 60 MHz | run-all of 20 multi-core jobs (14 Dec 2026); logic-analyser sweep, captured pins judged by the model's own decoders (16-17 Dec 2026) | 20 / 20; JC 13 / 13, JB 7 / 7, with raw logs, captures and the bitstream hash |
+What the proof found: the S.BUS receiver ran off the end of its program after a framing error. Every simulation had
+passed, because empty memory in a simulator is full of zeros and a zero is the instruction `jmp 0`. The SRAM of a real chip
+wakes up with anything in it.
 
-Not claimed: any silicon result (nothing has been fabricated yet).
+For six programs we went a step further and proved the whole waveform, for every data word at once
+([`wave.py`](../tools/prove/wave.py)): not "this UART byte was right" but "there is no byte for which it is wrong".
 
-## 4. Silicon sign-off (tapeout netlist: main `147061b`, gds run 48688253512)
+## 2. It learns
 
-* Declared clock **60 MHz**; all programs give `clkdiv` for 60 MHz.
-* Signed off at 13.33 ns: worst slow-corner path **13.063 ns = 76.6 MHz** at
-  1.08 V / 125 C, **3.60 ns** of setup margin at 60 MHz; hold slack +0.069 ns
-  (fast) / +0.248 (typ) / +0.532 (slow); 0 setup or hold violations.
-* DRC / LVS / antenna **0 / 0 / 0**; 34,418 standard cells + 4 SRAM macros;
-  19.7 mW typical at 75 MHz. Waived and disclosed: 424 power-grid reports from
-  a checker that does not see the SRAM supply stripes (LVS proves them), 188
-  Magic overlap reports at the SRAM edges (KLayout DRC clean), 8 slow-corner
-  max-slew reports. How it got there: [physical.md](physical.md).
+If a program can be trusted without a test bench, a computer may write it. So we let one.
 
-## 5. Reproducing it
+![An invented protocol, learned](figures/learned.svg)
 
-* Everything in simulation and proof: the CI workflows (`verify`, `protocols`,
-  `test`, `gl_lockstep`, `hardcaml_equiv`, `netlist_lec`), or locally as in
-  [verification.md](verification.md#how-to-run-everything).
-* The netlist proof: `tools/gl/lec/run.sh <netlist> <liberty>`.
-* The board: build or program `fpga/basys3` on a Digilent Basys 3, connect the
-  ESP32 SPI bridge to `JA1-JA5` + `GND`, then
-  `python tools/polyglot/fpga_runall.py --port <port>` and, with an `fx2lafw`
-  analyser, `python fpga/basys3/la_sweep.py --port <port> --bank JC` (or `JB`);
-  wiring in [fpga/basys3/README.md](../fpga/basys3/README.md).
+Core 3 records an unknown line: one word for every edge, half a microsecond fine. From a few frames the host works out
+how bits are coded ([`learn.py`](../tools/polyglot/learn.py)). It has six ways to describe a signal: a pulse and a space for each bit, pulses
+of up to eight kinds, a space that grows with a number, an edge in the middle of each bit, one run for each bit, plain levels;
+each with and without a header. It counts how many bits every description takes, for the times, for the data, and for how far the measured
+times scatter around the ideal ones, and **the shortest description wins**. Then it writes a program with its contracts,
+has them proved, and loads it into core 3, which takes a tenth of a millisecond through the SPI port.
 
-Full details: [verification.md](verification.md), [timing.md](timing.md),
-[programs.md](programs.md).
+Is this luck? We asked twice.
+
+**Protocols that do not exist.** A random line code, random times, header, length and idle level,
+with a transmitter and a receiver of their own. 200 of 200 draws were learned, proved and spoken with data that was in none of the
+frames, and read back by the inventor's receiver, while cores 0 to 2 went on with I²C and a UART. Those three cores' pins were
+compared, clock for clock, with a run in which core 3 did nothing: no difference in 52 million clocks. The tapeout netlist does the same. CI
+draws new ones every time.
+
+**Remote controls that do.** People with a Flipper Zero have recorded what an infrared receiver shows when they press the buttons of their
+remotes: televisions, air conditioners, a Furby, the tower of a LEGO robot. The public collection has 8,106 raw signals from 739
+remotes, with all that comes through the air: times that wobble by a tenth, glitches, repeat codes, pauses inside a message. We played every one
+to a pin of the RTL, once.
+
+![Twelve remote controls: what the receiver showed, and what the chip says](figures/remotes.svg)
+
+| | |
+|---|---|
+| learned, proved on the RTL and said back by the chip | **8,034 of 8,106** (99.1 %) |
+| times on the pin, compared with the recording | 1.04 million, 97.3 % of them within 10 % |
+| messages that IRremoteESP8266 knows by name | 5,027, in 72 protocols, from NEC to the 35 bytes of a Daikin air conditioner |
+| read by it from the chip as from the recording | **4,958**, and 54 more where it gets further with the chip's cleaner copy |
+| other buttons that the program for one button can say | 93 % after one press, 97 % after two |
+
+The last row is the difference between a protocol and a recording. What the learner cannot do is mostly not a message:
+46 recordings are a single pulse or none.
+
+It did not start that way. The first 260 invented protocols turned up three real mistakes: the learner took the busier level for
+the idle one; the program it wrote raised the line before the first data word had come from the host, so the first pulse
+was stretched; and some of its contracts could not see through a counted loop. The remotes turned up more. The first version
+read 85 % of them; from the rest it learned pauses inside a message, frames without their header, repeat codes, and to measure its descriptions
+instead of trying them in a fixed order. So this collection taught the learner; the invented protocols, and the next section, did not.
+
+Limits: it learns how to say something, not what it means. A protocol with
+an answer, an address or bit stuffing still needs a person.
+
+## 3. Somebody else teaches it
+
+A library written by the people who made the chip proves little about a protocol that comes later. So we
+let chance choose, and strangers write.
+
+A pool of 36 protocols was published first. A public random beacon (drand), at a time fixed in advance, drew 18 of them:
+FlexRay, a smart-card reader, a BiSS-C encoder, bidirectional DShot, Apple's desktop bus, an RFID writer, model trains.
+Judges were written before any program and sealed with a published hash. Six authors, language models with an empty memory, got the
+documentation and a one-page sheet for each protocol. They did not get the RTL, the tests or the judges. **All 18 programs passed on
+their first run on the RTL** ([the round](../heldout/round3/README.md)). Two earlier rounds of four, written by us, passed as well.
+
+Their complaints were as useful as their programs. All six stumbled over the same thing: our simulator showed inputs two clocks earlier than the chip
+does, and no page said so. The documentation you are reading has their points in it.
+
+## 4. The hardware
+
+![The chip](figures/chip.svg)
+
+The design follows from section 1: whatever would make time depend on somebody else was left out.
+
+| decision | instead of | because |
+|---|---|---|
+| four cores, each with its own 256-word SRAM | one shared memory | no arbitration, so the time of a program is its own |
+| a delay in every instruction | wait loops and timers | the waveform is the program text |
+| exactly five things can stall a core | interrupts, bus waits | each of them is the program's own meeting point with the outside |
+| line coding, stuffing and CRC on the path of each bit | doing it in instructions | USB at 12 Mbit/s leaves 5 clocks for a bit |
+| a 16.8 fractional divider that can restart on an edge | an integer divider | odd rates, and receivers that follow the sender |
+| `wait` for a pattern on 16 pins | a loop | the end of a USB packet is two pins low at once |
+| a decode of each instruction in the 8 spare bits of its SRAM word | decoding after the SRAM | the SRAM is slow; 51.6 MHz became 70.4 |
+| pin writes registered beside each core | one register at the pins | the SRAMs sit 1.3 mm apart; 70.4 MHz became 73.4 |
+
+Against the RP2040's PIO, which inspired it: PIO's four machines share 32 instructions and have no CRC, line coding or
+pattern wait, so USB, CAN or Ethernet need a processor beside them. Here each fits in one core. 34,418 cells and 4
+SRAMs on 8x4 tiles, 19.7 mW, DRC, LVS and antenna clean ([how it closed](physical.md)).
+
+## 5. What went wrong
+
+**Ten of our hundred programs were broken, and all their tests were green.** The library had been tested on the
+golden model, by decoders we did not write. Then we ran it through the 24 pins of the RTL, loaded and fed over SPI at the speed of a real
+host. Ten programs failed or turned out to be able to:
+
+* Two drove `uo7`, which is the host's data output.
+* Four could not be fed or emptied in time. A word takes the host 350 clocks; full-speed USB needs one every 80. The bench had moved one in
+  every clock. Ethernet now makes its own preamble, padding and CRC; a MIL-STD-1553 terminal answers by itself in 5.5 µs.
+* One read a flash chip a clock too early, because the model has no input synchroniser. One left gaps between words.
+* One lost every byte that ends in five ones, where a stuffed bit follows. One ran off its end.
+
+The model was right every time. What was wrong was the world around it: a host without delay, inputs without
+synchronisers, memory full of zeros. Now the tests run at the pins, and the model is for a quick look.
+
+**Two more passed every test and broke the standard.** We changed every instruction of every program, one at a time, and read the list
+of changes that no test had noticed. It showed that nobody looked at how fast our I²C was around START, STOP and the
+acknowledge: the master held SCL low for 2.9 µs where the standard wants 4.7, and the target put a bit on SDA 17 ns before it let SCL go, where
+the standard wants 250. sigrok had no objection. Both keep the standard now, their contracts say so, and the tests measure the limits of the standards.
+
+Earlier, a bug that lost a byte on every SPI read survived 1.5 million clocks of random co-simulation: the
+bench entered the chip behind the SPI port, and saw only what it had come to see.
+
+## 6. How it was checked
+
+Each layer is there because the one before it cannot see something. The bugs are real ones.
+
+| layer | sees | found |
+|---|---|---|
+| golden model against RTL, random programs, clock by clock | one design, two readings of the manual | 2 blind spots in its own checks, by mutation |
+| k-induction on the core, instruction memory left open | every program that could be written | an SPI bug that no simulation had hit |
+| contracts, on paths and then on the RTL | every path, every state | S.BUS running off its end |
+| programs at the pins, read by sigrok and device models | the world outside | the ten above |
+| the netlist against the RTL, proved and run | what the tools did to the design | nothing |
+| every operator, constant and assignment of the RTL changed in turn | whether all this would notice | 12 gaps, most of them in the test of the host port |
+| a Basys 3 at 60 MHz with a logic analyser | real wires | a UART receiver that took the line, low at power-up, for a start bit |
+
+`./pg check` runs a good part of it in under two minutes. Everything runs in CI.
+
+## 7. What we do not claim
+
+Nothing has been fabricated, so nothing here was measured on silicon. The device models are ours or sigrok's; of the 126
+programs, 42 have been on a board and its wires. The learner knows six codings. The authors of round 3 were language models that have read
+about most protocols, as an engineer with a datasheet would have. [How AI was used](ai.md) is a page of its own.

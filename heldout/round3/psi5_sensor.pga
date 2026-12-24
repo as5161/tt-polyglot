@@ -1,0 +1,44 @@
+; PSI5 sensor frame transmitter on uo0 (idle low), 125 kbit/s Manchester from
+; the line-coding unit: a 0 rises in the middle of its 8 us bit, a 1 falls.
+; Frame: start bits 0 0, 10 data bits LSB first, even parity (13 bits, 104 us).
+; The parity comes from the CRC unit (poly 1 reflected: crc[0] = XOR of the bits).
+; Host: one word a frame, the data in bits 9:0 (bits 15:10 are ignored).  Words
+; may be queued: the line is low for more than 10 us before every frame, and as
+; long as there is no word.  Nothing is sent to the host.
+.program psi5_sensor
+.clkdiv 60                       ; tick = 1 us
+.out     uo0 1
+.set     uo0 1
+.shift   out right
+.shift   in left
+.crc     0x0001 reflect out
+.linecode manchester thomas      ; a 1 = first half high, second half low
+.timing exact idle getw 10       ; low for 10 us after a frame (>= 8.4 us), then the next word
+.timing period bit 8             ; 8 us a bit: 125 kbit/s
+.timing exact bit h2 4           ; the middle of a bit is 4 us after its start
+.timing exact bit bit|par 8      ; the parity bit follows the last data bit without a gap
+.timing exact par ph2 4
+.timing exact par idle 8         ; the line returns to low where the parity bit ends
+.wrap_target
+idle:
+    set pins, 0     [9]          ; idle low; arms the line coder
+getw:
+    pull                         ; 10 data bits
+    in osr, 10
+    in null, 2                   ; data << 2: the start bits 0 0 go first
+    mov osr, isr
+    mov crc, null
+    set x, 11                    ; 2 start bits and 10 data bits
+bit:
+    out pins, 1     [3]          ; first half
+h2:
+    out pins, 1     [1]          ; second half; the bit goes into the parity
+    jmp x-- more
+    mov osr, crc                 ; that was the last data bit: now the parity
+par:
+    out pins, 1     [3]
+ph2:
+    out pins, 1     [3]
+.wrap
+more:
+    jmp bit

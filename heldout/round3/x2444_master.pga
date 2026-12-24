@@ -1,0 +1,66 @@
+; Xicor X2444 NOVRAM (16 x 16, serial) bus master:
+; CE on uo0 (active high), SK on uo1, DI on uo2 (to the chip), DO on ui0.
+; Host word: bits 7:0 the instruction, sent most significant bit first
+;   bit 8 = 1: the next host word is data, 16 bits, sent after it (WRITE)
+;   bit 9 = 1: 16 bits are read back after it and pushed to RX (READ)
+;   bits 15:10 are ignored.
+; e.g. WREN 0x084, WRITE n 0x183 | n << 3 then the data, READ n 0x286 | n << 3.
+; SK = 500 kHz, 1 us low and 1 us high in every clock: 8 clocks, or 24.  DI
+; changes as SK falls.  DO is sampled as SK rises, on the edge that replaces the
+; bit: 1 us after the edge that brought the first one, 2 us for the others.
+; Nothing waits for the host while CE is high: a data word is fetched before
+; the instruction starts, and the word read is pushed after CE has fallen.
+.program x2444_master
+.clkdiv 6                        ; tick = 100 ns
+.side    uo0 2                   ; bit0 = CE, bit1 = SK
+.out     uo2 1                   ; DI
+.in      ui0                     ; DO
+.shift   out left 16
+.shift   in left 16
+.timing exact cmd cmdh 10             ; SK low 1 us; CE is high 1 us before the first edge
+.timing exact cmdh cmd|dat|last 10    ; SK high 1 us
+.timing exact dat dath 10             ; SK low 1 us: DO has 375 ns
+.timing exact dath dat|last 10        ; SK high 1 us
+.timing exact last celo 10            ; CE high 1 us after the last falling edge
+.timing exact celo idle|rxp 20        ; CE low at least 2 us (1 us)
+.wrap_target
+idle:
+    pull            side 0       ; the instruction word; CE and SK low
+    mov isr, osr    side 0
+    out null, 6     side 0
+    out y, 1        side 0       ; Y = 1: read
+    out x, 1        side 0       ; X = 1: a data word follows
+    jmp !x nodata   side 0
+    pull            side 0       ; the data word: may take the host a while
+    mov x, osr      side 0
+    mov osr, isr    side 0       ; the instruction again ...
+    out null, 8     side 0       ; ... in the upper half: 8 bits left
+    mov isr, x      side 0       ; ISR = the data
+    set x, 1        side 0       ; X = 1: 24 clocks
+    jmp cmd         side 0
+nodata:
+    mov x, y        side 0       ; 24 clocks for a read, 8 for the others
+    mov isr, null   side 0       ; DI stays low while DO is read
+cmd:
+    out pins, 1     side 1 [9]   ; SK low: the next bit (CE rises with the first)
+cmdh:
+    jmp !osre cmdj  side 3 [7]   ; SK high: the X2444 samples DI on this edge
+    jmp !x cmdx     side 3       ; 8 clocks only
+    mov osr, isr    side 3
+dat:
+    out pins, 1     side 1 [9]   ; SK low: the next data bit out
+dath:
+    in pins, 1      side 3       ; DO as SK rises
+    jmp !osre dat   side 3 [8]
+last:
+    nop             side 1 [9]   ; the last falling edge, CE still high
+celo:
+    nop             side 0 [18]  ; CE low
+    jmp !y idle     side 0
+rxp:
+    push            side 0       ; waits here, CE low, if the RX FIFO is full
+.wrap
+cmdj:
+    jmp cmd         side 3 [1]
+cmdx:
+    jmp last        side 3

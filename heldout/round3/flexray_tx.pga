@@ -1,0 +1,76 @@
+; FlexRay static frame transmitter, 2.5 Mbit/s (400 ns = 24 clocks a bit):
+; uo0 = TxD (idle high), uo1 = TxEN# (low while sending, idle high).
+; Push per frame: number of bytes - 1, then the bytes, two in a word, the first
+; in the high half (after an odd last byte the low half is ignored).  They are the
+; whole frame, header to trailer: the host computes both CRCs.
+; Sent: TxEN# falls, one tick later TxD starts: 5 bits low and 1 high; for every
+; byte 1, 0 and its 8 bits, most significant first; then 0, 1.  TxEN# rises as that
+; last bit ends.  Both stay high for 12 bits or more (FlexRay needs 11), also
+; before the first frame: the pins are low until the program starts.
+; A frame starts when all its words are in the FIFO, or seven of a longer one.
+; The wire then takes a word every 480 clocks and must not wait for the host,
+; which can deliver one every 350.
+.program flexray_tx
+.clkdiv 2                        ; tick = 33.3 ns: 12 ticks a bit
+.side    uo0 2                   ; bit 0 = TxD, bit 1 = TxEN#
+.out     uo0 1                   ; TxD
+.shift   out left
+.fifo_join tx                    ; 8 words deep
+.timing exact idle getn 136       ; TxEN# high for 11.3 bits, plus the look at the FIFO
+.timing after first tss 2 2       ; TxEN# falls one tick before TxD
+.timing exact tss fss 60          ; 5 bits low
+.timing exact fss byte 12         ; every bit 12 ticks = 24 clocks:
+.timing after byte bss0 12 12     ; the word for the next two bytes is there
+.timing exact bss0 bit 12
+.timing exact bit bit|bit0 12
+.timing exact bit0 byte|fes0 12
+.timing exact fes0 fes1 12
+.timing exact fes1 idle 12        ; TxEN# rises as the last bit ends
+.wrap_target
+idle:
+    nop             side 3 [31]  ; TxEN# and TxD high
+    nop             side 3 [31]
+    nop             side 3 [31]
+    nop             side 3 [31]
+    nop             side 3 [7]
+getn:
+    pull            side 3       ; bytes - 1
+    mov isr, osr    side 3
+look:
+    mov osr, status side 3
+    out null, 13    side 3
+    out y, 3        side 3       ; words in the FIFO (7 = seven or eight)
+    set x, 7        side 3
+    jmp x!=y fewer  side 3
+    jmp first       side 3       ; seven are enough for a frame of any length
+fewer:
+    mov osr, isr    side 3
+    out x, 15       side 3       ; words of this frame - 1
+count:
+    jmp y-- one     side 3
+    jmp look        side 3       ; not all there yet
+one:
+    jmp x-- count   side 3
+first:
+    pull            side 3       ; the first two bytes
+    mov x, isr      side 1       ; TxEN# falls; X = bytes - 1
+tss:
+    nop             side 0 [31]  ; start sequence: 5 bits low ...
+    nop             side 0 [27]
+fss:
+    nop             side 1 [11]  ; ... 1 bit high
+byte:
+    pull ifempty    side 1 [11]  ; byte start: 1 (every second byte: next word) ...
+bss0:
+    set y, 6        side 0 [11]  ; ... 0
+bit:
+    out pins, 1     [10]         ; bits 7 to 1
+    jmp y-- bit
+bit0:
+    out pins, 1     [10]         ; bit 0
+    jmp x-- byte
+fes0:
+    nop             side 0 [11]  ; end sequence: 0 ...
+fes1:
+    nop             side 1 [11]  ; ... 1
+.wrap

@@ -18,6 +18,9 @@ synth/*.log
 __pycache__/
 synth/synth.ys
 
+build/
+site/
+
 # Basys 3 / Vivado build products
 fpga/basys3/build/
 .Xil/

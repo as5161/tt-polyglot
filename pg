@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Polyglot's tools behind one command.  From the root of the repository:
+
+  ./pg asm FILE...         assemble, list, and check the program's timing contracts
+  ./pg run FILE...         simulate on the model (--push WORDS --cycles N --vcd OUT.vcd)
+  ./pg test [NAMES]        run programs on the chip's RTL, through its pins, against their judges
+  ./pg prove [FILES]       prove timing contracts on the RTL of the whole chip, in all four cores
+  ./pg invent [N]          N protocols that do not exist: learned, proved and spoken by the chip
+  ./pg learn [NAMES]       the same with real ones: a NEC remote, DALI, HDMI-CEC, LIN, ...
+  ./pg hear FILE [BUTTONS] recordings of your remote control (a Flipper Zero's .ir file) learned by the chip
+  ./pg check [--all]       some of everything, with a summary (about 3 minutes; --all: 10)
+
+`test`, `prove`, `invent`, `learn` and `hear` build what they need in build/ the first time.
+They need Verilator 5, Yosys, sigrok-cli and python-sat:
+
+  sudo apt install verilator yosys sigrok-cli && pip install python-sat
+
+SPDX-License-Identifier: Apache-2.0
+"""
+import glob
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+RTL = os.path.join(ROOT, "build", "rtl")
+AIG = os.path.join(ROOT, "build", "chip.aag")
+SRC = glob.glob(os.path.join(ROOT, "src", "*.v"))
+
+
+def need(*tools):
+    missing = [t for t in tools if not (shutil.which(t) if t != "python-sat" else has("pysat"))]
+    if missing:
+        sys.exit(f"needs {', '.join(missing)}: sudo apt install verilator yosys sigrok-cli && pip install python-sat")
+
+
+def has(module):
+    import importlib.util
+    return importlib.util.find_spec(module) is not None
+
+
+def fresh(target, *sources):
+    return os.path.exists(target) and all(os.path.getmtime(s) <= os.path.getmtime(target) for s in sources)
+
+
+def rtl():
+    if not fresh(os.path.join(RTL, "libchip.so"), os.path.join(ROOT, "test", "rtl", "chip.cpp"), *SRC):
+        need("verilator")
+        print("building the chip's RTL (once)", flush=True)
+        subprocess.run([os.path.join(ROOT, "test", "rtl", "build.sh"), RTL], check=True)
+    return RTL
+
+
+def aig():
+    need("python-sat")
+    if not fresh(AIG, *SRC):
+        need("yosys")
+        print("turning the chip's RTL into gates for the solver (once)", flush=True)
+        os.makedirs(os.path.dirname(AIG), exist_ok=True)
+        subprocess.run([os.path.join(ROOT, "tools", "prove", "chip_aig.sh"), AIG], check=True)
+    return AIG
+
+
+def script(path, *args):
+    return subprocess.run([sys.executable, os.path.join(ROOT, path), *map(str, args)]).returncode
+
+
+def asm(files, listing=True):
+    from polyglot import asm as a
+    from polyglot import timing
+    bad = n = words = 0
+    for f in files:
+        try:
+            p = a.load_file(f)
+        except (a.AsmError, OSError) as e:
+            print(f"error: {e}")
+            bad += 1
+            continue
+        res = timing.check_directives(p)
+        words += len(p.words)
+        n += len(res)
+        ok = bool(res) and all(r["status"] == "PASS" for r in res)
+        bad += not ok
+        if listing:
+            print(f"{p.name}: {len(p.words)} words")
+            for i, w in enumerate(p.words):
+                for name in [k for k, v in p.labels.items() if v == i]:
+                    print(f"{name}:")
+                print(f"  {i:3d}  {w:06x}  {a.disassemble(w)}")
+            for r in res:
+                print(f"{r['status']:<8} .timing {r['spec']}: {r['detail']}")
+            if not res:
+                print("no .timing contract")
+        elif not ok:
+            print(f"FAIL {p.name}")
+    return bad, words, n
+
+
+def library():
+    return [f for d in ("programs", "heldout", "heldout/round3") for f in sorted(glob.glob(os.path.join(ROOT, d, "*.pga")))]
+
+
+def check(everything):
+    t0 = time.time()
+    done = []
+
+    def step(what, code):
+        done.append((what, code == 0))
+        print(f"-- {what}: {'ok' if code == 0 else 'FAILED'} ({time.time() - t0:.0f} s)\n", flush=True)
+
+    files = library()
+    bad, words, n = asm(files, listing=False)
+    step(f"{len(files)} programs assemble ({words} words) and their {n} timing contracts hold on every path", bad)
+    some = [] if everything else ["uart_tx", "spi_master", "i2c_master", "ws2812", "can_", "usb_ls", "swd", "sent", "flexray", "iso7816", "bidir"]
+    step(("All" if everything else "Some") + " programs on the chip's RTL, through its pins, read by outside decoders and device models",
+         script("test/rtl/run.py", rtl(), *some))
+    step("Random SPI frames against the register map", script("test/rtl/host.py", rtl()))
+    step("Every contract of every program on the RTL of the whole chip, in all four cores", script("tools/prove/prove.py", aig()))
+    step("Invented protocols learned, proved and spoken while three cores work",
+         script("test/learn/invent.py", rtl(), "--aig", aig(), "--n", 100 if everything else 20, "--seed", int(t0) % 100000))
+    for what, ok in done:
+        print(f"{'ok    ' if ok else 'FAILED'} {what}")
+    return 0 if all(ok for _, ok in done) else 1
+
+
+def main(argv):
+    cmd, args = (argv[0], argv[1:]) if argv else ("help", [])
+    if cmd == "asm" and args:
+        return 1 if asm(args)[0] else 0
+    if cmd == "run" and args:
+        from polyglot import run
+        return run.main(args)
+    if cmd == "test":
+        need("sigrok-cli")
+        return script("test/rtl/run.py", rtl(), *args)
+    if cmd == "prove":
+        return script("tools/prove/prove.py", aig(), *args)
+    if cmd == "invent":
+        n = args[0] if args else 10
+        return script("test/learn/invent.py", rtl(), "--aig", aig(), "--n", n, "--seed", int(time.time()) % 1000000, *args[1:])
+    if cmd == "learn":
+        need("sigrok-cli")
+        return script("test/learn/run.py", rtl(), "--aig", aig(), *args)
+    if cmd == "hear" and args:
+        return script("test/learn/remotes.py", "--hear", rtl(), aig(), *args)
+    if cmd == "check":
+        need("sigrok-cli")
+        return check("--all" in args)
+    print(__doc__)
+    return 0 if cmd == "help" else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,68 @@
+name: parts
+
+# The benches with real parts (fpga/parts), without the parts: the ESP32's own
+# sketch and the Basys 3 top level with the chip's RTL, against models of what is
+# at the other end; and the sketch with the real compilers.
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'programs/**'
+      - 'tools/polyglot/**'
+      - 'fpga/parts/**'
+      - 'fpga/esp32_bridge/**'
+      - 'fpga/basys3/basys3_top.v'
+      - '.github/workflows/parts.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: parts-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y verilator
+      - run: fpga/parts/sim.sh build/parts
+      - run: python3 fpga/parts/esp32.py --sim build/parts
+      - run: python3 fpga/parts/esp32.py --sim build/parts --pullups i2c can
+      - name: Without one wire the test has to fail
+        run: |
+          while read -r wire test; do
+            if python3 fpga/parts/esp32.py --sim build/parts --few 1 $test --cut $wire; then echo "$test does not miss $wire"; exit 1; fi
+          done <<'WIRES'
+          D13 jtag
+          D14 jtag
+          D15 jtag
+          D25 serial
+          D26 serial
+          D22 i2c
+          D21 i2c
+          D4 can
+          D27 remotes
+          D33 remotes
+          WIRES
+      - run: python3 fpga/parts/onboard.py --sim build/parts
+
+  sketch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        core: ['2.0.17', '3.3.13', '4.0.0']
+    steps:
+      - uses: actions/checkout@v6
+      - name: The sketch for a classic ESP32
+        run: |
+          curl -fsSL https://github.com/arduino/arduino-cli/releases/download/v1.1.1/arduino-cli_1.1.1_Linux_64bit.tar.gz | tar xz arduino-cli
+          url=https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+          ./arduino-cli core update-index --additional-urls $url
+          ./arduino-cli core install esp32:esp32@${{ matrix.core }} --additional-urls $url
+          ./arduino-cli compile --fqbn esp32:esp32:esp32 --warnings all fpga/esp32_bridge

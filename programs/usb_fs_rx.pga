@@ -1,35 +1,37 @@
-; USB 1.1 full-speed (12 Mbit/s) packet receiver using the v3.0 LCU.
-; ui0 = D+ (gpio 16), ui1 = D- (gpio 17).  B = 5 ticks/bit at 60 MHz.
-; Pushes decoded packet bytes (PID + payload + CRC, excluding SYNC) to RX FIFO
-; and sets flag 2 on SE0 EOP.
+; USB 1.1 full-speed (12 Mbit/s) packet receiver using the line-coding
+; unit.  ui0 = D+, ui1 = D-.  5 ticks a bit at 60 MHz.
+; RX gets the packet after SYNC (PID, payload, CRC) as 16-bit words, first
+; byte in the low half, and flag 2 is set on the SE0 that ends it.  A last
+; odd byte arrives as 0x00BB.  Up to 16 bytes fit the 8-deep FIFO.
 .program usb_fs_rx
 .clkdiv 1
 .in     ui0                     ; pin0 = D+ (gpio 16), pin1 = D- (gpio 17)
 .jmp_pin ui0                    ; D+ (1 in J, 0 in K or SE0)
 .shift  out right               ; used with `mov osr, pins` + `out x, 2`
-.shift  in right autopush 8
+.shift  in right autopush 16
 .fifo_join rx
 .linecode nrzi pol 0 stuff 6
 .timing exact bit smp 3 !eop          ; D+ sampled 3 ticks into the bit ...
 .timing after smp bit 2 2             ; ... 5 ticks a bit = 12 Mbit/s
     set y, 3                    ; mask {D-, D+} = 2'b11
-    set x, 1                    ; Full-Speed idle J = {D-=0, D+=1}
+    set x, 1                    ; full-speed idle J = {D- = 0, D+ = 1}
     wait 1 match                ; wait for idle J before arming
 .wrap_target
 sync_wait_k:
     wait 0 gpio 16  [5]         ; 0..5: falling edge on D+ (K), wait 6 ticks
-    jmp pin sync_wait_k         ; 6: D+==1 (J) -> still in alternating SYNC
-    mov isr, null   [2]         ; 7..9: clear ISR & re-arm LCU (lc_prev=0, run=0)
+    jmp pin sync_wait_k         ; 6: D+ = 1 (J) -> still in alternating SYNC
+    mov isr, null   [2]         ; 7..9: clear ISR and re-arm the decoder
 bit:
     mov osr, pins               ; 0: sample {D-, D+}
     out x, 2                    ; 1: x = {D-, D+}
     jmp !x eop                  ; 2: SE0 -> end of packet
 smp:
-    in pins, 1                  ; 3: LCU NRZI decode + unstuff + autopush
+    in pins, 1                  ; 3: NRZI decode, unstuff, autopush
     jmp bit                     ; 4 -> tick 5 at bit (12 Mbit/s)
 eop:
+    in null, 8                  ; an odd last byte is now a full word: pushed
     flag set 2                  ; packet complete (SE0 seen)
     set y, 3                    ; mask {D-, D+}
-    set x, 1                    ; wait for bus to return to idle J
+    set x, 1                    ; wait for the bus to return to idle J
     wait 1 match
 .wrap

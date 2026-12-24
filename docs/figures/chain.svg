@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 250" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>From a timing contract to the layout, and what proves each step</title>
+<style>.m{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace}</style>
+<rect width="1180" height="250" fill="#fff"/>
+<rect x="2" y="70" width="176" height="92" fill="#f7c81e" stroke="#0f262d" stroke-width="1.4" rx="3"/>
+<text x="90" y="98" font-size="15" fill="#0f262d" text-anchor="middle" font-weight="700">the contract</text>
+<text x="90" y="121" font-size="11.5" fill="#0f262d" text-anchor="middle" class="m">.timing exact hi one 4</text>
+<text x="90" y="143" font-size="11.5" fill="#4a626a" text-anchor="middle">a line in the program</text>
+<path d="M183.0 116H247.0" fill="none" stroke="#0f262d" stroke-width="1.6"/>
+<path d="M240.0 111L247.0 116L240.0 121" fill="none" stroke="#0f262d" stroke-width="1.6"/>
+<path d="M215.0 110V52" fill="none" stroke="#8fa7a0" stroke-width="1"/>
+<text x="215" y="28" font-size="13.5" fill="#0f262d" text-anchor="middle" font-weight="650">path check</text>
+<text x="215" y="45" font-size="11.5" fill="#4a626a" text-anchor="middle">as you type</text>
+<rect x="252" y="70" width="176" height="92" fill="#eef3f1" stroke="#0f262d" stroke-width="1.4" rx="3"/>
+<text x="340" y="98" font-size="15" fill="#0f262d" text-anchor="middle" font-weight="700">the program</text>
+<text x="340" y="121" font-size="12.5" fill="#0f262d" text-anchor="middle">every path, in ticks</text>
+<text x="340" y="143" font-size="11.5" fill="#4a626a" text-anchor="middle">4 to 122 instructions</text>
+<path d="M433.0 116H497.0" fill="none" stroke="#0f262d" stroke-width="1.6"/>
+<path d="M490.0 111L497.0 116L490.0 121" fill="none" stroke="#0f262d" stroke-width="1.6"/>
+<path d="M465.0 122V182" fill="none" stroke="#8fa7a0" stroke-width="1"/>
+<text x="465" y="200" font-size="13.5" fill="#0f262d" text-anchor="middle" font-weight="650">SAT proof</text>
+<text x="465" y="217" font-size="11.5" fill="#4a626a" text-anchor="middle">4 cores, 60 s for all</text>
+<rect x="502" y="70" width="176" height="92" fill="#eef3f1" stroke="#0f262d" stroke-width="1.4" rx="3"/>
+<text x="590" y="98" font-size="15" fill="#0f262d" text-anchor="middle" font-weight="700">the chip's logic</text>
+<text x="590" y="121" font-size="12.5" fill="#0f262d" text-anchor="middle">2,410 registers</text>
+<text x="590" y="143" font-size="11.5" fill="#4a626a" text-anchor="middle">src/, in Verilog</text>
+<path d="M683.0 116H747.0" fill="none" stroke="#0f262d" stroke-width="1.6"/>
+<path d="M740.0 111L747.0 116L740.0 121" fill="none" stroke="#0f262d" stroke-width="1.6"/>
+<path d="M715.0 110V52" fill="none" stroke="#8fa7a0" stroke-width="1"/>
+<text x="715" y="28" font-size="13.5" fill="#0f262d" text-anchor="middle" font-weight="650">equivalence proof</text>
+<text x="715" y="45" font-size="11.5" fill="#4a626a" text-anchor="middle">7,627 of 7,627 points</text>
+<rect x="752" y="70" width="176" height="92" fill="#eef3f1" stroke="#0f262d" stroke-width="1.4" rx="3"/>
+<text x="840" y="98" font-size="15" fill="#0f262d" text-anchor="middle" font-weight="700">the tapeout netlist</text>
+<text x="840" y="121" font-size="12.5" fill="#0f262d" text-anchor="middle">34,418 cells</text>
+<text x="840" y="143" font-size="11.5" fill="#4a626a" text-anchor="middle">after place and route</text>
+<path d="M933.0 116H997.0" fill="none" stroke="#0f262d" stroke-width="1.6"/>
+<path d="M990.0 111L997.0 116L990.0 121" fill="none" stroke="#0f262d" stroke-width="1.6"/>
+<path d="M965.0 122V182" fill="none" stroke="#8fa7a0" stroke-width="1"/>
+<text x="965" y="200" font-size="13.5" fill="#0f262d" text-anchor="middle" font-weight="650">timing sign-off</text>
+<text x="965" y="217" font-size="11.5" fill="#4a626a" text-anchor="middle">DRC, LVS clean</text>
+<rect x="1002" y="70" width="176" height="92" fill="#eef3f1" stroke="#0f262d" stroke-width="1.4" rx="3"/>
+<text x="1090" y="98" font-size="15" fill="#0f262d" text-anchor="middle" font-weight="700">the layout</text>
+<text x="1090" y="121" font-size="12.5" fill="#0f262d" text-anchor="middle">76.6 MHz</text>
+<text x="1090" y="143" font-size="11.5" fill="#4a626a" text-anchor="middle">slow corner, 60 MHz needed</text>
+</svg>
