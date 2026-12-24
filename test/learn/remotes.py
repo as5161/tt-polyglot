@@ -4,6 +4,7 @@
     test/learn/remotes.sh build/ir                   # fetches the recordings and builds the judge
     python3 test/learn/remotes.py build/rtl build/ir [--aig build/chip.aag] [--shard K/N] [--json FILE] [names]
     python3 test/learn/remotes.py --sum FILE ...     # the tables of all shards
+    ./pg hear FILE.ir [BUTTON ...]                   # one remote, with everything about it
 
 The recordings are the raw signals of the Flipper-IRDB (CC0): what an infrared
 receiver showed while somebody pressed a button of a real remote control, with
@@ -44,25 +45,31 @@ REST = 70_000                                     # microseconds: longer rests o
 CAPTURE = "tools/polyglot/run_capture.pga"
 
 
+def raw_signals(path):
+    """[(button, [mark, space, mark ... in microseconds])] of a Flipper Zero's .ir file."""
+    out, name, raw = [], None, False
+    for line in open(path, errors="replace"):
+        key, _, value = line.strip().partition(":")
+        if key == "name":
+            name = value.strip()
+        elif key == "type":
+            raw = value.strip() == "raw"
+        elif key == "data" and raw:
+            try:
+                out.append((name, [int(x) for x in value.split()]))
+            except ValueError:
+                pass
+    return out
+
+
 def recordings(root):
-    """{file: [(button, [mark, space, mark ... in microseconds])]} of every distinct raw signal."""
+    """{file: its raw signals}, every signal once."""
     out, seen = {}, set()
     for path in sorted(glob.glob(os.path.join(glob.escape(root), "**", "*.ir"), recursive=True)):
-        name, raw = None, False
-        for line in open(path, errors="replace"):
-            key, _, value = line.strip().partition(":")
-            if key == "name":
-                name = value.strip()
-            elif key == "type":
-                raw = value.strip() == "raw"
-            elif key == "data" and raw:
-                try:
-                    d = [int(x) for x in value.split()]
-                except ValueError:
-                    continue
-                if tuple(d) not in seen:
-                    seen.add(tuple(d))
-                    out.setdefault(os.path.relpath(path, root), []).append((name, d))
+        for name, d in raw_signals(path):
+            if tuple(d) not in seen:
+                seen.add(tuple(d))
+                out.setdefault(os.path.relpath(path, root), []).append((name, d))
     return out
 
 
@@ -92,7 +99,7 @@ def runs_of(trace):
     return out + [(1 - last, len(trace) - at)]
 
 
-def learn_one(d, prover):
+def learn_one(d, prover, log=lambda s: None):
     """One recording, start to finish.  Returns (result, protocol or None, what was heard)."""
     sig = clean(d)
     if not sig:
@@ -106,9 +113,11 @@ def learn_one(d, prover):
         t += x * US
     ev.append((t, {19: 1}))
     b = rb.ChipBench(stim=bench.Steps(ev, {19: 1}))
+    log("listening")
     try:
         b.load(3, CAPTURE, patch=lambda s: s.replace(".clkdiv  15", f".clkdiv  {DIV}"))
         b.run(t + REST * US)
+        log("learning")
         try:
             p, said = learn.hear(learn.capture_runs([w & 0xFFFF for w in b.rx[3]], DIV))
         except ValueError as e:
@@ -123,10 +132,13 @@ def learn_one(d, prover):
         if not con or any(c["status"] != "PASS" for c in con):
             r["why"] = "a contract does not hold"
             return r, p, said
+        r.update(src=src, checks=[dict(spec=c["spec"], status=c["status"], detail=c["detail"]) for c in con])
+        log("proving")
         if prover and (bad := prover(prog)):
             r["why"] = f"not proved: {bad[:2]}"
             return r, p, said
         # Say everything that could be read, with the rests of the recording.
+        log("speaking")
         b.swap(3, src)
         want, div, say = [], prog.cfg["clkdiv"], []
         for frame, rest, head, bits in said:
@@ -142,8 +154,9 @@ def learn_one(d, prover):
             wait = min(rest or REST, REST) * US - sum(x for _, x in parts[::-1][:still(parts[::-1])])
             if i + 1 < len(say):
                 wait -= sum(x for _, x in say[i + 1][1][:still(say[i + 1][1])])
-            # SPI, and the program's way from the word to the first edge
-            b.run(round(sum(x for _, x in parts) + wait) - 4 * US - (4 + p.select) * div, record=["uo2"], every=US, drain=False)
+            else:
+                wait = 2000 * US
+            b.run(round(sum(x for _, x in parts) + wait), record=["uo2"], every=US, drain=False)
         b.run(1000 * US, record=["uo2"], every=US, drain=False)
         out = runs_of(b.trace)[1:-1]
         r.update(sent=len(want), clocks=b.t)
@@ -151,6 +164,7 @@ def learn_one(d, prover):
         dev = collections.Counter()
         for frame, rest in want:
             got = out[k:k + len(frame)]
+            r["out"] = out
             if [lv for lv, _ in got] != [lv for lv, _ in frame]:
                 r["why"] = "the chip sent something else"
                 return r, p, said
@@ -168,7 +182,7 @@ def learn_one(d, prover):
             r["why"] = "the chip sent more than that"
         r.update(worst=round(worst, 1), far=far, dev=dict(dev))
         # The same frames as numbers, for the judge: from the recording and from the pin.
-        r["lines"] = messages(want, out)
+        r["lines"], r["out"] = messages(want, out), out
         return r, p, said
     finally:
         b.close()
@@ -203,16 +217,8 @@ def judge(reader, lines):
 
 def says(p, sig):
     """What the program learned for p can say of another recording: [(its frame, the chip's)] or None."""
-    runs = [(1, None)] + [(1 - lv, x * US) for lv, x in sig] + [(1, None)]
-    frames = learn.frames_of(runs, p.cut, rests=True)[1]
-    n, out = max(len(f) for f, _ in frames), []
-    for f, rest in frames:
-        got = next(((i, b) for i in range(len(p.heads)) if (b := p.bits(f, i)) is not None), None)
-        if got:
-            out.append(([(1 - lv, x / US) for lv, x in f], [(1 - lv, round(x / US)) for lv, x in p.runs(got[1], got[0])], rest))
-        elif 2 * len(f) > n:
-            return None                              # a frame of the message itself, not a repeat code or a glitch
-    return out or None
+    said = p.read([(1, None)] + [(1 - lv, x * US) for lv, x in sig] + [(1, None)])
+    return said and [([round(x / US) for _, x in f], [round(x / US) for _, x in p.runs(b, h)]) for f, _, h, b in said if b is not None]
 
 
 def remote(job):
@@ -232,6 +238,8 @@ def remote(job):
             got = judge(READER, [first] + [x for y in pairs for x in y])
             r["read"] = got[0][:3]
             r["pairs"] = [(got[1 + 2 * i], got[2 + 2 * i]) for i in range(len(pairs))]
+        for k in ("src", "checks", "out"):
+            r.pop(k, None)
         r.update(file=path, button=name, seconds=round(time.time() - t0, 1))
         res.append(r)
         if p and not r["why"]:
@@ -243,8 +251,7 @@ def remote(job):
         for step in range(3):
             left = [i for i in range(len(learned)) if i not in taught]
             can = {i: s for i in left if (s := says(p, learned[i][1]))}
-            lines = [(x, y) for i in can for f, g, _ in can[i][:1] for x, y in [([round(v) for _, v in f], [v for _, v in g])]]
-            got = judge(READER, [x for y in lines for x in y])
+            got = judge(READER, [x for i in can for x in max(can[i], key=lambda y: len(y[0]))])
             same = sum(a[:3] == b[:3] for a, b in zip(got[::2], got[1::2]) if named(a))
             cross.append((step + 1, len(left), len(can), sum(named(a) for a in got[::2]), same))
             rest = [i for i in left if i not in can]
@@ -309,10 +316,31 @@ def table(data):
         print("   ", r["file"], "|", r["button"], "|", next(((a[:3], b[:3]) for a, b in r["pairs"] if a[:3] != b[:3]), r["read"]))
     x = [c for d in data for _, _, c in d if c]
     for step in range(3):
-        c = [y[step] if len(y) > step else [step + 1, 0, 0, 0, 0] for y in x]
-        full = sum(len(y) <= step or y[step][1] == y[step][2] for y in x)
+        c = [y[min(step, len(y) - 1)] for y in x]
+        full = sum(y[1] == y[2] for y in c)
         print(f"taught {step + 1} button{'s' * (step > 0)} of a remote: says {sum(y[2] for y in c)} of the {sum(y[1] for y in c)} others; "
               f"{full} of {len(x)} remotes complete; the judge reads {sum(y[4] for y in c)} of {sum(y[3] for y in c)}")
+
+
+def hear(path, names, lib, aig):
+    """One file for a reader: what the chip makes of its buttons."""
+    setup(lib, aig, None)
+    bad = 0
+    for name, d in raw_signals(path):
+        if names and name not in names:
+            continue
+        r, p, said = learn_one(d, PROVER)
+        bad += bool(r["why"])
+        print(f"{name}: {r.get('protocol', '')}")
+        if r["why"]:
+            print(f"    {r['why']}")
+            continue
+        for bits, n in collections.Counter("".join(map(str, b)) for *_, b in said if b).items():
+            print(f"    {len(bits)} bits {int(bits, 2):0{(len(bits) + 3) // 4}X}" + (f", {n} times" if n > 1 else ""))
+        print(f"    {r['words']} words, {r['contracts']} contracts proved; {r['runs']} times sent, the farthest {r['worst']:.0f} us from the recording")
+        if len(names) == 1:
+            print("\n" + r["src"])
+    return 1 if bad else 0
 
 
 def main(argv):
@@ -326,6 +354,8 @@ def main(argv):
     if argv[:1] == ["--sum"]:
         table([json.load(open(f)) for f in argv[1:]])
         return 0
+    if argv[:1] == ["--hear"]:
+        return hear(argv[3], argv[4:], argv[1], argv[2])
     aig, shard, out = opt("--aig"), opt("--shard", "0/1"), opt("--json")
     jobs, limit = int(opt("--jobs", os.cpu_count())), int(opt("--limit", 0))
     lib, ir, *names = argv

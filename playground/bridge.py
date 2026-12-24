@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 import random
+import re
 import sys
 import time
 import traceback
@@ -298,6 +299,62 @@ def invent(seed, log=lambda s: None):
     if "heard" in r:
         out.update(sent=r["sent"], heard=r["heard"])
     return json.dumps(out)
+
+
+def remote(text, log=lambda s: None):
+    """test/learn/remotes.py for one recording of a remote control: numbers in microseconds, mark first,
+    or the text of a Flipper Zero's .ir file, of which the first raw signal counts."""
+    global _chip
+    import prove as pv
+    import remotes as rm
+    from aig import Chip
+    t0, k0 = time.time(), rb.STATS["cycles"]
+    raw = re.findall(r"^data:(.*)$", text, re.M)
+    d = [abs(int(x)) for x in re.findall(r"-?\d+", raw[0] if raw else text)]
+    if len(d) < 6 or sum(d) > 4_000_000:
+        return json.dumps(dict(ok=False, why="That is not a recording: it takes at least six numbers, the microseconds of mark, space, mark ... and four seconds at most."))
+    if _chip is None:
+        log("reading the chip")
+        _chip = Chip(os.path.join(ROOT, "chip.aag"))
+    rb.LIVE.clear()
+    rm.DIV, rm.REST = 30, 35_000                                 # half as much to simulate after the last edge
+    r, p, said = rm.learn_one(d, lambda prog: pv.refine(_chip, 3, prog)[0], log)
+    for x in rb.LIVE:
+        x.close()
+    rb.LIVE.clear()
+    edges, end, marks = {}, 0, []
+    for line, runs in enumerate((rm.clean(d), r.get("out", []))):
+        t = 2000
+        for lv, x in runs:
+            edges.setdefault(t, {})[line] = 1 - lv               # low is a mark, as at the receiver
+            t += x
+        edges.setdefault(t, {})[line] = 1
+        end = max(end, t + 2000)
+    t, out = 2000, r.get("out", [])
+    for _, _, h, b in said or []:                                # what every pulse of the chip says
+        if b is None or not out:
+            continue
+        n, at = len(p.runs(b, h)), len(p.heads[h])
+        pos = [t]
+        for _, x in out[:n + 1]:
+            pos.append(pos[-1] + x)
+        for i, c in enumerate(p.codes(b) if p.sym else []):
+            marks.append([pos[at + 2 * i], pos[min(at + 2 * i + 2, n)], 0, 0, c])
+        if b and not p.sym:
+            marks.append([pos[0], pos[n], 0, 0, "".join(map(str, b)), f"{len(b)} bits"])
+        t, out = pos[-1], out[n + 1:]
+    ts, vs, lv = [0], [3], 3
+    for t in sorted(edges):
+        for line, v in edges[t].items():
+            lv = lv & ~(1 << line) | v << line
+        ts.append(t)
+        vs.append(lv)
+    return json.dumps(dict(
+        ok=not r["why"], why=r["why"], marks=marks, learned=r.get("protocol", ""), src=r.get("src", ""), words=r.get("words", 0),
+        rec=dict(rate=1e6, t=ts, v=vs, end=end, rows=[], chans=[dict(name="Remote", pin="ui3"), dict(name="Chip", pin="uo2")][:2 if "out" in r else 1]),
+        contracts=r.get("checks", []), frames=[None if b is None else dict(bits="".join(map(str, b)), head=h) for _, _, h, b in said or []],
+        runs=r.get("runs", 0), worst=r.get("worst", 0), far=r.get("far", 0), dev=r.get("dev", {}), secs=time.time() - t0,
+        clocks=rb.STATS["cycles"] - k0))
 
 
 def break_one(src, log=None):

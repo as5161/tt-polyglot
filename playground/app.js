@@ -299,12 +299,59 @@ function showInvention(r) {
 
 function readLearned(text) {
   if (!text) return [];
-  const m = text.match(/^(\w+), idle (\w+), header \[(.*?)\], 0 = \[(.*?)\], 1 = \[(.*?)\], end \[(.*?)\] us$/);
+  const m = text.match(/^(\w+), idle (\w+), header (\[.*?\](?: or \[.*?\])*), (.*), end \[(.*?)\] us$/);
   if (!m) return [["Coding", text]];
-  const us = (s) => (s ? s.split(" ").map((x) => `${x[0] === "+" ? "high" : "low"} ${(+x.slice(1)).toFixed(1)}`).join(", ") + " µs" : "none");
-  const kind = { pairs: "a pulse and a space for each bit", biphase: "an edge in the middle of each bit", runs: "one run for each bit", nrz: "a level for each bit" }[m[1]] || m[1];
-  return [["Coding", kind], ["Rests", m[2]], ["Header", us(m[3])], ["0", us(m[4])], ["1", us(m[5])], ["End", us(m[6])]];
+  const run = (x) => `${x[0] === "+" ? "high" : "low"} ${(+x.slice(1)).toFixed(+x.slice(1) < 200 ? 1 : 0)}`;
+  const us = (s) => (s ? s.split(" ").map(run).join(", ") + " µs" : "none");
+  const codes = [...m[4].matchAll(/(\w+) = \[(.*?)\]/g)].map(([, name, s]) => [name, s]);
+  const step = m[1] === "steps" && codes[0][1].match(/^(\S+) (\S+) and n times (\S+)$/);
+  const kind = { pairs: "a pulse and a space for each bit", biphase: "an edge in the middle of each bit", runs: "one run for each bit", nrz: "a level for each bit",
+    symbols: codes.length > 1 ? `pulses and spaces of ${codes.length} kinds` : "pulses that are all alike", steps: "a space that grows with a number" }[m[1]] || m[1];
+  const heads = m[3].slice(1, -1).split("] or [");
+  return [["Coding", kind], ["Rests", m[2]], ...heads.map((h, i) => [i ? (us(h) === "none" ? "or" : "or a header") : "Header", us(h)]),
+    ...(step ? [["Number n", `${run(step[1])}, ${run(step[2])} + ${(+step[3]).toFixed(1)} n µs`]] : codes.map(([n, s]) => [n, us(s)])), ["End", us(m[5])]];
 }
+
+// ------------------------------------------------------ remote controls --
+let remotes = [];
+const hex = (b) => (b.length ? `${b.length} bits ${BigInt("0b" + b).toString(16).toUpperCase().padStart(Math.ceil(b.length / 4), "0")}` : "a repeat code");
+
+function showRemote(r, name) {
+  if (!r.rec) return $("#remote-result").replaceChildren(el("p", { className: "no" }, r.why));
+  const lanes = [{ chan: 0, who: "as the receiver sees it, on ui3" }];
+  if (r.rec.chans.length > 1) lanes.push({ chan: 1, who: "core 3, on uo2" }, { row: { title: "data", anns: r.marks } });
+  new Wave($("#remote-wave"), r.rec, lanes, { caption: name });
+  const said = r.frames.filter((f) => f), near = Object.entries(r.dev).filter(([k]) => +k <= 10).reduce((n, [, v]) => n + v, 0);
+  $("#remote-result").replaceChildren(
+    el("div", {}, el("h3", {}, "What the host worked out"), facts(readLearned(r.learned))),
+    el("div", {}, el("h3", {}, r.ok ? "The chip repeats it" : "Not this time"),
+      r.ok ? facts([["Message", said.map((f) => el("div", {}, hex(f.bits))).reduce((a, x) => (a.append(x), a), el("div"))],
+        ["Left out", said.length < r.frames.length ? `${r.frames.length - said.length} of ${r.frames.length} frames that follow no rule` : null],
+        ["Times", el("span", { className: r.far ? "no" : "yes" }, `${near} of ${r.runs} within 10 % of the recording, the farthest ${Math.round(r.worst)} µs off`)],
+        ["Contracts", el("span", { className: "yes" }, `${r.contracts.length} proved on the chip's logic`)],
+        ["Simulated", `${thousands(r.clocks)} clocks in ${r.secs.toFixed(1)} s`]]) : el("p", { className: "no" }, r.why)),
+    el("div", {}, el("h3", {}, r.src ? `The program it wrote, ${r.words} words` : "No program"), r.src ? el("pre", { innerHTML: r.src.split("\n").map(paintLine).join("\n") }) : null));
+}
+
+async function remote() {
+  const x = remotes[$("#remote-pick").value], text = x ? x.raw.join(" ") : $("#remote-text").value;
+  await busy($("#go-remote"), async () => {
+    const note = $("#remote-note");
+    note.textContent = "Listening";
+    try {
+      const r = await call("remote", [text], (s) => { note.textContent = { listening: "Listening", learning: "Working out the coding", proving: "Proving the program", speaking: "Speaking", "reading the chip": "Reading the chip's logic" }[s] || s; });
+      showRemote(r, x ? `${x.name}, button ${x.button}` : "Your recording");
+      note.textContent = "";
+    } catch (e) { note.textContent = `That run stopped: ${e.message}`; }
+  });
+}
+
+fetch("remotes.json").then((r) => r.json()).then((list) => {
+  remotes = list;
+  $("#remote-pick").replaceChildren(...list.map((x, i) => el("option", { value: i }, `${x.name}: ${x.button.replaceAll("_", " ")}`)), el("option", { value: "own" }, "Your own recording"));
+  $("#remote-pick").onchange = () => { $("#remote-own").hidden = $("#remote-pick").value !== "own"; };
+  return fetch("remote-demo.json").then((r) => r.json()).then((r) => { if (!$("#remote-wave").childElementCount) { $("#remote-pick").value = r.index; showRemote(r, `${list[r.index].name}, button ${list[r.index].button}`); } });
+}).catch(() => {});
 
 async function invent(seed = 1 + Math.floor(Math.random() * 999999)) {
   await busy($("#go-invent"), async () => {
@@ -495,7 +542,7 @@ function start(lib) {
   library = lib;
   engine = true;
   status(`The chip is up: ${thousands(2410)} registers, four cores, ${lib.length} programs`, "on");
-  $("#go-invent").disabled = false;
+  $("#go-invent").disabled = $("#go-remote").disabled = false;
   list();
   route();
   if (!now) open("ws2812");
@@ -505,9 +552,11 @@ function route() {
   const [what, arg] = location.hash.slice(1).split("/");
   if (what === "p" && arg && engine) { open(decodeURIComponent(arg)); $("#bench").scrollIntoView(); }
   if (what === "invent" && arg && engine) invent(+arg);
+  if (what === "remote" && arg && engine && remotes[+arg]) { $("#remote-pick").value = +arg; remote(); }
 }
 
 $("#go-invent").onclick = () => invent();
+$("#go-remote").onclick = remote;
 $("#find").oninput = list;
 $("#text").oninput = () => { newLines = new Set(); edit(); };
 $("#text").onkeydown = (e) => {

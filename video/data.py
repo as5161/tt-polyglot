@@ -3,8 +3,9 @@
     test/rtl/build.sh build/rtl; tools/prove/chip_aig.sh build/chip.aag
     python3 video/data.py OUT_DIR
 
-OUT_DIR gets data.js: an invented protocol from the first edge to the last, a piece of the recording
-of each of the 126 tests, and four captures from the board.
+OUT_DIR gets data.js: an invented protocol from the first edge to the last, a dozen remote controls and
+what the chip says after hearing them, a piece of the recording of each of the 126 tests, and four captures
+from the board.
 
 SPDX-License-Identifier: Apache-2.0
 """
@@ -70,6 +71,26 @@ def invented():
                 uart=anns("uart:rx=TX:baudrate=115200:format=ascii", "RX"), i2c=anns("i2c:scl=SCL:sda=SDA", "Address/Data"))
 
 
+def remotes():
+    """Real remote controls: what the receiver showed and what the chip says, marks high, in microseconds."""
+    import remotes as rm
+    sys.path.insert(0, os.path.join(ROOT, "docs", "figures"))
+    from make import REMOTES
+    with open(os.path.join(ROOT, "playground", "remotes.json")) as f:
+        examples = {x["name"]: x for x in json.load(f)}
+    out = []
+    for name in REMOTES:
+        r, p, said = rm.learn_one(examples[name]["raw"], None)
+        assert not r["why"], name
+        frames = [(f, b) for f, _, _, b in said if b is not None]
+        big = max(range(len(frames)), key=lambda i: len(frames[i][0]))
+        k = sum(len(f) + 1 for f, _ in frames[:big])
+        heard, sent = [d / 60 for _, d in frames[big][0]], [d for _, d in r["out"][k:k + len(frames[big][0])]]
+        out.append(dict(name=name, span=round(max(sum(heard), sum(sent))),
+                        lanes=[dict(start=0, edges=[0] + [round(sum(x[:i + 1])) for i in range(len(x))]) for x in (heard, sent)]))
+    return out
+
+
 def library():
     """44 edges or so of every test."""
     import runner
@@ -132,7 +153,7 @@ def main(argv):
     os.chdir(ROOT)
     os.makedirs(argv[0], exist_ok=True)
     rb.open_lib(os.path.join(ROOT, "build", "rtl"))
-    data = dict(invented=invented(), board=board())
+    data = dict(invented=invented(), remotes=remotes(), board=board())
     bench.Bench = rb.ChipBench
     data["library"] = library()
     path = os.path.join(argv[0], "data.js")

@@ -44,6 +44,11 @@ button.main:hover:not(:disabled) { background: var(--go-dark); }
 button:disabled { opacity: .45; cursor: default; }
 button.busy { cursor: progress; }
 
+select, .own textarea { font: inherit; font-size: .95rem; color: inherit; background: var(--paper); border: 2px solid var(--ink); border-radius: 3px; padding: .55rem .7rem; max-width: 100%; }
+.own { min-height: 0; }
+.own[hidden] { display: none; }
+.own textarea { width: 100%; font-size: .85rem; resize: vertical; font-variation-settings: "MONO" 1; }
+
 /* recordings */
 .wave { background: var(--paper); border-block: 2px solid var(--ink); }
 .wave .lanes { display: grid; grid-template-columns: minmax(7.2rem, max-content) minmax(0, 1fr); }
@@ -110,7 +115,7 @@ button.busy { cursor: progress; }
 .verdict { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .8rem 1.6rem; align-items: center; padding: 1.2rem var(--side); }
 #test-result { font-size: .95rem; overflow-wrap: anywhere; min-height: 1.6em; }
 #test-waves .wave { margin-bottom: 1.2rem; }
-#test-waves .wave .cap { padding: .5rem var(--side) .1rem; font-size: .88rem; color: var(--soft); }
+.wave .cap { padding: .5rem var(--side) .1rem; font-size: .88rem; color: var(--soft); }
 .spin::after { content: ""; display: inline-block; width: .8em; height: .8em; margin-left: .5em; border: 2px solid var(--ink); border-right-color: transparent; border-radius: 50%; animation: turn .8s linear infinite; vertical-align: -.1em; }
 @keyframes turn { to { transform: rotate(1turn); } }
 

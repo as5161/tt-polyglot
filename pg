@@ -7,9 +7,10 @@
   ./pg prove [FILES]       prove timing contracts on the RTL of the whole chip, in all four cores
   ./pg invent [N]          N protocols that do not exist: learned, proved and spoken by the chip
   ./pg learn [NAMES]       the same with real ones: a NEC remote, DALI, HDMI-CEC, LIN, ...
+  ./pg hear FILE [BUTTONS] recordings of your remote control (a Flipper Zero's .ir file) learned by the chip
   ./pg check [--all]       some of everything, with a summary (about 3 minutes; --all: 10)
 
-`test`, `prove`, `invent` and `learn` build what they need in build/ the first time.
+`test`, `prove`, `invent`, `learn` and `hear` build what they need in build/ the first time.
 They need Verilator 5, Yosys, sigrok-cli and python-sat:
 
   sudo apt install verilator yosys sigrok-cli && pip install python-sat
@@ -143,6 +144,8 @@ def main(argv):
     if cmd == "learn":
         need("sigrok-cli")
         return script("test/learn/run.py", rtl(), "--aig", aig(), *args)
+    if cmd == "hear" and args:
+        return script("test/learn/remotes.py", "--hear", rtl(), aig(), *args)
     if cmd == "check":
         need("sigrok-cli")
         return check("--all" in args)

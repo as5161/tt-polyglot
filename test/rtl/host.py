@@ -6,7 +6,8 @@
 Random frames at clk/8: bursts of writes and reads that start anywhere in the map, on running and
 stopped cores, addresses that do not exist, frames cut short after any byte, FIFO bursts
 through a core that echoes, and resets at any clock of a frame.  What must come back is kept here
-in a dictionary, written from the documentation; the golden model takes no part.
+in a dictionary, written from the documentation; the golden model takes no part.  At the end every
+index of the pin space (docs/isa.md) is read by a program while the pins change.
 
 SPDX-License-Identifier: Apache-2.0
 """
@@ -70,6 +71,28 @@ class Map:
         if b:
             return 0 if self.on >> b[0] & 1 else self.mem[b[0]][b[1]]
         return 0 if a >> 8 else self.r.get(a)
+
+
+def pin_space(check, r):
+    """Every index of the pin space, read by a program: which pin it is, and nothing behind the last one."""
+    for base in range(0, 32, 5):
+        level = {}
+        b = rb.ChipBench(stim=lambda t: level)
+        b.load(0, f".program look\n.in {base}\n.out uo0 7\n pull\n out pins, 16 [4]\n mov x, pins\n in x, 16\n push\n")
+        b.run(100)
+        for _ in range(12):
+            level = {p: r.randrange(2) for p in (*range(8), *range(16, 21))}
+            b.run(50)
+            uo = r.getrandbits(7)
+            b.push(0, uo)
+            b.run(400)
+            pins = {**level, **{8 + i: uo >> i & 1 for i in range(7)}, 15: 0, 23: 1}
+            got = b.rx[0][-1]
+            for i in range(16):
+                p = (base + i) & 31
+                if p not in (21, 22):                            # SCK and MOSI stay as the last frame left them
+                    check(f"pin {p}", got >> i & 1, pins.get(p, 0))
+        b.close()
 
 
 def main(argv):
@@ -166,6 +189,7 @@ def main(argv):
         if len(wrong) > 10:
             break
     b.close()
+    pin_space(check, r)
     s = rb.STATS
     if s["miso_bad"]:
         wrong.append(f"MISO not low between reads on {s['miso_bad']} clocks")

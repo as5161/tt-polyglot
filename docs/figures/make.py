@@ -170,10 +170,57 @@ def blocks():
     svg.save("chip.svg", "The four cores of Polyglot between the host port and the pins")
 
 
+REMOTES = ["LG television", "Xbox 360", "Xfinity cable box", "Philips CD player", "Bose sound bar", "Daikin air conditioner", "Dyson fan", "Roomba",
+           "LEGO Mindstorms RCX", "PixMob concert wristband", "Furby", "Maerklin model train"]
+
+
+def remotes():
+    """Real remote controls: what the receiver showed, and what the chip says after hearing it once."""
+    import json
+    import remotes as rm
+    import rtl_bench as rb
+    if rb.LIB is None:
+        rb.open_lib(os.path.join(ROOT, "build", "rtl"))
+    with open(os.path.join(ROOT, "playground", "remotes.json")) as f:
+        examples = {x["name"]: x for x in json.load(f)}
+    w, x0, x1, step = 1180, 205, 905, 43
+    svg = Svg(w, 30 + step * len(REMOTES))
+    svg.text(x0, 15, "above: what an infrared receiver showed", 11.5, INK, weight=650)
+    svg.text(x0 + 262, 15, "below: what core 3 says after hearing it once", 11.5, LEADS[4], weight=650)
+    svg.text(x1 + 20, 15, "the message", 11.5, INK, weight=650)
+    y = 27
+    for name in REMOTES:
+        x = examples[name]
+        r, p, said = rm.learn_one(x["raw"], None)
+        assert not r["why"], (name, r["why"])
+        frames = [(f, h, b) for f, _, h, b in said if b is not None]
+        big = max(range(len(frames)), key=lambda i: len(frames[i][0]))     # the longest frame
+        heard = [(1 - lv, d / 60) for lv, d in frames[big][0]]
+        k = sum(len(f) + 1 for f, _, _ in frames[:big])
+        sent = r["out"][k:k + len(heard)]
+        end = max(sum(d for _, d in heard), sum(d for _, d in sent))
+        for runs, dy, colour in ((heard, 0, INK), (sent, 17, LEADS[4])):
+            t, d = 0.0, f"M{x0} {y + dy + 1}"
+            for lv, us in runs:                                             # a mark is low, as at the receiver
+                d += f"V{y + dy + (13 if lv else 1)}"
+                t += us
+                d += f"H{x0 + (x1 - x0) * t / end:.5g}"
+            svg.path(d + f"V{y + dy + 1}", colour, 1.1)
+        b = "".join(map(str, frames[big][2]))
+        svg.text(10, y + 13, name, 12.5, INK, weight=650)
+        svg.text(10, y + 26, f"{x['button'].replace('_', ' ')}, {end / 1000:.0f} ms", 10.5, SOFT)
+        text = f"{int(b, 2):0{(len(b) + 3) // 4}X}"
+        svg.text(x1 + 20, y + 13, text if len(text) <= 24 else text[:23] + "…", 11.5, INK, mono=True)
+        svg.text(x1 + 20, y + 26, f"{len(b)} bits, {p.kind if p.kind != 'biphase' else 'biphase'}", 10.5, SOFT)
+        y += step
+    svg.save("remotes.svg", "Twelve remote controls: what an infrared receiver showed, and what the chip says after hearing it once")
+
+
 def main(argv):
     chain()
     blocks()
     learned(int(argv[0]) if argv else 127)
+    remotes()
 
 
 if __name__ == "__main__":

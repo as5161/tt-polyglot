@@ -60,13 +60,14 @@ def main(argv):
                     f.write(shot(float(t)))
             return 0
         k, n = map(int, argv[argv.index("--part") + 1].split("/")) if "--part" in argv else (0, 1)
-        for i, (a, z) in enumerate(page.evaluate("() => CUTS")):
+        cuts = page.evaluate("() => CUTS")
+        for i, (a, z) in enumerate(cuts):
             if i % n != k:
                 continue
             out = os.path.join(d, f"part_{i:02d}.mp4")
             tmp = os.path.join(d, f"tmp_{i:02d}.mp4")
             enc = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "image2pipe", "-c:v", "mjpeg", "-framerate", str(FPS), "-i", "-", *ENC,
-                                    "-crf", "18" if i < 5 else "27", tmp], stdin=subprocess.PIPE)
+                                    "-crf", "18" if i + 1 < len(cuts) else "27", tmp], stdin=subprocess.PIPE)
             for f in range(round(a * FPS), round(z * FPS)):
                 enc.stdin.write(shot(f / FPS))
             enc.stdin.close()

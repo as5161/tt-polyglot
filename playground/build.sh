@@ -61,7 +61,7 @@ pip download --quiet --no-deps --platform pyemscripten_2026_0_wasm32 --python-ve
 cp "$tmp"/wheel/python_sat-*.whl "$out/pyodide/python_sat.zip"
 
 # 5. The page and its typeface.
-cp "$here/index.html" "$here/style.css" "$here/app.js" "$here/worker.js" "$here/viewer.html" "$out/"
+cp "$here/index.html" "$here/style.css" "$here/app.js" "$here/worker.js" "$here/viewer.html" "$here/remotes.json" "$out/"
 (cd "$tmp" && npm pack --silent @fontsource-variable/recursive@$FONT > /dev/null && tar xzf fontsource-variable-recursive-$FONT.tgz)
 cp "$tmp/package/files/recursive-latin-mono-normal.woff2" "$out/recursive.woff2"
 

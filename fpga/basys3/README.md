@@ -43,6 +43,36 @@ time in seconds. The script clears every FIFO before loading (so words left in a
 FIFO by a run that hung cannot leak into the next run) and prints each core's
 RX FIFO afterwards.
 
+## Teach it a remote control
+
+Press one button of any infrared remote; the chip works out how it talks and presses the button itself.
+
+| part | leg | Basys 3 |
+|---|---|---|
+| TSOP38238 (or TSOP4838, VS1838B) | 1 OUT | JA10 (`ui3`) |
+| | 2 GND | JA11 |
+| | 3 VS | JA12 (3.3 V) |
+| infrared LED, 940 nm | long leg | JC4 (`uo3`), through 150 ohms |
+| | short leg | JC5 (GND) |
+
+The bridge needs the sketch in [`fpga/esp32_bridge`](../esp32_bridge) as it is since 24 Dec 2026: it collects the edges by
+itself, because a PC answers too slowly.
+
+```sh
+python fpga/basys3/remote.py --port COM5 --log remote.json
+> (Enter)     listen: press a button.  It prints the protocol it found and the data
+> 1           say button 1
+> q
+```
+
+Core 1 records the edges (`run_capture.pga`). The PC finds the coding from them alone
+([`learn.py`](../../tools/polyglot/learn.py)), writes a program and checks its timing contracts. Core 3 says the message and core 2
+([`ir_carrier.pga`](ir_carrier.pga)) puts it on 38 kHz. Turn the LED towards the receiver and core 1 hears what the chip
+says: the script compares it with what it was asked to say. The LED on the board (LD3) lights up with it.
+
+`python3 fpga/basys3/remote.py --sim build/rtl` runs the same script against the chip's RTL with recordings of 17 remotes, from
+a LEGO Mindstorms tower to an air conditioner.
+
 ## I2C on the bench (master and target on the same chip)
 
 Both cores sit in one cluster and the cluster's pin merge is last-writer-wins,

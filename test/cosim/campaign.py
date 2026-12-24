@@ -176,12 +176,14 @@ READ_WHILE = [
     (HOST + r"(?:hwdata|waddr)\[\d+\]", lambda x, v, m: v(m[1] + ".hw_en")),
     (HOST + r"shin\[(\d+)\]", lambda x, v, m: x.any(x.eq(_bits(v, m[1] + ".bitcnt", 5), n) for n in range(int(m[2]) + 1, 32))),
     (HOST + r"(?:wr|rd_req|addr\[\d+\])", lambda x, v, m: v(m[1] + ".hdr") ^ 1),
+    (HOST + r"rd_next", lambda x, v, m: x.any([v(m[1] + ".hdr") ^ 1, *_bits(v, m[1] + ".bitcnt", 5)])),
     (HOST + r"peek_valid", lambda x, v, m: x.any(v(m[1] + "." + n) for n in ("hdr", "rd_next", "rd_req", "wr")) ^ 1),
 ]
 # What is true in every state that the chip can be in (proved along the way): the host port fetches
 # the next word within the first bit, and never while it receives an address.
 ALWAYS = [
     lambda x, v: x.OR(v("chip.u_host.hdr") ^ 1, x.any(v("chip.u_host." + n) for n in ("rd_next", "rd_req", "hr_en")) ^ 1),
+    lambda x, v: x.OR(v("chip.u_host.hdr") ^ 1, v("chip.u_host.hw_en") ^ 1),
     lambda x, v: x.OR(v("chip.u_host.rd_next") ^ 1, x.eq(_bits(v, "chip.u_host.bitcnt", 5), 0)),
     lambda x, v: x.OR(v("chip.u_host.rd_req") ^ 1, x.any(_bits(v, "chip.u_host.bitcnt", 5)[1:]) ^ 1),
 ]
@@ -199,6 +201,7 @@ def compare(a, b):
     pair = {kind: a.pairs(b, kind) for kind in "ilo"}
     if None in pair.values():
         return None                                            # a register or a pin has gone: certainly not the same
+    shown = {}                                                 # {bank: its read data differs}
     alias, pin, reg = {}, {i: n for n, i in a.names["o"].items()}, a.names["l"]
     for n, i in reg.items():
         alias.setdefault(i, []).append(n)
@@ -231,6 +234,9 @@ def compare(a, b):
             pd = x.load([a.points["o"][a.names["o"][f"chip.u_cluster.g_core[{c}].u_bank.wdata[{24 + k}]"]] for k in range(8)],
                         {a.var["l"][reg[f"chip.u_host.hwdata[{k}]"]]: word[k] for k in range(24)})
             facts.append(x.eq(word[24:], pd))
+        for c in split:
+            idx = [a.names["i"][f"chip.u_cluster.g_core[{c}].u_bank.rdata[{k}]"] for k in range(32)]
+            shown[c] = x.any(x.XOR(ea[a.var["i"][i]], eb[b.var["i"][pair["i"][i]]]) for i in idx)
         return out
 
     def apart(p, q, *given):
@@ -263,25 +269,33 @@ def compare(a, b):
     assert x.sat(facts_reset) is not None
     given = [f(x, at(now)) for f in ALWAYS]
     after = {i for i in alias if sa[i] != sb[i] and x.sat([x.XOR(sa[i], sb[i]), *facts_reset]) is not None}
-    loose = {}
-    for i in after | {i for i in alias if apart(na[i], nb[i], *given)}:
-        rule = next(((m, f) for n in alias[i] for r, f in READ_WHILE if (m := re.fullmatch(r, n))), None)
-        if rule is None:
+    loose, more = {}, after | {i for i in alias if apart(na[i], nb[i], *given)}
+    # The word that the SRAM of a stopped core shows is of no use while the host sends an address.
+    idle, stale = lambda v, c: x.AND(v("chip.u_host.hdr"), v(f"chip.u_cluster.en[{c}]") ^ 1), set()
+    while True:
+        for i in more:
+            loose[i] = next(((m, f) for n in alias[i] for r, f in READ_WHILE if (m := re.fullmatch(r, n))), None)
+            if loose[i] is None:
+                return None
+        # Two states that agree but for the loose registers, which agree while they are read.
+        now2 = {i: x.var(("other", i)) if i in loose else v for i, v in now.items()}
+        facts = []
+        (na, pa), (nb, pb) = clock(now, now2, "again", stale)
+        given = [f(x, at(now)) for f in ALWAYS] + [x.AND(f(x, at(now), m), x.XOR(now[i], now2[i])) ^ 1 for i, (m, f) in loose.items()]
+        given += [x.OR(idle(at(now), c), shown[c] ^ 1) for c in stale]
+        assert x.sat([*given, *facts]) is not None             # there are such states
+        assert not any(x.sat([f(x, at(na)) ^ 1, *given, *facts]) for f in ALWAYS)
+        bad = {n: int(m[1]) if (m := re.search(r"g_core\[(\d)\]\.u_bank\.addr", n)) else None for n in pins_apart(pa, pb, *given)}
+        if any(c is None or apart(pa[n], pb[n], *given, idle(at(na), c) ^ 1) for n, c in bad.items()):
             return None
-        loose[i] = rule
+        if any(apart(na[i], nb[i], *given, f(x, at(na), m)) for i, (m, f) in loose.items()):
+            return None
+        more = {i for i in alias if i not in loose and apart(na[i], nb[i], *given)}      # they pass it on
+        if not more and set(bad.values()) <= stale:
+            break
+        stale |= set(bad.values())
     if any(x.sat([x.XOR(sa[i], sb[i]), f(x, at(sa), m), *facts_reset]) is not None for i, (m, f) in loose.items()):
         return None                                            # it is read at once
-    # Two states that agree but for the loose registers, which agree while they are read.
-    now2 = {i: x.var(("other", i)) if i in loose else v for i, v in now.items()}
-    facts = []
-    (na, pa), (nb, pb) = clock(now, now2, "again")
-    given = [f(x, at(now)) for f in ALWAYS] + [x.AND(f(x, at(now), m), x.XOR(now[i], now2[i])) ^ 1 for i, (m, f) in loose.items()]
-    assert x.sat([*given, *facts]) is not None                 # there are such states
-    assert not any(x.sat([f(x, at(na)) ^ 1, *given, *facts]) for f in ALWAYS)
-    if pins_apart(pa, pb, *given):
-        return None
-    if any(apart(na[i], nb[i], *given, *([loose[i][1](x, at(na), loose[i][0])] if i in loose else [])) for i in alias):
-        return None
     return "unseen"
 
 

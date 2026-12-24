@@ -216,7 +216,7 @@ class Learned:
     others that frames of the same coding begin with: none, or that of a repeat code."""
 
     def __init__(self, kind, idle, header, zero=(), one=(), trailer=(), gap=0, skip=0, sym=None, stretch=0):
-        self.kind, self.idle, self.header, self.skip = kind, idle, list(header), skip
+        self.kind, self.idle, self.header, self.skip, self.cut = kind, idle, list(header), skip, None
         self.heads, self.select = [self.header], False       # `select`: every frame says which header it has
         self.zero, self.one, self.trailer, self.gap = list(zero), list(one), list(trailer), gap
         self.sym, self.stretch = sym, stretch
@@ -272,6 +272,15 @@ class Learned:
             return None
         f = frame[n:]
         return self._pulses(f) if self.sym else self._runs(f) if self.kind == "runs" else self._units(f)
+
+    def read(self, runs):
+        """Another recording of the same transmitter: [(frame, the rest that follows it, the number of its header,
+        its data bits or None)], or None if there is a message in it that this is not the protocol of."""
+        out = []
+        for f, rest in frames_of(runs, self.cut, rests=True)[1]:
+            out.append((f, rest, *next(((i, b) for i in range(len(self.heads)) if (b := self.bits(f, i)) is not None), (0, None))))
+        n = max((len(f) for f, *_ in out), default=0)
+        return out if n and not any(b is None and 2 * len(f) > n for f, _, _, b in out) else None
 
     def _pulses(self, f):
         if len(f) % 2 == 0 or self.trailer and _far(f[-1][1], self.trailer[0][1]):
@@ -508,12 +517,12 @@ class _Asm:
             ticks -= min(32, ticks)
 
 
-def tick_of(times, least=8):
-    """The coarsest divider that keeps every time within 1 % and the shortest at 8 ticks (or `least`) or more."""
-    for d in range(max(1, int(min(times) / least)), 0, -1):
-        if all(abs(round(t / d) * d - t) <= max(0.01 * t, 2) for t in times):
-            return d
-    return 1
+def tick_of(times, least=8, short=0):
+    """The coarsest divider that keeps every time within 1 % and the shortest at 8 ticks (or `least`) or more; the
+    one that comes nearest if there is none.  `short`: this time must not be longer than 250 ticks."""
+    top = max(1, int(min(times) / least), math.ceil(short / 250))
+    err = {d: max((abs(max(1, round(t / d)) * d - t) - 2) / t for t in times) for d in range(top, max(0, int(short / 250) - 1), -1) if d}
+    return next((d for d, e in err.items() if e <= 0.01), min(err, key=err.get))
 
 
 def write_program(p, out="uo2", name="learned"):
@@ -525,7 +534,7 @@ def write_program(p, out="uo2", name="learned"):
     times = [d for _, d in sum(p.heads, []) + p.zero + p.one + p.trailer]
     pulses = list((p.sym or {}).values())
     step = pulses[1][1] - pulses[0][1] if p.kind == "steps" else 0
-    div = tick_of(times + ([*pulses[0], step] if step else [d for x in pulses for d in x]), max(8, 2 * len(pulses)) if not step else 8)
+    div = tick_of(times + ([*pulses[0], step] if step else [d for x in pulses for d in x]), 8 if step else max(8, 2 * len(pulses)), step)
     T = lambda d: max(1, round(d / div))                     # noqa: E731
     idle, act = p.idle, 1 - p.idle
     a, con, cfg = _Asm(), [], []
@@ -542,7 +551,8 @@ def write_program(p, out="uo2", name="learned"):
         a.op("pull ifempty", idle)                           # ... and the first of them has to be here before the first edge
         a.dispatch("head", len(p.heads), idle)
         for i, head in reversed(list(enumerate(p.heads))):
-            a.label(f"head{i}")
+            if p.select:
+                a.label(f"head{i}")
             for k, (lv, d) in enumerate(head):
                 a.hold(T(d) - (2 if p.select and k == len(head) - 1 else 0), lv)
             if p.select:
@@ -551,20 +561,20 @@ def write_program(p, out="uo2", name="learned"):
     if step:
         m, s, b = T(pulses[0][0]), T(pulses[0][1]), T(step)
         a.op(f"out y, {len(next(iter(p.sym)))}", act)
-        a.hold(m - 1, act, 256)
+        a.hold(m - 1, act, 1 << 16)                          # no loops here: Y is the number
         a.label("space")
-        a.hold(s - 2, idle, 256)
+        a.hold(s - 2, idle, 1 << 16)
         a.label("step")
         a.op("jmp !y next", idle)
         a.label("more")
-        a.hold(b - 2, idle, 256)
+        a.hold(b - 2, idle, 1 << 16)
         a.op("jmp y-- step", idle)
         a.label("next")
-        a.label("data")
+        if p.select:
+            a.label("data")
         a.op("jmp x-- bit", idle)
-        con += [f"after bit space {m} {m}", f"after step step {b} {b} !next", "after step next 1 1 !more", "exact next bit|end 1"]
-        if s <= 256:
-            con.append(f"exact space step {s - 2}")
+        con += [f"after bit space {m} {m}", f"after step step {b} {b} !next", "after step next 1 1 !more", "exact next bit|end 1",
+                f"exact space step {s - 2}"]
     elif p.sym:
         names = [f"mark{i}" for i in range(len(pulses))]
         pair = p.kind == "pairs"
@@ -579,7 +589,7 @@ def write_program(p, out="uo2", name="learned"):
             a.hold(m - (3 if pair else 1 + min(2 * i + 1, 2 * len(names) - 3) if i or len(names) > 1 else 1), act, 256)
             a.label(f"space{i}")
             a.hold(s - 1, idle, 256)
-            if not i:
+            if not i and p.select:
                 a.label("data")
             a.op("jmp x-- bit", idle)
             if i:
@@ -649,7 +659,7 @@ def write_program(p, out="uo2", name="learned"):
     head = [f"; Written by polyglot.learn from captured frames: {p!r}.",
             f"; Host: {count}, then the bits, {_per_word(p)} in a word, the first in bit 15.",
             f".program {name}", f".clkdiv {div}"]
-    return "\n".join(head + cfg + [f".shift out left autopull {_per_word(p)}"] + [".timing " + c for c in con] + a.lines + [".wrap"]) + "\n"
+    return "\n".join(head + cfg + [f".shift out left autopull {_per_word(p)}", ".fifo_join tx"] + [".timing " + c for c in con] + a.lines + [".wrap"]) + "\n"
 
 
 def _per_word(p):

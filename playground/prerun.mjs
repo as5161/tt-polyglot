@@ -27,6 +27,15 @@ const quiet = () => {};
 const demo = bridge.invent(3, quiet);
 fs.writeFileSync(path.join(site, "demo.json"), demo);
 let bad = JSON.parse(demo).ok ? 0 : 1;
+const remotes = JSON.parse(fs.readFileSync(path.join(site, "remotes.json"), "utf8"));
+const first = remotes.findIndex((x) => x.name === "LG television");
+for (const [i, x] of remotes.entries()) {
+  if (i !== first && !process.argv.includes("--all")) continue;
+  const r = JSON.parse(bridge.remote(x.raw.join(" "), quiet));
+  if (i === first) fs.writeFileSync(path.join(site, "remote-demo.json"), JSON.stringify({ ...r, index: i }));
+  if (!r.ok) bad++;
+  console.log(`${r.ok ? "PASS" : "FAIL"} ${x.name}: ${r.learned.slice(0, 110)} ${r.why} (${r.clocks} clocks, ${r.secs.toFixed(1)} s)`);
+}
 const all = process.argv.includes("--all");
 const some = ["uart_tx", "ws2812", "i2c_master", "usb_ls_tx", "can_tx", "round3_flexray_tx"];
 for (const c of library.filter((c) => all || some.includes(c.key))) {

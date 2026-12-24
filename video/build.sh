@@ -20,7 +20,7 @@ python3 "$here/data.py" "$out"
 python3 "$here/assets.py" "$out" "$sub" "$tmp/package/files/recursive-latin-mono-normal.woff2"
 cp "$here/film.html" "$here/film.js" "$out/"
 python3 "$here/render.py" "$out" --cues
-python3 "$here/sound.py" "$out/cues.json" 118 "$out/sound.wav"
+python3 "$here/sound.py" "$out/cues.json" 125 "$out/sound.wav"
 n=$(nproc)
 i=0
 pids=

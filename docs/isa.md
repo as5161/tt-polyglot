@@ -49,6 +49,7 @@ All pin operands index a 32-entry pin space (indices wrap modulo 32):
 | 15 | `uo[7]` | host MISO (read-only) |
 | 16..20 | `ui[4:0]` | input |
 | 21..23 | `ui[7:5]` | host SPI (read-only) |
+| 24..31 | none | read 0 |
 
 Each core has independent bases for `OUT` (`OUT_BASE`, `OUT_COUNT` 0..16),
 `SET` (`SET_BASE`, `SET_COUNT` 0..8), `IN` (`IN_BASE`) and side-set

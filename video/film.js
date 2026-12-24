@@ -2,7 +2,7 @@
    draw(t) paints the frame at t seconds; render.py steps it, a browser plays it.
    SPDX-License-Identifier: Apache-2.0 */
 "use strict";
-const W = 1920, H = 1080, LENGTH = 118;
+const W = 1920, H = 1080, LENGTH = 125;
 const MAT = "#cfdcd8", MATD = "#b4c7c1", PAPER = "#fff", INK = "#0f262d", SOFT = "#4a626a", RULE = "#8fa7a0", FAINT = "#e3ebe8", GO = "#f7c81e", GOOD = "#0a6b4c";
 const LEAD = { SCL: "#20282b", SDA: "#7a4a21", TX: "#c32b1f", line: "#d06a00", out: "#1c5fb8" };
 const g = document.getElementById("c").getContext("2d", { alpha: false });
@@ -183,12 +183,12 @@ function opening(t) {
 }
 const CODE = I.src.split("\n").filter(s => s.trim() && !s.startsWith(";"));
 function listing(t, from, x, y) {
-  const n = Math.ceil(CODE.length / 3), wide = [506, 324, 300];
+  const n = Math.ceil(CODE.length / 3), wide = [506, 324, 300], pitch = Math.min(27.5, (1062 - y) / (n - 1));
   let shown = Math.max(0, (t - from) * 95);                          // characters typed so far
   CODE.forEach((s, i) => {
     if (shown <= 0) return;
     const part = s.trim().slice(0, Math.ceil(shown)); shown -= s.trim().length;
-    const col = Math.floor(i / n), xx = x + wide.slice(0, col).reduce((a, b) => a + b, 0), yy = y + (i % n) * 27.5;
+    const col = Math.floor(i / n), xx = x + wide.slice(0, col).reduce((a, b) => a + b, 0), yy = y + (i % n) * pitch;
     const indent = /^\s/.test(s) ? 22 : 0;
     if (s.startsWith(".timing")) { g.fillStyle = GO; g.font = "520 21px RecMono"; g.fillRect(xx - 6, yy - 20, g.measureText(part).width + 12, 27); }
     text(part, xx + indent, yy, 21, { mono: true, w: s.startsWith(".timing") ? 560 : s.trim().endsWith(":") ? 700 : 420 });
@@ -253,7 +253,7 @@ function contract(t) {
 }
 
 /* 65 to 80 s: the program goes into core 3, which speaks. */
-const E1 = 80;
+const R1 = 80;
 function speaking(t) {
   const now = mix(2230, 3840, lin(t, D1 + 0.2, D1 + 8)), k = 0.86, pen = 1780, x0 = pen - 3840 * k;
   const y = TOP, h = TALL, from = LABELS, X = u => x0 + u * k;
@@ -283,15 +283,34 @@ function speaking(t) {
   }
   title(t, D1 + 0.2, D1 + 4.9, ["The program goes into core 3", "while the other cores keep talking."], { y: 110, size: 62 });
   title(t, D1 + 5, D1 + 9.9, ["It sends data that it has never heard,", "and the inventor’s own receiver reads it."], { y: 110, size: 62 });
-  title(t, D1 + 10, E1 - 0.1, ["200 protocols drawn at random:", "200 learned, proved, spoken and read."], { y: 110, size: 62 });
-  title(t, D1 + 8.6, E1 - 0.1, ["On the pins of cores 0, 1 and 2 not one of 255,260 clocks is different from a run without core 3."], { y: 1032, size: 32, w: 450 });
+  title(t, D1 + 10, R1 - 0.1, ["200 protocols drawn at random:", "200 learned, proved, spoken and read."], { y: 110, size: 62 });
+  title(t, D1 + 8.6, R1 - 0.1, [`On the pins of cores 0, 1 and 2 not one of ${I.clocks.toLocaleString("en-US")} clocks is different from a run without core 3.`], { y: 1032, size: 32, w: 450 });
 }
 
-/* 80 to 96 s: the library. */
-const F1 = 96;
+/* 80 to 90 s: real remote controls. */
+const E1 = 90;
+function remotes(t) {
+  const y0 = 262, h = 726, x0 = 480, x1 = 1850, row = 54.5;
+  paper(y0, h, 0, ease(t, R1, R1 + 0.3));
+  DATA.remotes.forEach((r, i) => {
+    const y = y0 + 66 + i * row, a = R1 + 0.35 + i * 0.2, k = (x1 - x0) / r.span, v = ease(t, a, a + 0.3);
+    text(r.name.replace("Maerklin", "Märklin"), 60, y + 19, 29, { w: 640, a: v });
+    wave(r.lanes[0], x0, 0, k, y + 13, 15, LEAD.line, { from: x0, to: x0 + (x1 - x0) * lin(t, a, a + 1.5), w: 2.4, a: v });
+    wave(r.lanes[1], x0, 0, k, y + 34, 15, LEAD.out, { from: x0, to: x0 + (x1 - x0) * lin(t, a + 2.1, a + 3.6), w: 2.4, a: ease(t, a + 2.05, a + 2.15) });
+  });
+  title(t, R1 + 0.2, R1 + 4.7, ["Then we gave it real remote controls:", "one press of one button."], { y: 110, size: 62 });
+  title(t, R1 + 4.8, E1 - 0.1, REAL, { y: 110, size: 62 });
+  const v = within(t, R1 + 0.6, E1 + 1, 0.3);
+  g.globalAlpha = v; g.fillStyle = LEAD.line; g.fillRect(112, 1014, 26, 8); g.fillStyle = LEAD.out; g.fillRect(560, 1014, 26, 8); g.globalAlpha = 1;
+  text("what the receiver showed", 150, 1028, 30, { c: SOFT, a: v }); text("what the chip says", 598, 1028, 30, { c: SOFT, a: v });
+}
+const REAL = ["8,106 recordings from 739 remotes:", "99 % learned, proved and said back."];
+
+/* 90 to 103 s: the library. */
+const F1 = 103;
 const WALL = DATA.library.map((r, i) => ({ ...r, i, rnd: Math.abs(Math.sin(i * 127.1 + 3.7) * 43758.5453) % 1 }));
 function wall(t) {
-  const cols = 9, cw = 190, ch = 58.5, x0 = 112, y0 = 232, pick = ease(t, E1 + 6.6, E1 + 7.4);
+  const cols = 9, cw = 190, ch = 58.5, x0 = 112, y0 = 232, pick = ease(t, E1 + 5.4, E1 + 6.2);
   for (const r of WALL) {
     const x = x0 + (r.i % cols) * cw, y = y0 + Math.floor(r.i / cols) * ch;
     const a = E1 + 0.4 + (r.i % cols) * 0.11 + Math.floor(r.i / cols) * 0.09 + r.rnd * 0.3, q = ease(t, a, a + 1.1);
@@ -302,12 +321,12 @@ function wall(t) {
     text(r.name.replace(/_/g, " "), x, y - 3, 17.5, { w: 600, a: dim * lin(q, 0, 0.3) });
     r.lanes.slice(0, 1).forEach(l => wave(l, x, 0, (cw - 22) / r.span, y + 24, 16, Object.values(LEAD)[r.i % 5], { from: x, to: x + (cw - 22) * q, w: 1.7, a: dim }));
   }
-  title(t, E1 + 0.2, E1 + 6.5, ["126 programs so far, from Morse code", "to USB, CAN FD and 10BASE-T."], { y: 100, size: 62 });
-  title(t, E1 + 6.6, F1 - 0.1, ["18 of them were drawn by lot and programmed by AI agents", "that had only the manual. All 18 worked on the first run."], { y: 100, size: 55 });
+  title(t, E1 + 0.2, E1 + 5.3, ["126 programs so far, from Morse code", "to USB, CAN FD and 10BASE-T."], { y: 100, size: 62 });
+  title(t, E1 + 5.4, F1 - 0.1, ["18 of them were drawn by lot and programmed by AI agents", "that had only the manual. All 18 worked on the first run."], { y: 100, size: 55 });
 }
 
-/* 96 to 106 s: the board. */
-const G1 = 106;
+/* 103 to 113 s: the board. */
+const G1 = 113;
 function bench(t) {
   title(t, F1 + 0.2, G1 - 0.1, ["The same programs on an FPGA board"], { y: 140, size: 70 });
   title(t, F1 + 1.2, G1 - 0.1, ["Basys 3 at 60 MHz, read by a logic analyser and by sigrok, 16 and 17 December 2026"], { y: 200, size: 34, w: 450 });
@@ -328,7 +347,7 @@ function bench(t) {
   });
 }
 
-/* 106 to 118 s: the layout. */
+/* 113 to 125 s: the layout. */
 const pictures = {};
 function layout(t) {
   const L = pictures.layers;
@@ -358,7 +377,7 @@ function layout(t) {
   const end = ease(t, LENGTH - 0.6, LENGTH); if (end > 0) { g.globalAlpha = end; g.fillStyle = "#0b1a1e"; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
 }
 
-const SCENES = [[0, C1, opening], [C1, D1, contract], [D1, E1, speaking], [E1, F1, wall], [F1, G1, bench], [G1, LENGTH + 1, layout]];
+const SCENES = [[0, C1, opening], [C1, D1, contract], [D1, R1, speaking], [R1, E1, remotes], [E1, F1, wall], [F1, G1, bench], [G1, LENGTH + 1, layout]];
 function draw(t) {
   g.globalAlpha = 1; mat();
   for (const [a, b, f] of SCENES) if (t >= a && t < b) f(t);
@@ -391,7 +410,9 @@ function cues() {
   I.spoke.forEach(([, b], i) => put(said(b) + 0.15, "good", i));
   put(D1 + 10, "chord", 1);
   WALL.forEach(r => put(E1 + 0.4 + (r.i % 9) * 0.11 + Math.floor(r.i / 9) * 0.09 + r.rnd * 0.3, "far", r.i % 2));
-  put(E1 + 6.6, "chord", 2);
+  put(E1 + 5.4, "chord", 2);
+  DATA.remotes.forEach((r, i) => [0, 1].forEach(j => r.lanes[j].edges.filter((_, n) => n % 3 === 0).forEach((e, n) => put(R1 + 0.35 + i * 0.2 + j * 2.1 + 1.5 * e / r.span, "far", n % 2))));
+  put(R1 + 4.8, "chord", 0);
   DATA.board.forEach((b, i) => b.lanes[0].edges.filter((_, j) => j % 2 === 0).forEach((e, j) => put(F1 + 0.9 + i * 0.9 + 2.2 * e / b.span, "far", j % 2)));
   [0, 1, 2, 3, 4, 5].forEach(i => put(G1 + 0.3 + i * 0.62, "layer", i));
   put(G1 + 7, "chord", 3);
