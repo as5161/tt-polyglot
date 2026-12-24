@@ -104,7 +104,11 @@ def gen(seed, cycles):
             op(rst=1)
             for a in r.sample(range(0x80, 0xC0), 12):          # read some of them, run on them for a while
                 op(0, 1, a)
-            if r.random() < 0.5:                               # with the divider's fraction as the reset leaves it
+            if r.random() < 0.5:                               # with the divider's fraction as the reset leaves it, or no divider
+                if r.random() < 0.5:
+                    op(1, 0, 0xA0, 0xF)
+                    for _ in range(r.randrange(1, 9)):
+                        op()
                 for c in range(4):
                     op(1, 0, 0x80 + 8 * c, r.randrange(1, 3) | (256 - r.choice([1, 3, 5, 85])) << 16)
             op(1, 0, 0xA0, 0xF)

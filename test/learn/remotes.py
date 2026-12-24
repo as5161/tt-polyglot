@@ -15,7 +15,7 @@ chip's RTL and loads it into core 3, which sends the message on uo2.  Then
 
   - every time on uo2 is compared with the one in the recording;
   - IRremoteESP8266, the infrared library of the Arduino world, reads both.  It
-    knows about 120 protocols by name; the learner knows none.
+    knows more than 120 protocols by name; the learner knows none.
 
 Of every remote the program learned from the first button is also asked to say
 the others, and once more after it has heard the first one that it cannot say.

@@ -201,7 +201,10 @@ const spokenOne = (() => {                                           // a long p
   const e = lanes.out.edges;
   for (let i = 3; i < e.length; i++) if ((lanes.out.start ^ (i & 1)) === 0 && e[i + 1] - e[i] > 1200 && e[i + 1] - e[i] < 1500) return [e[i], e[i + 1]];
 })();
-const STEPS = [["out y, 1", 2], ["jmp !y mark0", 1], ["nop [31]", 32], ["nop [31]", 32], ["nop [31]", 32], ["nop [23]", 24]];
+const CONTRACT = CODE.find(s => s.startsWith(".timing after bit space1"));
+const STEPS = CODE.slice(CODE.findIndex(s => s.startsWith("bit:")), CODE.findIndex(s => s.startsWith("space1:")))   // the way of a 1 through the program
+  .filter(s => !s.trim().endsWith(":")).map(s => [s.trim().replace(/ side \d/, "").replace(/^(?!nop)(.*) \[\d+\]$/, "$1"), 1 + +(s.match(/\[(\d+)\]/) || [0, 0])[1]]);
+const TICKS = STEPS.reduce((a, s) => a + s[1], 0);
 const VERILOG = ["if (go && !stall) begin", "  dly <= idly;", "end else if (tick &&", "    !exec_valid &&", "    dly != 5'd0) begin", "  dly <= dly - 5'd1;", "end"];
 function contract(t) {
   const up = ease(t, C1 + 8.4, C1 + 9.6);
@@ -212,15 +215,15 @@ function contract(t) {
   title(t, C1 + 0.2, C1 + 8.3, ["Each program states its own timing."], { y: 160, size: 66 });
   const v = ease(t, C1 + 1.4, C1 + 1.8);
   if (up < 1) {
-    const off = 1 - ease(t, C1 + 8.1, C1 + 8.4), m = tag(".timing after bit space1 123 123", 116, 262, 40, v * off);
-    text("a 1 is high for exactly 123 ticks", 116 + m + 36, 262, 40, { a: ease(t, C1 + 2.2, C1 + 2.7) * off });
+    const off = 1 - ease(t, C1 + 8.1, C1 + 8.4), m = tag(CONTRACT, 116, 262, 40, v * off);
+    text(`a 1 is high for exactly ${TICKS} ticks`, 116 + m + 36, 262, 40, { a: ease(t, C1 + 2.2, C1 + 2.7) * off });
   }
   // the path through the program, tick for tick under the pulse
   let x = x0;
   STEPS.forEach(([s, n], i) => {
-    const w = pw * n / 123, a = ease(t, C1 + 3.4 + i * 0.42, C1 + 3.7 + i * 0.42), yy = y + h + 24;
+    const w = pw * n / TICKS, a = ease(t, C1 + 3.4 + i * 0.42, C1 + 3.7 + i * 0.42), yy = y + h + 24;
     g.globalAlpha = a; g.fillStyle = i % 2 ? "#dbe7f5" : "#c4d8ef"; g.fillRect(x, yy, w, 50); g.strokeStyle = LEAD.out; g.lineWidth = 2; g.strokeRect(x, yy, w, 50); g.globalAlpha = 1;
-    if (n > 20) { text(s, x + w / 2, yy + 33, 25, { mono: true, al: "center", a }); text(`${n}`, x + w / 2, yy + 84, 27, { al: "center", w: 700, a: a * (1 - up) }); }
+    if (w > 120) { text(s, x + w / 2, yy + 33, 25, { mono: true, al: "center", a }); text(`${n}`, x + w / 2, yy + 84, 27, { al: "center", w: 700, a: a * (1 - up) }); }
     else {
       const lx = i ? x + w / 2 : x + w / 2 - 30;
       text(s, i ? lx - 4 : lx - 70, yy + (i ? 128 : 92), 23, { mono: true, a: a * (1 - up) }); text(`${n}`, i ? lx - 34 : lx - 104, yy + (i ? 128 : 92), 27, { w: 700, a: a * (1 - up) });
@@ -228,7 +231,7 @@ function contract(t) {
     }
     x += w;
   });
-  title(t, C1 + 6.1, C1 + 8.4, ["2 + 1 + 32 + 32 + 32 + 24 = 123"], { x: x0, y: 900, size: 58, w: 780 });
+  title(t, C1 + 6.1, C1 + 8.4, [`${STEPS.map(s => s[1]).join(" + ")} = ${TICKS}`], { x: x0, y: 900, size: 58, w: 780 });
   title(t, C1 + 6.5, C1 + 8.4, ["The assembler checks every path through the program."], { x: x0, y: 958, size: 36, w: 450 });
   title(t, C1 + 9, D1 - 0.1, ["That it keeps this timing is proved, down to the layout."], { y: 140, size: 62 });
   // the four levels, each with a piece of itself

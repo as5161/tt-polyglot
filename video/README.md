@@ -29,7 +29,7 @@ The picture carries the story alone. For a voice, these are the moments:
 | 0:15 | The fourth listens to the unknown signal, and notes when each edge comes. |
 | 0:23 | From the edges alone the host works out the code: a long pulse is a one, a short one a zero, after a header. |
 | 0:30 | Then it writes a program for core 3, and says in the program what the timing has to be. |
-| 0:42 | This line says that a one is high for 123 ticks. The assembler adds up every path. |
+| 0:42 | This line says that a one is high for 40 ticks. The assembler adds up every path. |
 | 0:51 | The rest is proof. A SAT solver shows on the chip's Verilog that each instruction takes the time that was assumed. The netlist is proved equal to the Verilog, and the layout closes at 76 megahertz. |
 | 1:05 | The program goes into core 3 while the other cores keep talking. It sends data that it has never heard, and the inventor's own receiver reads it. |
 | 1:15 | We did this with two hundred random protocols. All two hundred worked. |

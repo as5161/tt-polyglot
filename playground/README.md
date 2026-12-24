@@ -17,8 +17,9 @@ so the page uses the real thing for each step:
 | the text under the waveforms | sigrok's decoders, run by [`srd.py`](../tools/polyglot/srd.py) in place of libsigrokdecode |
 | "Break one instruction" | the operators of the program mutation tests ([`runner.py`](../test/sigrok/runner.py)) |
 | "Invent a protocol" | [`invent.py`](../test/learn/invent.py) with [`learn.py`](../tools/polyglot/learn.py) |
+| the remote controls | [`remotes.py`](../test/learn/remotes.py) with 17 recordings from the Flipper-IRDB (CC0), [`remotes.json`](remotes.json) |
 
-Links: `#p/ws2812` opens a program, `#invent/42` repeats a draw.
+Links: `#p/ws2812` opens a program, `#invent/42` repeats a draw, `#remote/3` presses the button of a remote.
 
 ```sh
 sudo apt install verilator yosys emscripten libsigrokdecode4     # and Node

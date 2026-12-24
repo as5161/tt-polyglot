@@ -43,6 +43,8 @@ time in seconds. The script clears every FIFO before loading (so words left in a
 FIFO by a run that hung cannot leak into the next run) and prints each core's
 RX FIFO afterwards.
 
+Benches with real parts at the other end (flash, keyboard, monitor, CAN, I²C, JTAG): [`fpga/parts`](../parts).
+
 ## Teach it a remote control
 
 Press one button of any infrared remote; the chip works out how it talks and presses the button itself.

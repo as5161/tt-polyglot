@@ -430,12 +430,15 @@ def hear(runs, before=()):
     the four most alike, and then from every long frame that it cannot read yet.  `before`: what it learned
     from when other buttons of the remote were pressed (`p.frames`), to find one protocol for all of them.
     Returns (protocol, [(frame, the rest that follows it, the number of its header, its data bits or None)])."""
+    def split(gap):                                          # without what has a mark too long to be counted
+        return [(f, rest) for f, rest in frames_of(runs, gap, rests=True)[1] if all(d for _, d in f)]
+
     why, short, long = "no frame", 288_000, 600_000          # 4.8 ms of rest end a frame if that leaves the same
-    idle, heard = frames_of(runs, short, rests=True)         # number of runs again and again, 10 ms otherwise
+    idle, heard = frames_of(runs, short)[0], split(short)    # number of runs again and again, 10 ms otherwise
     again = [len(f) for f, _ in heard]
     again = len(again) > 1 and min(again[:-1]) == max(again) > 6
     for gap in (short, long) if again else (long, short):
-        heard = frames_of(runs, gap, rests=True)[1]
+        heard = split(gap)
         frames = [f for f, _ in heard]
         n = max({len(f) for f in frames}, key=lambda n: (min(4, sum(len(f) == n for f in frames)) * n, n), default=0)
         if n < 3:
