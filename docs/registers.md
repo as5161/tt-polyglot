@@ -20,6 +20,7 @@ CS_n low
 CS_n high
 ```
 
+`MISO` is always driven, and low while `CS_n` is high and during the header.
 The address auto-increments after every word, **except** at the per-core
 FIFO registers. Each core owns a 256-word instruction bank (an IHP `256x32` SRAM
 macro): loading or patching one core never disturbs the others, and a bank

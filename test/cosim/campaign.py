@@ -10,7 +10,8 @@ formal properties left out), and N of them are drawn at random.  For each one:
   1. Is it a bug at all?  Both designs are turned into gates and a SAT solver
      compares every register's next value, every output and every SRAM pin.  If all are
      equal for every state and input, and every register has the same value in reset, the
-     change makes no difference and is not counted.
+     change makes no difference and is not counted.  Nor if a register differs only while
+     nobody reads it, like the instruction to inject when none is pending; that is proved too.
   2. The lock-step co-simulation against the golden model (run_cosim.py).
   3. If that sees nothing: programs on the whole chip, read from outside (test/rtl),
      then the same after a reset in the middle of another program (fpga/replay/make.py).
@@ -35,7 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 SRC = os.path.join(ROOT, "src")
 sys.path[:0] = [os.path.join(ROOT, "tools", "prove")]
-FILES = ["pg_core.v", "pg_cluster.v", "pg_fifo.v", "pg_host_spi.v", "pg_bank.v", "project.v"]
+FILES = ["pg_core.v", "pg_cluster.v", "pg_fifo.v", "pg_host_spi.v", "project.v"]       # pg_bank.v is the SRAM macro
 LIBRARY = ["uart", "spi_", "i2c", "can_", "usb_", "modbus", "ps2", "mil1553", "swd", "manchester", "usb_pd", "ax25", "mdio", "sdcard", "servo",
            "stepper", "ws2812", "edge_capture", "wiegand", "quadrature", "tdm", "spdif", "dshot", "lin_", "eth", "jtag", "morse", "seven", "round3"]
 RESET = ["uart_", "spi_", "i2c_", "manchester", "usb_", "can_"]          # programs whose recordings are cut short by a reset
@@ -142,6 +143,16 @@ class Gates:
         self.var = {"i": [x >> 1 for x in ins], "l": [x[0] >> 1 for x in lat]}
         self.points = {"l": [x[1] for x in lat], "o": outs}
 
+    def reset(self, names):
+        """The reset value of the register bit with these names: 0, 1 or None."""
+        for n in names:
+            m = re.fullmatch(r"(.*?)(?:\[(\d+)\])?", n)
+            for reg, k in ((n, 0), (m[1], int(m[2] or 0))):
+                if "\\" + reg in self.resets:
+                    v = self.resets["\\" + reg][1]
+                    return None if v is None else int(v[-1 - k]) if "'" in v else int(v) >> k & 1      # 32 bits are written as a number
+        raise KeyError(names)
+
     def pairs(self, other, kind):
         """This design's points of a kind and the other's, joined by any name they share; None if one is left over.
         Only the temporaries of Verilog functions have no name."""
@@ -150,33 +161,103 @@ class Gates:
         return out if set(out) == set(mine.values()) and sorted(out.values()) == sorted(set(theirs.values())) else None
 
 
-def same(a, b):
-    """True if every register, output and SRAM pin of two designs is the same function."""
+# Registers that count only while something else says so: what they hold otherwise, nobody reads.
+def _bits(v, name, n):
+    return [v(f"{name}[{k}]") for k in range(n)]
+
+
+CORE, HOST = r"(chip\.u_cluster\.g_core\[\d\])\.", r"(chip\.u_host)\."
+READ_WHILE = [
+    (CORE + r"exec_ir\[\d+\]", lambda x, v, m: v(m[1] + ".exec_pend")),
+    (CORE + r"frac_step", lambda x, v, m: x.any(_bits(v, m[1] + ".divcnt", 16))),
+    (CORE + r"jmp_pin_prev", lambda x, v, m: x.any(_bits(v, m[1] + ".dpll_mode", 2))),
+    (HOST + r"(?:hwdata|waddr)\[\d+\]", lambda x, v, m: v(m[1] + ".hw_en")),
+    (HOST + r"shin\[(\d+)\]", lambda x, v, m: x.any(x.eq(_bits(v, m[1] + ".bitcnt", 5), n) for n in range(int(m[2]) + 1, 32))),
+    (HOST + r"(?:wr|rd_req|addr\[\d+\])", lambda x, v, m: v(m[1] + ".hdr") ^ 1),
+    (HOST + r"peek_valid", lambda x, v, m: x.any(v(m[1] + "." + n) for n in ("hdr", "rd_next", "rd_req", "wr")) ^ 1),
+]
+# What is true in every state that the chip can be in (proved along the way): the next word is fetched within the first bit.
+ALWAYS = [
+    lambda x, v: x.OR(v("chip.u_host.rd_next") ^ 1, x.eq(_bits(v, "chip.u_host.bitcnt", 5), 0)),
+    lambda x, v: x.OR(v("chip.u_host.rd_req") ^ 1, x.any(_bits(v, "chip.u_host.bitcnt", 5)[1:]) ^ 1),
+]
+
+
+def compare(a, b):
+    """'same' if every register, output and SRAM pin of two designs is the same function and every
+    register has the same reset value.  'unseen' if some registers differ, but only while nothing
+    reads them: then by induction from the reset, no pin ever does.  Otherwise None."""
     from aig import Ctx
-    if a.resets != b.resets:
-        return False
     x = Ctx(a)
     ea, eb = ({v: x.var((side, v)) for k, v in enumerate(g.var["i"]) if k not in set(g.names["i"].values())} for side, g in (("a", a), ("b", b)))
-    pts = []
-    for kind in "ilo":
-        ab = a.pairs(b, kind)
-        if ab is None:
-            return False                                       # a register or a pin has gone: certainly not the same
-        for i, j in ab.items():
-            if kind in a.var:
-                ea[a.var[kind][i]] = eb[b.var[kind][j]] = x.var((kind, i))
-            if kind in a.points:
-                pts.append((a.points[kind][i], b.points[kind][j]))
-    la = x.load([p for p, _ in pts], ea)
-    x.chip = b
-    lb = x.load([q for _, q in pts], eb)
-    return all(p == q or x.sat([x.XOR(p, q)]) is None for p, q in zip(la, lb))
+    pair = {kind: a.pairs(b, kind) for kind in "ilo"}
+    if None in pair.values():
+        return None                                            # a register or a pin has gone: certainly not the same
+    now = {}                                                   # register -> its value now, in the first design
+    for kind in "il":
+        for i, j in pair[kind].items():
+            ea[a.var[kind][i]] = eb[b.var[kind][j]] = lit = x.var((kind, i))
+            if kind == "l":
+                now[i] = lit
+    pts = [(k, i, j) for k in "lo" for i, j in pair[k].items()]
+
+    def load(ea, eb):
+        x.chip = a
+        la = x.load([a.points[k][i] for k, i, _ in pts], ea)
+        x.chip = b
+        return la, x.load([b.points[k][j] for k, _, j in pts], eb)
+    la, lb = load(ea, eb)
+    differ = [(k, i) for (k, i, _), p, q in zip(pts, la, lb) if p != q and x.sat([x.XOR(p, q)]) is not None]
+    alias = {}
+    for n, i in a.names["l"].items():
+        alias.setdefault(i, []).append(n)
+    odd = {i: (a.reset(alias[i]), b.reset(alias[i])) for i in alias if a.resets != b.resets}
+    odd = {i: r for i, r in odd.items() if r[0] != r[1]}       # a register without reset in both holds the same, whatever it is
+    if not differ and not odd:
+        return "same"
+    # Two copies: these registers may differ while they are not read, all others are equal.
+    loose = {}
+    for i in {i for k, i in differ if k == "l"} | set(odd):
+        rule = next(((m, f) for n in alias[i] for r, f in READ_WHILE if (m := re.fullmatch(r, n))), None)
+        if rule is None:
+            return None
+        loose[i] = rule
+    ea = {a.var["l"][i]: v for i, v in now.items()}
+    eb = {b.var["l"][pair["l"][i]]: v for i, v in now.items()}
+    for i in loose:
+        eb[b.var["l"][pair["l"][i]]] = x.var(("other", i))
+    for i, j in pair["i"].items():
+        ea[a.var["i"][i]] = eb[b.var["i"][j]] = x.var(("pin", i))
+    for side, g, env in (("a", a, ea), ("b", b, eb)):
+        env.update({v: x.var((side, "again", v)) for k, v in enumerate(g.var["i"]) if v not in env})
+    la, lb = load(ea, eb)
+    nxt = {i: p for (k, i, _), p in zip(pts, la) if k == "l"}
+    now2, nxt2 = {i: eb[b.var["l"][pair["l"][i]]] for i in now}, {i: q for (k, i, _), q in zip(pts, lb) if k == "l"}
+    at = lambda vals: lambda n: vals[a.names["l"][n]]  # noqa: E731
+    start, start2 = ({i: g.reset(names) for i, names in alias.items()} for g in (a, b))
+    given = [x.AND(f(x, at(now), m), x.XOR(now[i], now2[i])) ^ 1 for i, (m, f) in loose.items()]
+    given += [f(x, at(s)) for f in ALWAYS for s in (now, now2)]
+    if any(i in odd and f(x, at(start), m) != 0 for i, (m, f) in loose.items()):
+        return None                                            # read right after the reset
+    if any(f(x, at(s)) != 1 for f in ALWAYS for s in (start, start2)) or any(x.sat([f(x, at(s)) ^ 1] + given) for f in ALWAYS for s in (nxt, nxt2)):
+        return None
+    we = {n.rsplit(".", 1)[0]: p for n, i in a.names["o"].items() for (k, i2, _), p in zip(pts, la) if k == "o" and i2 == i and n.endswith("u_bank.we")}
+    pin = {i: n for n, i in a.names["o"].items()}
+    for (k, i, _), p, q in zip(pts, la, lb):
+        want = [x.XOR(p, q)] + given
+        if k == "l" and i in loose:
+            want.append(loose[i][1](x, at(nxt), loose[i][0]))
+        elif k == "o" and ".u_bank.wdata" in pin[i]:
+            want.append(we[pin[i].rsplit(".", 1)[0]])          # the SRAM looks at its data only when it writes
+        if p != q and x.sat(want) is not None:
+            return None
+    return "unseen"
 
 
 def run(cmd, seconds=900, **kw):
     """A return code; a changed design that runs for ever or eats the memory counts as a failure."""
     def limits():
-        resource.setrlimit(resource.RLIMIT_AS, (6 << 30, 6 << 30))
+        resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
         os.setsid()
     p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=limits, **kw)
     try:
@@ -188,7 +269,7 @@ def run(cmd, seconds=900, **kw):
 
 
 def judge(m, ref):
-    """'same', 'broken' (does not elaborate) or the layer that noticed, or 'survived'."""
+    """'same', 'unseen', 'broken' (does not elaborate), the layer that noticed, or 'survived'."""
     name, _, _, a, b, new = m
     tmp = tempfile.mkdtemp()
     try:
@@ -202,8 +283,9 @@ def judge(m, ref):
         changed = gates(os.path.join(tmp, "m.aag"), src)
         if changed is None:
             return "broken"
-        if same(ref, changed):
-            return "same"
+        equal = compare(ref, changed)
+        if equal:
+            return equal
         if name in ("pg_core.v", "pg_cluster.v", "pg_fifo.v", "pg_bank.v"):
             for start, seeds in ((0, 6), (6, 54), (60, 140)):
                 if run([sys.executable, os.path.join(HERE, "run_cosim.py"), "--seeds", str(seeds), "--start", str(start), "--cycles", "3000",
@@ -222,10 +304,10 @@ def judge(m, ref):
 
 
 def total(rows):
-    count = {v: sum(r["verdict"] == v for r in rows) for v in ("co-simulation", "programs on the chip", "survived", "same", "broken")}
+    count = {v: sum(r["verdict"] == v for r in rows) for v in ("co-simulation", "programs on the chip", "survived", "same", "unseen", "broken")}
     bugs = count["co-simulation"] + count["programs on the chip"] + count["survived"]
     print(f"\n{bugs - count['survived']}/{bugs} bugs noticed ({count['co-simulation']} by the co-simulation, {count['programs on the chip']} by programs on the chip); "
-          f"{count['same']} changes proved to make no difference, {count['broken']} do not compile")
+          f"{count['same'] + count['unseen']} changes proved to make no difference at any pin, {count['broken']} do not compile")
     for r in rows:
         if r["verdict"] == "survived":
             print(f"survived: {r['file']}:{r['line']}: {r['change']}")

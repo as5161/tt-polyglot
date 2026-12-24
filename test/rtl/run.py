@@ -63,7 +63,7 @@ def main(argv):
     t0 = time.time()
     for name, fn, lib in sel:
         t = time.time()
-        c0, g0 = rb.STATS["cycles"], rb.STATS["gate_bad"]
+        c0, g0, m0 = rb.STATS["cycles"], rb.STATS["gate_bad"], rb.STATS["miso_bad"]
         try:
             ok, detail = fn(None) if lib else fn()
         except Exception as e:
@@ -76,6 +76,8 @@ def main(argv):
         bad = rb.STATS["gate_bad"] - g0
         if bad:
             ok = False
+        if rb.STATS["miso_bad"] > m0:
+            ok, detail = False, "MISO is not low between reads"
         g = (" netlist pins equal" if not bad else f" NETLIST DIFFERS on {bad} clocks") if gate else ""
         clocks = rb.STATS["cycles"] - c0
         rows.append(dict(case=name, ok=bool(ok), clocks=clocks, netlist_mismatches=bad if gate else None))

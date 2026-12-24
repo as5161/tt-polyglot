@@ -88,6 +88,8 @@ def total(rows):
     by = {v: [r for r in rows if r["noticed"] == v] for v in ("contracts", "test", "nobody")}
     print(f"\n{n} changes of {len({r['program'] for r in rows})} programs: {len(by['contracts'])} noticed by the contracts before running, "
           f"{len(by['test'])} by the test on the chip, {len(by['nobody'])} by nobody ({100 * (n - len(by['nobody'])) / max(n, 1):.0f} % noticed)")
+    rest = [r for r in rows if r["kind"] != "delay"]
+    print(f"Without the changes that only add a tick: {sum(r['noticed'] != 'nobody' for r in rest)} of {len(rest)} noticed")
     kinds = sorted({r["kind"] for r in rows})
     print("| kind | changes | contracts | test | nobody |\n|---|---|---|---|---|")
     for k in kinds:

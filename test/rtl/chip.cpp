@@ -115,6 +115,8 @@ struct Chip {
   std::vector<uint8_t> trace;
 
   uint64_t gate_bad = 0, gate_first = 0, gate_cycles = 0;
+  int quiet = 0;                       // clocks since CS rose
+  uint64_t miso_bad = 0;               // MISO not low while nobody is reading
 
   explicit Chip(bool with_gate) {
     rtl.reset(new Vrtl(&ctx));
@@ -283,6 +285,8 @@ struct Chip {
     }
     if (tap.on) tap.levels((in >> 16 & 31) << 8 | (in & 0xFF));
     clock(uint8_t(cs << 7 | sck << 6 | mosi << 5 | (in >> 16 & 31)), uint8_t(in));
+    quiet = cs ? quiet + 1 : bitn < 16 ? quiet : 0;                  // high, or still in the 16 bits of address
+    if (quiet > 4 && rtl->uo_out >> 7) miso_bad++;
   }
 
   uint64_t run(uint64_t n, uint32_t em, uint32_t ev, bool stop_change, int stop_frame) {
@@ -406,6 +410,7 @@ uint64_t play_run(Vrtl *m, const char *a, int na, const char *b, int nb, uint64_
   return play(*m, reinterpret_cast<const uint32_t *>(a), na, reinterpret_cast<const uint32_t *>(b), nb, stop);
 }
 uint64_t chip_gate_bad(Chip *c) { return c->gate_bad; }
+uint64_t chip_miso_bad(Chip *c) { return c->miso_bad; }
 uint64_t chip_gate_first(Chip *c) { return c->gate_first; }
 uint64_t chip_gate_cycles(Chip *c) { return c->gate_cycles; }
 }
