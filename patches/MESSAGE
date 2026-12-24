@@ -1,0 +1,1 @@
+test/rtl/host.py: random SPI frames against the register map; campaign: proves when no pin can tell two designs apart
