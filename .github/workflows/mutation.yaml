@@ -1,13 +1,16 @@
 name: mutation
 
-# Every operator, constant, condition and register assignment of the RTL
+# change: every operator, constant, condition and register assignment of the RTL
 # changed, one at a time (test/cosim/campaign.py): proved to make no
 # difference, or noticed by the co-simulation or by a program on the chip.
+# programs: every one-instruction change of the programs (test/rtl/mutants.py):
+# noticed by the program's contracts, by its test, or by nobody.
 on:
   push:
     paths:
       - 'src/**'
       - 'test/cosim/**'
+      - 'test/rtl/mutants.py'
       - '.github/workflows/mutation.yaml'
   workflow_dispatch:
 
@@ -36,8 +39,28 @@ jobs:
           name: mutation-${{ matrix.shard }}
           path: m${{ matrix.shard }}.json
 
+  programs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y verilator sigrok-cli
+      - run: test/rtl/build.sh build/rtl
+      - run: set -o pipefail; python3 test/rtl/mutants.py build/rtl --shard ${{ matrix.shard }}/10 --json p${{ matrix.shard }}.json | tee p${{ matrix.shard }}.txt | tail -20
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: programs-${{ matrix.shard }}
+          path: |
+            p${{ matrix.shard }}.json
+            p${{ matrix.shard }}.txt
+
   sum:
-    needs: change
+    needs: [change, programs]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -47,8 +70,19 @@ jobs:
           pattern: mutation-*
           merge-multiple: true
           path: m
-      - run: python3 test/cosim/campaign.py --sum m/*.json --json mutation.json | tee -a $GITHUB_STEP_SUMMARY
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: programs-*
+          merge-multiple: true
+          path: p
+      - run: |
+          python3 test/cosim/campaign.py --sum m/*.json --json mutation.json | tee -a $GITHUB_STEP_SUMMARY
+          python3 test/rtl/mutants.py --sum p/*.json --json programs.json | tee -a $GITHUB_STEP_SUMMARY
+          cat p/*.txt | grep survived | sort > programs-survived.txt
       - uses: actions/upload-artifact@v7
         with:
           name: mutation
-          path: mutation.json
+          path: |
+            mutation.json
+            programs.json
+            programs-survived.txt

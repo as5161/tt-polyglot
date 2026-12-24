@@ -17,6 +17,7 @@ on:
       - 'test/sigrok/**'
       - 'test/proto/**'
       - 'test/learn/**'
+      - 'fpga/replay/**'
       - '.github/workflows/chip_bench.yaml'
   workflow_run:
     workflows: [gds]
@@ -33,6 +34,10 @@ permissions:
   contents: read
   actions: read
 
+concurrency:
+  group: chip_bench-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   rtl:
     if: github.event_name != 'workflow_run'
@@ -48,6 +53,16 @@ jobs:
         run: set -o pipefail; python3 test/rtl/run.py build/rtl --noise | tee noise.txt
       - name: Random frames through the bit-stuffing protocols
         run: set -o pipefail; python3 test/rtl/fuzz.py build/rtl 300 | tee fuzz.txt
+      - name: Everything that goes into the chip, recorded for the Basys 3, and played on a simulated board (fpga/replay)
+        run: |
+          set -o pipefail
+          python3 fpga/replay/make.py build/replay.bin --invented 100 | tee replay.txt
+          fpga/replay/sim.sh build/board
+          python3 fpga/replay/replay.py build/replay.bin --sim build/board --log board.txt | tail -2
+      - uses: actions/upload-artifact@v7
+        with:
+          name: replay
+          path: build/replay.bin
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -57,6 +72,8 @@ jobs:
             rtl.json
             noise.txt
             fuzz.txt
+            replay.txt
+            board.txt
 
   build:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
