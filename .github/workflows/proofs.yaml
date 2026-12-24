@@ -66,6 +66,8 @@ jobs:
       - run: tools/prove/chip_aig.sh chip.aag && test/rtl/build.sh build/rtl
       - name: Unknown signals, learned, proved and spoken
         run: set -o pipefail; python3 test/learn/run.py build/rtl --aig chip.aag | tee learned.txt
+      - name: Protocols that do not exist, new ones in every run
+        run: set -o pipefail; python3 test/learn/invent.py build/rtl --aig chip.aag --n 300 --seed ${{ github.run_number }}000 | tee -a learned.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:

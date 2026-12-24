@@ -1,0 +1,77 @@
+name: playground
+
+# The site at https://as5161.github.io/tt-polyglot/: the chip's RTL, the prover
+# and the test suite in the browser (playground/), and the layout for the 3D
+# viewer.  Every push builds it and tries it in Chrome; main publishes it.
+on:
+  push:
+    paths:
+      - 'playground/**'
+      - 'src/**'
+      - 'tools/**'
+      - 'programs/**'
+      - 'heldout/**'
+      - 'test/**'
+      - 'docs/programs.md'
+      - '.github/workflows/playground.yaml'
+  workflow_run:                       # the gds workflow publishes its own page: put this one back
+    workflows: [gds]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: playground-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y verilator yosys emscripten libsigrokdecode4
+      - run: playground/build.sh site
+      - name: All tests in the browser's engine
+        run: node playground/prerun.mjs site --all
+      - name: The page in Chrome
+        run: |
+          pip install --break-system-packages playwright
+          python3 playground/check.py site --shots shots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: playground-screenshots
+          path: shots
+      - name: The layout of the latest gds run, for the 3D viewer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list -R ${{ github.repository }} -w gds.yaml -b main -s success -L 1 --json databaseId -q '.[0].databaseId')
+          gh run download $id -R ${{ github.repository }} -n tt_submission -D sub
+          gh run download $id -R ${{ github.repository }} -n gds_render -D render
+          cp sub/tt_submission/*.oas site/tinytapeout.oas
+          cp sub/tt_submission/*.gds site/tinytapeout.gds
+          cp render/*.png site/
+          ls -la site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

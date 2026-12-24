@@ -16,6 +16,7 @@ on:
       - 'test/rtl/**'
       - 'test/sigrok/**'
       - 'test/proto/**'
+      - 'test/learn/**'
       - '.github/workflows/chip_bench.yaml'
   workflow_run:
     workflows: [gds]
@@ -41,7 +42,7 @@ jobs:
       - uses: actions/checkout@v6
       - run: sudo apt-get update && sudo apt-get install -y verilator sigrok-cli
       - run: test/rtl/build.sh build/rtl
-      - name: 100 programs and the held-out ones, judged on the pins
+      - name: The library and the three blind rounds, judged on the pins
         run: set -o pipefail; python3 test/rtl/run.py build/rtl --json rtl.json | tee rtl.txt
       - name: Again with random levels on every unused pin
         run: set -o pipefail; python3 test/rtl/run.py build/rtl --noise | tee noise.txt
@@ -108,3 +109,21 @@ jobs:
           path: |
             gate${{ matrix.shard }}.txt
             gate${{ matrix.shard }}.json
+
+  invented:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: libchip-gate
+          path: build/gate
+      - name: Protocols that do not exist, learned and spoken by the netlist
+        run: set -o pipefail; python3 test/learn/invent.py build/gate --gate --n 24 --seed ${{ github.run_number }}000 | tee invented.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: chip-netlist-invented
+          path: invented.txt
