@@ -332,7 +332,7 @@ def remote(text, log=lambda s: None):
         end = max(end, t + 2000)
     t, out = 2000, r.get("out", [])
     for _, _, h, b in said or []:                                # what every pulse of the chip says
-        if b is None or not out:
+        if b is None or r["why"]:
             continue
         n, at = len(p.runs(b, h)), len(p.heads[h])
         pos = [t]

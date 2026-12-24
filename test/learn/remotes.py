@@ -151,7 +151,8 @@ def learn_one(d, prover, log=lambda s: None):
         b.run(200 * US, record=["uo2"], every=US, drain=False)
         for i, ((words, parts), (_, rest)) in enumerate(zip(say, want)):
             b.push(3, *words)
-            wait = min(rest or REST, REST) * US - sum(x for _, x in parts[::-1][:still(parts[::-1])])
+            wait = min(rest, REST) * US if rest else max(REST * US, p.gap + 1000 * US)        # not before the program is ready
+            wait -= sum(x for _, x in parts[::-1][:still(parts[::-1])])
             if i + 1 < len(say):
                 wait -= sum(x for _, x in say[i + 1][1][:still(say[i + 1][1])])
             else:
