@@ -71,7 +71,7 @@ jobs:
       - run: |
           set -o pipefail
           python3 test/learn/remotes.py --sum remotes[0-9]*.json | tee remotes.txt
-          cat remotes[0-9]*.txt | grep -v " others;" > remotes-all.txt
+          cat remotes[0-9]*.txt | grep -E "^ *[0-9]+/[0-9]+ |^        " | sort -k2 > remotes-all.txt
           python3 -c "import json,glob; json.dump([x for f in sorted(glob.glob('remotes[0-9]*.json')) for x in json.load(open(f))], open('remotes.json', 'w'))"
       - uses: actions/upload-artifact@v7
         with:

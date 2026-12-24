@@ -10,6 +10,7 @@ on:
     paths:
       - 'src/**'
       - 'test/cosim/**'
+      - 'test/rtl/host.py'
       - 'test/rtl/mutants.py'
       - '.github/workflows/mutation.yaml'
   workflow_dispatch:

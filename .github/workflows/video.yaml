@@ -1,6 +1,6 @@
 name: video
 
-# The film (video/): from a run of the RTL, the captures of the board and the
+# The film (video/): from runs of the RTL, the captures of the board and the
 # layout of the latest gds run to polyglot.mp4.
 on:
   push:

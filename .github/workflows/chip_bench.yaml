@@ -4,7 +4,7 @@ name: chip_bench
 # (test/rtl): programs loaded and FIFOs served over the real SPI port at clk/8,
 # the pins judged by sigrok, independent decoders and device models.
 # `rtl` runs the RTL, plain and with random levels on every unused pin, and
-# random traffic (fuzz.py).  `netlist` runs the tapeout netlist of a gds run
+# random traffic (fuzz.py, host.py).  `netlist` runs the tapeout netlist of a gds run
 # beside the RTL and compares every output pin on every clock.
 on:
   push:
@@ -18,6 +18,7 @@ on:
       - 'test/proto/**'
       - 'test/learn/**'
       - 'fpga/replay/**'
+      - 'fpga/basys3/remote.py'
       - '.github/workflows/chip_bench.yaml'
   workflow_run:
     workflows: [gds]
@@ -55,6 +56,8 @@ jobs:
         run: python3 test/rtl/host.py build/rtl --n 20000
       - name: Random frames through the bit-stuffing protocols
         run: set -o pipefail; python3 test/rtl/fuzz.py build/rtl 300 | tee fuzz.txt
+      - name: The board's remote control script, with the RTL for a board and recorded remotes for a hand
+        run: set -o pipefail; python3 fpga/basys3/remote.py --sim build/rtl | tee remote.txt
       - name: Everything that goes into the chip, recorded for the Basys 3, and played on a simulated board (fpga/replay)
         run: |
           set -o pipefail
@@ -75,6 +78,7 @@ jobs:
             noise.txt
             fuzz.txt
             replay.txt
+            remote.txt
             board.txt
 
   build:

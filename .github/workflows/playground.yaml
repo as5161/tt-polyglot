@@ -2,7 +2,7 @@ name: playground
 
 # The site at https://as5161.github.io/tt-polyglot/: the chip's RTL, the prover
 # and the test suite in the browser (playground/), and the layout for the 3D
-# viewer.  Every push builds it and tries it in Chrome; main publishes it.
+# viewer.  Every push builds it and tries it in Chrome.  main publishes it.
 on:
   push:
     paths:
