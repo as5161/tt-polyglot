@@ -1,0 +1,282 @@
+diff --git a/README.md b/README.md
+index 37fcf5d75fb73d28d1fa992a79b5dc4017c80287..be11121cf7fc41483567232f5ba48e2c0429ad49 100644
+--- a/README.md
++++ b/README.md
+@@ -12,7 +12,7 @@ dozen instructions.
+ ### [Run the chip in your browser](https://as5161.github.io/tt-polyglot/)
+ 
+ The page holds the chip's Verilog, compiled to WebAssembly, with its assembler, its timing prover and all 126 tests.
+-Or watch the [two-minute film](https://as5161.github.io/tt-polyglot/polyglot.mp4); everything in it is a recording ([how it is made](video)).
++Let it learn a protocol that you invent there, or your own remote control. Or watch the [two-minute film](https://as5161.github.io/tt-polyglot/polyglot.mp4); everything in it is a recording ([how it is made](video)).
+ 
+ ![An invented protocol, learned by one core while three others work](docs/figures/learned.svg)
+ 
+@@ -31,9 +31,15 @@ covers the layout. All **436 contracts of 126 programs** go through this in abou
+ 
+ ![From a line in a program to the layout](docs/figures/chain.svg)
+ 
+-**2. It learns protocols that do not exist.** The figure above is one of **200 of 200** line codes drawn at random:
++**2. It learns a protocol by listening.** The figure above is one of **200 of 200** line codes drawn at random:
+ heard, learned, proved, spoken and read back by their inventor's receiver, with the other three cores undisturbed on all
+-132 million clocks. Eleven protocols that do exist go the same way, among them a NEC remote, DALI, HDMI-CEC and LIN.
++52 million clocks. Then we gave it the real world. A public collection holds **8,106 recordings of 739 remote controls**, with
++rough times, glitches and repeat codes. The chip's RTL heard each of them once, and said **8,034 (99.1 %)** back with a program
++that had been written and proved a moment before. An infrared library that knows 72 of these protocols by name reads the same
++message from the chip in **4,958 of 5,027**. After one button of a remote, the program can say 93 % of its other buttons; after two,
++97 % ([how](docs/verification.md#remote-controls)).
++
++![Twelve remote controls: what the receiver showed, and what the chip says](docs/figures/remotes.svg)
+ 
+ **3. Somebody else can teach it.** A public random beacon drew **18 protocols** from a published pool of 36. Six authors, AI
+ agents that had the documentation but not the RTL, the tests or the judges, wrote the programs. **All 18 passed on their first
+@@ -60,11 +66,12 @@ run on the RTL** ([round 3](heldout/round3/README.md)). With the two earlier rou
+ | 436 timing contracts hold on the RTL in all four cores; a core cannot disturb another one | SAT on the whole chip, 15 of 15 planted bugs caught ([`tools/prove`](tools/prove)) |
+ | The tapeout netlist is that RTL | 7,627 of 7,627 points proved equal ([`tools/gl/lec`](tools/gl/lec)) |
+ | 126 programs talk to sigrok's decoders and to device models | on the RTL and on the tapeout netlist, through the chip's 24 pins ([`test/rtl`](test/rtl)) |
+-| The tests would notice a bug | every operator, constant and assignment of the RTL changed in turn ([`test/cosim`](test/cosim/campaign.py)) |
++| The tests would notice a bug | every operator, constant and assignment of the RTL changed in turn: 1,093 of 1,093 bugs noticed ([`test/cosim`](test/cosim/campaign.py)) |
+ | It runs on hardware | Basys 3 at 60 MHz: 20 of 20 jobs (14 Dec 2026), logic analyser 20 of 20 captures (16 and 17 Dec 2026) ([`fpga/basys3`](fpga/basys3)) |
+ | It can be made | DRC, LVS and antenna clean; 76.6 MHz at the slow corner, 60 MHz needed; 34,418 cells and 4 SRAMs; 19.7 mW |
+ 
+-Nothing has been fabricated yet, so nothing here is a silicon measurement. [How each of these was done, and what it
++Nothing has been fabricated yet, so nothing here is a silicon measurement. Benches where the chip talks to real parts (flash, keyboard, monitor, CAN, I²C, JTAG)
++are ready in [`fpga/parts`](fpga/parts); so far they have run in simulation. [How each of these was done, and what it
+ found](docs/verification.md).
+ 
+ ## The chip
+@@ -88,6 +95,7 @@ sudo apt install verilator yosys sigrok-cli && pip install python-sat
+ ./pg asm programs/ws2812.pga        # listing and contracts of one program
+ ./pg prove programs/ws2812.pga      # the same contracts on the chip's RTL
+ ./pg invent 20                      # twenty protocols that did not exist a second ago
++./pg hear remote.ir                 # your own remote control, recorded by a Flipper Zero
+ ```
+ 
+ Then [teach it one](docs/programming.md).
+diff --git a/docs/verification-log.md b/docs/verification-log.md
+index aa964f2cf17f6417ef80e79da20577fa4842df1a..655c4f0fa27de1d7da3c9adf59982fd1fe6cafe9 100644
+--- a/docs/verification-log.md
++++ b/docs/verification-log.md
+@@ -476,6 +476,63 @@ model and an IEEE 488.1 listener model, each with a negative control.
+   7/7, with raw logs, `.sr` captures and the bitstream SHA-256 in
+   `fpga/basys3/` ([details](../fpga/basys3/README.md)).
+ 
++## 10. Version 3.5 (24 December 2026)
++
++The RTL and the tapeout netlist are those of v3.4. What is new is what looks at them.
++
++**Changes to the RTL by machine** (`test/cosim/campaign.py`, workflow `mutation`). First complete run (run 51510162609): 1,276 changes, 19 do not
++elaborate, 98 proved to be the same circuit, 1,012 noticed by the co-simulation, 72 by programs on the chip, 75 by nobody. Then:
++
++* a second kind of proof, "unseen": from the reset on, no input can make a pin of the two designs differ. Registers may differ while nothing reads them (the
++  instruction to inject when none is pending, the shift register of the SPI port behind its bit counter, the word that the SRAM of a stopped core shows while
++  the host sends an address); the solver shows that they are not read then. The words in the SRAM are taken to be written through the chip, and CS to be high for the
++  first three clocks after a reset;
++* `test/rtl/host.py`: random SPI frames at the pins against the register map, with resets, cut frames, FIFO bursts, and every index of the pin space;
++* MISO must be low on every clock in which no word is read, in every bench of `test/rtl`;
++* the co-simulation starts a clock divider from the value that the reset left in it, and from a time without division.
++
++Last run (run 51573389240): 1,270 changes, 19 do not elaborate, 158 make no difference at a pin (97 the same circuit, 61 unseen), 1,010 noticed by the co-simulation, 83 at the pins of
++the chip, 0 by nobody. The proof was tested the other way round as well: of 127 changes that a test had noticed, it called none harmless.
++
++**Changes to the programs** (`test/rtl/mutants.py`): 5,220 one-instruction changes of 118 programs, 941 noticed by the contracts, 2,323 by the test on the chip.
++Without those that only add a tick: 1,969 of 2,523. Reading the rest found that `i2c_master` held SCL low for 2.9 us around START, STOP and the
++acknowledge, and that `i2c_target` put data on SDA 17 ns before it released SCL. Both now keep the standard-mode minimum times.
++
++**Remote controls** (`test/learn/remotes.py`, workflow `remotes`, run 51573325547): Flipper-IRDB at commit 677dcea, without its converted files.
++
++```
++8106 recordings of 739 remotes; 8034 learned, proved and sent by the chip (99.1 %), 212.8 billion clocks
++  not:   46  no frame
++  not:   17  no coding fits these frames
++  not:    5  longer than 8 s
++  not:    1  the chip sent something else
++  not:    1  a rest of 11333 us for 11772
++  not:    1  a rest of 12727 us for 13290
++  not:    1  a rest of 18719 us for 18302
++codings: pairs 4104, symbols 2109, nrz 841, biphase 562, steps 343, runs 75; at most 94 words; 33117 contracts
++frames: 24865 heard, 24330 sent
++times: 1040102 compared with the recording; 88.34 % within 5 %, 97.30 % within 10 %, 99.60 % within 20 %
++  all of them within 25 % or 100 us in 7808 recordings; 1169 are not, in the other 226
++IRremoteESP8266 finds one of its protocols in 5027 of the recordings and reads the same from the chip in 4958, the same and the frame after it in 54
++  only from the chip, not from the recording: 134
++  only from the recording: 23
++  72 protocols: NEC 1230, SYMPHONY 387, SAMSUNG36 305, PANASONIC 228, JVC 220 ...
++taught 1 button of a remote: says 6827 of the 7307 others; 549 of 649 remotes complete; the judge reads 4037 of 4069
++taught 2 buttons of a remote: says 7018 of the 7207 others; 601 of 649 remotes complete; the judge reads 4061 of 4088
++taught 3 buttons of a remote: says 7033 of the 7159 others; 616 of 649 remotes complete; the judge reads 4068 of 4095
++```
++
++**Benches with real parts** (`fpga/parts`, workflow `parts`), in simulation: the ESP32's own sketch, compiled for the PC, wired to the RTL, with models of its UART, I2C
++and CAN controllers and JTAG ports; and the parts on the Basys 3 (two makes of SPI flash, keyboard, serial port, digits, monitor). All pass; without any one of the ten wires the test
++that needs it fails. Not run on the board yet.
++
++What the recordings changed in `learn.py`: the first version tried its codings in a fixed order with fixed tolerances and fitted 6,851 of the 8,106 signals (on paper; not all of these
++fits were good ones). Now the description that takes the fewest bits wins, there are two more codings (pulses of up to eight kinds, and a space that grows with a
++number), a frame may come without its header or with another one, and programs for such protocols take the number of the header in the first host word.
++The new learner was checked against 3,000 invented protocols on paper and 200 on the RTL.
++
++**The bench for a real remote** (`fpga/basys3/remote.py`): runs in CI with the RTL for a board and 17 recordings for a hand; the chip hears its own LED.
++
+ ## Open items
+ 
+ - Nothing has been fabricated: every result is simulation, proof, analysis or
+diff --git a/docs/verification.md b/docs/verification.md
+index 9ff0e2a37fa885969d5b14ab2ded074b3c974d35..67ba13e96c905d718be7cfb0bf0be4260ad30c5a 100644
+--- a/docs/verification.md
++++ b/docs/verification.md
+@@ -13,6 +13,7 @@ Three rules shaped this, each learned the hard way:
+ | The contracts of these 126 programs hold on the chip | path check, then SAT on the RTL of the whole chip | `./pg prove` | `proofs` |
+ | The programs speak their protocols | 126 programs through the 24 pins, read from outside | `./pg test` | `chip_bench` |
+ | The chip learns what it has never heard | protocols drawn at random | `./pg invent 100` | `proofs` |
++| ... and real signals, not only clean ones | 8,106 recordings of remote controls | [below](#remote-controls) | `remotes` |
+ | The RTL does what the manual says | clock by clock against the golden model | `python3 test/cosim/run_cosim.py --seeds 200` | `test` |
+ | The tapeout netlist is that RTL | equivalence proof, and both run side by side | `tools/gl/lec/run.sh NETLIST LIBERTY` | `netlist_lec`, `chip_bench`, `gl_lockstep` |
+ | All this would notice a bug | changes made by machine to programs, RTL and netlist | [below](#would-anybody-notice) | `mutation`, `protocols` |
+@@ -61,9 +62,32 @@ Moving from the golden model to the pins is what found most of the late bugs: [t
+ 
+ [`invent.py`](../test/learn/invent.py) draws a line code, sends four frames of it to the chip from outside, and lets the chip learn, prove and speak it
+ while the other three cores work. The inventor's own receiver reads the answer, every time within 10 %, and the other cores' pins are compared with a run in
+-which core 3 sleeps. Seeds 201 to 400: 200 of 200, no difference on 132,206,207 clocks. CI draws 300 new ones on each run, and 24 on the
++which core 3 sleeps. Seeds 201 to 400: 200 of 200, no difference on 51,568,980 clocks. CI draws 300 new ones on each run, and 24 on the
+ netlist. [`run.py`](../test/learn/run.py) does the same with eleven protocols that do exist, judged by sigrok.
+ 
++## Remote controls
++
++[`remotes.py`](../test/learn/remotes.py) takes every raw signal of the [Flipper-IRDB](https://github.com/Lucaslhm/Flipper-IRDB) (CC0): 8,106 different ones,
++from 739 remotes. Each is played to pin `ui3` of the RTL as a receiver module would show it. Core 3 records it, the host learns, the program's contracts are
++proved on the RTL, the program goes into core 3 and says the whole message on `uo2`, repeat codes and pauses included. Every time on that pin is compared with
++the recording. Then an infrared library written by others, IRremoteESP8266, reads the recording and the pin.
++
++| | |
++|---|---|
++| learned, proved and said by the chip | **8,034 of 8,106** (99.1 %) |
++| the program that does it | 94 words at most; 33,117 contracts proved |
++| times on the pin, against the recording | 1,040,102: 88.3 % within 5 %, 97.3 % within 10 %, 99.6 % within 20 % |
++| IRremoteESP8266 knows the message | 5,027 recordings, 72 protocols |
++| and reads the same from the chip | 4,958; in 54 more the same and the next frame; in 15 something else |
++| and reads something only from the chip | 134 recordings; only from the recording 8 |
++| other buttons of the same remote | after one press 6,827 of 7,307 (93.4 %), after two 7,018 of 7,207 (97.4 %) |
++
++What it does not do: 46 recordings have no frame (one pulse or none), 17 fit none of the six codings, five last longer than eight seconds. In three a rest between frames came out 2 to 4 %
++off, and in one the chip sent something else than was heard.
++
++The collection was also the learner's school, so these numbers do not show how it does on remotes that nobody has recorded; the invented protocols are the
++blind test. `./pg hear FILE.ir` does the same with a file of your own.
++
+ ## The netlist is the RTL
+ 
+ [`tools/gl/lec`](../tools/gl/lec) pairs all 2,329 flip-flops of the tapeout netlist with their registers in the RTL and proves the next state of each, its
+@@ -76,9 +100,31 @@ The golden model ([`sim.py`](../tools/polyglot/sim.py)) was written from the ins
+ traffic and pins run on both, with a reset in the middle, and 65 fields are compared on every clock: 3.2 million clocks, no difference.
+ A second implementation of the core in Hardcaml is proved equivalent to the Verilog.
+ 
++The host port has a test of its own, at the pins ([`host.py`](../test/rtl/host.py)): random SPI frames that start anywhere in the register map, frames cut short, bursts
++through a FIFO, resets at any clock of a frame, and a program that reads every index of the pin space. What has to come back is written down from
++[registers.md](registers.md) and [isa.md](isa.md).
++
+ ## Would anybody notice?
+ 
+-EVIDENCE_MUTATION
++A machine changes every operator, constant, condition, choice and assignment of the RTL, one at a time
++([`campaign.py`](../test/cosim/campaign.py)): 1,270 changes.
++
++| | |
++|---|---|
++| do not even elaborate | 19 |
++| make no difference at any pin, ever; this is proved, not assumed | 158 |
++| noticed by the co-simulation with the golden model | 1,010 |
++| noticed only at the pins of the chip | 83 |
++| noticed by nobody | **0** |
++
++The second row is a SAT proof: both designs start in the same state after a reset and no input can ever make a pin differ, though a
++register may, while nobody reads it. The first run left 75 changes that no test had noticed. 63 of them cannot be noticed, which is now proved. The other 12 were
++gaps: the registers that shift a word out to the host, the fraction of a clock divider after a reset, and an index behind the last pin. `host.py` exists because of
++them, the co-simulation starts dividers from their reset value and from no division, and every bench complains if MISO is not low while nobody reads.
++
++The programs are changed as well: every instruction of every program, 5,220 changes. 941 break a contract before the program has run, 2,323
++are noticed by its test on the chip. The others were read by hand; most add a tick where no contract asks for the exact time, and the list is how the I²C fault below was
++found. Planted by hand: 42 of 42 bugs in the RTL noticed, 15 of 15 by the prover, 13 of 13 in the netlist.
+ 
+ ## What the checks found
+ 
+diff --git a/docs/writeup.md b/docs/writeup.md
+index af6e25be439d5ae41681ba856e88a5b0de5f8cb3..ac9d1b9603ba1b5a2c44cf39bc9d8867e4269ca7 100644
+--- a/docs/writeup.md
++++ b/docs/writeup.md
+@@ -67,22 +67,46 @@ If a program can be trusted without a test bench, a computer may write it. So we
+ 
+ ![An invented protocol, learned](figures/learned.svg)
+ 
+-Core 3 records an unknown line: one word for every edge, half a microsecond fine. From four frames the host works out
+-how bits are coded ([`learn.py`](../tools/polyglot/learn.py)): a pulse and a space, an edge in the middle of each bit, one run for each
+-bit, or plain levels. It writes a program with its contracts, has them proved, and loads it into core 3, which
+-takes a tenth of a millisecond through the SPI port. Then core 3 sends data that was in none of the frames.
+-
+-To see whether this is luck, the protocols are **invented**: a random line code, random times, header, length and idle level,
+-with a transmitter and a receiver of their own. 200 of 200 draws were learned, proved and spoken, and read back by the inventor's
+-receiver, while cores 0 to 2 went on with I²C and a UART. Those three cores' pins were compared, clock for clock, with
+-a run in which core 3 did nothing: no difference in 132 million clocks. The tapeout netlist does the same. CI draws new ones
+-every time.
+-
+-It did not start that way. The first 260 draws turned up three real mistakes: the learner took the busier level for
++Core 3 records an unknown line: one word for every edge, half a microsecond fine. From a few frames the host works out
++how bits are coded ([`learn.py`](../tools/polyglot/learn.py)). It has six ways to describe a signal: a pulse and a space for each bit, pulses
++of up to eight kinds, a space that grows with a number, an edge in the middle of each bit, one run for each bit, plain levels;
++each with and without a header. It counts how many bits every description takes, for the times, for the data, and for how far the measured
++times scatter around the ideal ones, and **the shortest description wins**. Then it writes a program with its contracts,
++has them proved, and loads it into core 3, which takes a tenth of a millisecond through the SPI port.
++
++Is this luck? We asked twice.
++
++**Protocols that do not exist.** A random line code, random times, header, length and idle level,
++with a transmitter and a receiver of their own. 200 of 200 draws were learned, proved and spoken with data that was in none of the
++frames, and read back by the inventor's receiver, while cores 0 to 2 went on with I²C and a UART. Those three cores' pins were
++compared, clock for clock, with a run in which core 3 did nothing: no difference in 52 million clocks. The tapeout netlist does the same. CI
++draws new ones every time.
++
++**Remote controls that do.** People with a Flipper Zero have recorded what an infrared receiver shows when they press the buttons of their
++remotes: televisions, air conditioners, a Furby, the tower of a LEGO robot. The public collection has 8,106 raw signals from 739
++remotes, with all that comes through the air: times that wobble by a tenth, glitches, repeat codes, pauses inside a message. We played every one
++to a pin of the RTL, once.
++
++![Twelve remote controls: what the receiver showed, and what the chip says](figures/remotes.svg)
++
++| | |
++|---|---|
++| learned, proved on the RTL and said back by the chip | **8,034 of 8,106** (99.1 %) |
++| times on the pin, compared with the recording | 1.04 million, 97.3 % of them within 10 % |
++| messages that IRremoteESP8266 knows by name | 5,027, in 72 protocols, from NEC to the 35 bytes of a Daikin air conditioner |
++| read by it from the chip as from the recording | **4,958**, and 54 more where it gets further with the chip's cleaner copy |
++| other buttons that the program for one button can say | 93 % after one press, 97 % after two |
++
++The last row is the difference between a protocol and a recording. What the learner cannot do is mostly not a message:
++46 recordings are a single pulse or none.
++
++It did not start that way. The first 260 invented protocols turned up three real mistakes: the learner took the busier level for
+ the idle one; the program it wrote raised the line before the first data word had come from the host, so the first pulse
+-was stretched; and some of its contracts could not see through a counted loop.
++was stretched; and some of its contracts could not see through a counted loop. The remotes turned up more. The first version
++read 85 % of them; from the rest it learned pauses inside a message, frames without their header, repeat codes, and to measure its descriptions
++instead of trying them in a fixed order. So this collection taught the learner; the invented protocols, and the next section, did not.
+ 
+-Limits: these four codings and nothing else. It learns how to say something, not what it means. A protocol with
++Limits: it learns how to say something, not what it means. A protocol with
+ an answer, an address or bit stuffing still needs a person.
+ 
+ ## 3. Somebody else teaches it
+@@ -154,7 +178,7 @@ Each layer is there because the one before it cannot see something. The bugs are
+ | contracts, on paths and then on the RTL | every path, every state | S.BUS running off its end |
+ | programs at the pins, read by sigrok and device models | the world outside | the ten above |
+ | the netlist against the RTL, proved and run | what the tools did to the design | nothing |
+-| every operator and constant of the RTL changed in turn | whether all this would notice | see [verification](verification.md) |
++| every operator, constant and assignment of the RTL changed in turn | whether all this would notice | 12 gaps, most of them in the test of the host port |
+ | a Basys 3 at 60 MHz with a logic analyser | real wires | a UART receiver that took the line, low at power-up, for a start bit |
+ 
+ `./pg check` runs a good part of it in under two minutes. Everything runs in CI.
+@@ -162,5 +186,5 @@ Each layer is there because the one before it cannot see something. The bugs are
+ ## 7. What we do not claim
+ 
+ Nothing has been fabricated, so nothing here was measured on silicon. The device models are ours or sigrok's; of the 126
+-programs, 42 have been on a board and its wires. The learner knows four codings. The authors of round 3 were language models that have read
++programs, 42 have been on a board and its wires. The learner knows six codings. The authors of round 3 were language models that have read
+ about most protocols, as an engineer with a datasheet would have. [How AI was used](ai.md) is a page of its own.
