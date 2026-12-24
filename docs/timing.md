@@ -64,7 +64,7 @@ It is not claimed for `wait ... pin/flag/match` or for fractional dividers.
 
 ## Contracts in the program library
 
-**All 126 programs carry contracts, 432 in all, every one PASS and every one proved on the RTL in all four cores.** Each states
+**All 126 programs carry contracts, 436 in all, every one PASS and every one proved on the RTL in all four cores.** Each states
 the protocol's own timing at 60 MHz (a UART bit of 520 clocks, a 1.5-bit start-to-sample delay, a CAN FD data bit of 30 clocks, the
 1 us E pulse of an HD44780, a 40-tick USB low-speed bit and the 80-tick bit
 after a stuffed one...) as ticks x `.clkdiv`, with the reason in a comment. CI runs every program through
@@ -92,8 +92,8 @@ long wait is 4.1 ms, not 33 ticks; `apa102` holds CLK low for 4 ticks at an LED 
 `PG_TIMING_XCHECK=1 python3 test/sigrok/runner.py` records every core while the 100 library tests run
 (`tools/polyglot/timing_xcheck.py`), in the core's own ticks, so it is exact under
 fractional dividers and the edge-locked divider. Every interval that occurs between a contract's end points, on stall-free stretches and
-outside excluded exits, must be one that the static analysis allows. **239 of the 240** contracts of these programs occur
-(664,756 intervals) and **none disagrees**. As a control, one tick added to every static result makes every contract disagree.
+outside excluded exits, must be one that the static analysis allows. **243 of the 244** contracts of these programs occur
+(668,544 intervals) and **none disagrees**. As a control, one tick added to every static result makes every contract disagree.
 
 ## What this does not prove
 

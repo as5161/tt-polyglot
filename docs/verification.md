@@ -38,7 +38,7 @@ These hold for any program. For a given program the solver then takes each instr
 chip can be about to execute it, it gets through in its tick unless it is one that may wait, stays for its delay, and is followed by
 one of the successors that the path check assumed. Each of these is one clock of induction, so together they hold for ever.
 
-126 programs, 2,957 instructions, 432 contracts, four cores: 42 seconds. For six programs [`wave.py`](../tools/prove/wave.py)
+126 programs, 2,957 instructions, 436 contracts, four cores: 42 seconds. For six programs [`wave.py`](../tools/prove/wave.py)
 goes on to the whole transfer: UART out and in, SPI, WS2812, DShot600 and Manchester are right **for every data word**, not only for those that a
 test sends. To see that the prover is awake, [`plant.py`](../tools/prove/plant.py) puts 15 bugs into the RTL, such as a
 delay that is one tick long, a wrap one word early, or two cores sharing a register write: 15 of 15 are refused.
@@ -73,8 +73,8 @@ functional bugs planted in the netlist it refuses 13. Independently, both ran si
 ## The RTL against the manual
 
 The golden model ([`sim.py`](../tools/polyglot/sim.py)) was written from the instruction set, separately from the RTL. Random programs, configurations, host
-traffic and pins run on both, and about 55 fields are compared on every clock: 2.5 million clocks, no difference. A second implementation of
-the core in Hardcaml is proved equivalent to the Verilog.
+traffic and pins run on both, with a reset in the middle, and 65 fields are compared on every clock: 3.2 million clocks, no difference.
+A second implementation of the core in Hardcaml is proved equivalent to the Verilog.
 
 ## Would anybody notice?
 
@@ -89,10 +89,10 @@ EVIDENCE_MUTATION
 | Words of the old mode left in a FIFO after its depth was switched | review, then a formal property and a planted bug |
 | A read frame cut short could upset the next one | the formal proof of the SPI port |
 | Ten programs that worked on the model and not at the pins | `test/rtl`, its random frames, and the prover |
-| An I²C master too quick around START and STOP: SCL low for 2.9 µs where the standard wants 4.7 | changing the programs and reading what nobody had noticed |
+| An I²C master and a target quicker than the standard allows | changing the programs and reading what nobody had noticed |
 | Two crashes in sigrok's `avr_pdi` decoder | the first blind round |
 
 ## What is still open
 
-No silicon. The board has seen 42 of the 126 programs. The Basys 3 results are for the program versions of 17 December 2026; ten programs have been corrected since.
+No silicon. The board has seen 42 of the 126 programs. The Basys 3 results are for the program versions of 17 December 2026; twelve programs have been corrected since.
 The device models for protocols that sigrok does not know are ours, written from the public descriptions of the protocols.

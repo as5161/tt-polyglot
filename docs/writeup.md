@@ -45,7 +45,7 @@ time, that the jump goes only where it says, that nothing else can hold it up. F
 The RTL of the whole chip, 2,410 registers and 68,216 gates, is given to a SAT solver with one program loaded in one
 core. Everything else is left open: the pins, the host, the FIFOs, what the other three cores are doing and what they did
 before. The solver has to find any state in which some instruction of this program does something other than
-the contract check assumed. If it finds none, the contract holds on the chip, for as long as it runs. All 432 contracts of the 126
+the contract check assumed. If it finds none, the contract holds on the chip, for as long as it runs. All 436 contracts of the 126
 programs go through this in each of the four cores in 42 seconds on one CPU. The rest of the chain is
 more usual: the tapeout netlist is proved equal to that RTL (7,627 of 7,627 points), and static timing says that the
 layout runs at 76.6 MHz in the worst corner where 60 is needed.
@@ -135,8 +135,13 @@ host. Ten programs failed or turned out to be able to:
 The model was right every time. What was wrong was the world around it: a host without delay, inputs without
 synchronisers, memory full of zeros. Now the tests run at the pins, and the model is for a quick look.
 
-Earlier, and for the same reason, a bug that lost a byte on every SPI read survived 1.5 million clocks of random co-simulation: the
-bench entered the chip behind the SPI port.
+**Two more passed every test and broke the standard.** We changed every instruction of every program, one at a time, and read the list
+of changes that no test had noticed. It showed that nobody looked at how fast our I²C was around START, STOP and the
+acknowledge: the master held SCL low for 2.9 µs where the standard wants 4.7, and the target put a bit on SDA 17 ns before it let SCL go, where
+the standard wants 250. sigrok had no objection. Both keep the standard now, their contracts say so, and the tests measure the limits of the standards.
+
+Earlier, a bug that lost a byte on every SPI read survived 1.5 million clocks of random co-simulation: the
+bench entered the chip behind the SPI port, and saw only what it had come to see.
 
 ## 6. How it was checked
 

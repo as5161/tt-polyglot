@@ -12,6 +12,7 @@ dozen instructions.
 ### [Run the chip in your browser](https://as5161.github.io/tt-polyglot/)
 
 The page holds the chip's Verilog, compiled to WebAssembly, with its assembler, its timing prover and all 126 tests.
+Or watch the [two-minute film](https://as5161.github.io/tt-polyglot/polyglot.mp4); everything in it is a recording ([how it is made](video)).
 
 ![An invented protocol, learned by one core while three others work](docs/figures/learned.svg)
 
@@ -26,7 +27,7 @@ under the waves is sigrok's.*
 `.timing exact hi one 4`. The assembler checks that on every path as you type. A SAT solver then shows, on the RTL of the
 whole chip, that each instruction of this program takes the time and the way the check assumed, in any of the four cores,
 whatever the pins, the host and the other cores do. The tapeout netlist is proved equal to that RTL, and static timing
-covers the layout. All **432 contracts of 126 programs** go through this in about a minute.
+covers the layout. All **436 contracts of 126 programs** go through this in about a minute.
 
 ![From a line in a program to the layout](docs/figures/chain.svg)
 
@@ -34,9 +35,9 @@ covers the layout. All **432 contracts of 126 programs** go through this in abou
 heard, learned, proved, spoken and read back by their inventor's receiver, with the other three cores undisturbed on all
 132 million clocks. Eleven protocols that do exist go the same way, among them a NEC remote, DALI, HDMI-CEC and LIN.
 
-**3. Somebody else can teach it.** A public random beacon drew **18 protocols** from a published pool of 36. Six authors who had
-the documentation, but not the RTL, the tests or the judges, wrote one program each. **All 18 passed on their first run on the
-RTL** ([round 3](heldout/round3/README.md)). With the two earlier rounds that is 26 of 26 protocols that nobody prepared for.
+**3. Somebody else can teach it.** A public random beacon drew **18 protocols** from a published pool of 36. Six authors, AI
+agents that had the documentation but not the RTL, the tests or the judges, wrote the programs. **All 18 passed on their first
+run on the RTL** ([round 3](heldout/round3/README.md)). With the two earlier rounds that is 26 of 26 protocols that nobody prepared for.
 
 ## What it speaks
 
@@ -56,7 +57,7 @@ RTL** ([round 3](heldout/round3/README.md)). With the two earlier rounds that is
 | claim | shown by |
 |---|---|
 | An instruction takes `1 + delay` ticks, for every program that can be written | k-induction with the memory left free ([`formal/`](formal)) |
-| 432 timing contracts hold on the RTL in all four cores; a core cannot disturb another one | SAT on the whole chip, 15 of 15 planted bugs caught ([`tools/prove`](tools/prove)) |
+| 436 timing contracts hold on the RTL in all four cores; a core cannot disturb another one | SAT on the whole chip, 15 of 15 planted bugs caught ([`tools/prove`](tools/prove)) |
 | The tapeout netlist is that RTL | 7,627 of 7,627 points proved equal ([`tools/gl/lec`](tools/gl/lec)) |
 | 126 programs talk to sigrok's decoders and to device models | on the RTL and on the tapeout netlist, through the chip's 24 pins ([`test/rtl`](test/rtl)) |
 | The tests would notice a bug | every operator, constant and assignment of the RTL changed in turn ([`test/cosim`](test/cosim/campaign.py)) |
@@ -69,6 +70,10 @@ found](docs/verification.md).
 ## The chip
 
 ![Four cores between the host port and the pins](docs/figures/chip.svg)
+
+![The layout: four SRAMs in the corners and at the bottom, 34,418 cells between them](docs/figures/layout.jpg)
+
+*The layout that goes to the fab, 1.72 x 0.71 mm, drawn from the GDS.*
 
 Each core has its own 256-word SRAM, so no program waits for another. What a program cannot do in time is hardware, in
 every core: line coding with bit stuffing, a CRC with any polynomial, a fractional clock divider that can lock to incoming
@@ -94,7 +99,7 @@ Then [teach it one](docs/programming.md).
 | [docs/writeup.md](docs/writeup.md) | the story: ideas, decisions, what went wrong |
 | [docs/programming.md](docs/programming.md), [isa.md](docs/isa.md), [timing.md](docs/timing.md), [registers.md](docs/registers.md) | teaching it, the instruction set, contracts, the host port |
 | [docs/verification.md](docs/verification.md), [physical.md](docs/physical.md) | how it was checked; how it reached 76.6 MHz |
-| [`src/`](src), [`programs/`](programs), [`tools/`](tools), [`playground/`](playground) | the RTL, the programs, assembler and prover, the web page |
+| [`src/`](src), [`programs/`](programs), [`tools/`](tools), [`playground/`](playground), [`video/`](video) | the RTL, the programs, assembler and prover, the web page, the film |
 | [`test/`](test), [`formal/`](formal), [`heldout/`](heldout), [`fpga/`](fpga), [`hardcaml/`](hardcaml) | tests, proofs, blind rounds, the board, a second implementation in Hardcaml |
 
 Written by Aamir Sohail with Claude (Anthropic) as pair programmer: [how AI was used](docs/ai.md). Apache-2.0.
