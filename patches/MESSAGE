@@ -1,1 +1,1 @@
-Co-simulation: a reset in the middle of every run, line coding on, its state compared; replay: reset inside a frame; campaign: compares reset values, memory limits
+Co-simulation: a reset in the middle of every run, line coding, its state compared; replay: reset inside a frame; campaign: compares reset values, memory limits
