@@ -51,6 +51,8 @@ jobs:
         run: set -o pipefail; python3 test/rtl/run.py build/rtl --json rtl.json | tee rtl.txt
       - name: Again with random levels on every unused pin
         run: set -o pipefail; python3 test/rtl/run.py build/rtl --noise | tee noise.txt
+      - name: Random SPI frames against the register map
+        run: python3 test/rtl/host.py build/rtl --n 20000
       - name: Random frames through the bit-stuffing protocols
         run: set -o pipefail; python3 test/rtl/fuzz.py build/rtl 300 | tee fuzz.txt
       - name: Everything that goes into the chip, recorded for the Basys 3, and played on a simulated board (fpga/replay)
@@ -119,6 +121,8 @@ jobs:
           path: build/gate
       - name: Programs on the netlist, every output pin equal to the RTL's on every clock
         run: set -o pipefail; python3 test/rtl/run.py build/gate --gate --shard ${{ matrix.shard }}/12 --json gate${{ matrix.shard }}.json | tee gate${{ matrix.shard }}.txt
+      - if: matrix.shard == 0
+        run: python3 test/rtl/host.py build/gate --gate
       - uses: actions/upload-artifact@v7
         if: always()
         with:
