@@ -3,7 +3,7 @@ name: remotes
 # Every raw recording of the Flipper-IRDB, made from some 750 real remote
 # controls: played to the RTL of the chip, learned, proved, and sent back by the
 # chip.  Each time is compared with the recording, and an infrared library that
-# knows 120 protocols reads both (test/learn/remotes.py).
+# knows more than 120 protocols reads both (test/learn/remotes.py).
 on:
   push:
     paths:
