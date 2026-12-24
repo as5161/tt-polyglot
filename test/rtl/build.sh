@@ -7,7 +7,7 @@
 # SPDX-License-Identifier: Apache-2.0
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
-src=$here/../../src
+src=${SRC:-$here/../../src}
 out=${1:?usage: build.sh OUTDIR [NETLIST.v CELLS.lib]}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
