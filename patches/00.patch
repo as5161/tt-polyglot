@@ -1,0 +1,126 @@
+diff --git a/docs/registers.md b/docs/registers.md
+index d6d07e4b5152a710b460f19e031fd479b24f2bfa..ad92b53a704f06bf9fa832e342e11a24325128fb 100644
+--- a/docs/registers.md
++++ b/docs/registers.md
+@@ -20,7 +20,8 @@ CS_n low
+ CS_n high
+ ```
+ 
+-`MISO` is always driven, and low while `CS_n` is high and during the header.
++`MISO` is always driven, and low unless a word is being read. A reset clears every
++register at once (only `WRAP_TOP` starts at 127) and leaves the SRAMs as they are.
+ The address auto-increments after every word, **except** at the per-core
+ FIFO registers. Each core owns a 256-word instruction bank (an IHP `256x32` SRAM
+ macro): loading or patching one core never disturbs the others, and a bank
+diff --git a/test/cosim/campaign.py b/test/cosim/campaign.py
+index c92de8d4bd835b41fe0a7a1ffb180d313b022ae8..61a15ec018e6f4e293f82f41bec8a5b12f76eefe 100644
+--- a/test/cosim/campaign.py
++++ b/test/cosim/campaign.py
+@@ -111,7 +111,7 @@ def candidates(name, text):
+ def gates(out, src=None):
+     """A design as Gates, or None if it does not elaborate."""
+     env = dict(os.environ, RESETS=out + ".il", **({"SRC": src} if src else {}))
+-    return None if run([os.path.join(ROOT, "tools", "prove", "chip_aig.sh"), out], env=env) else Gates(out)
++    return None if run([os.path.join(ROOT, "tools", "prove", "chip_aig.sh"), out], 240, env=env) else Gates(out)
+ 
+ 
+ class Gates:
+diff --git a/test/rtl/chip.cpp b/test/rtl/chip.cpp
+index 53669c660584b1e863cf00407c9d5c9057169adf..3604dc4bb00b218df379c26398c3b5938ebca1b2 100644
+--- a/test/rtl/chip.cpp
++++ b/test/rtl/chip.cpp
+@@ -285,7 +285,7 @@ struct Chip {
+     }
+     if (tap.on) tap.levels((in >> 16 & 31) << 8 | (in & 0xFF));
+     clock(uint8_t(cs << 7 | sck << 6 | mosi << 5 | (in >> 16 & 31)), uint8_t(in));
+-    quiet = cs ? quiet + 1 : bitn < 16 ? quiet : 0;                  // high, or still in the 16 bits of address
++    quiet = cs ? quiet + 1 : bitn < 16 || f.tx[0] & 0x80 ? quiet : 0;  // CS high, or an address, or a write
+     if (quiet > 4 && rtl->uo_out >> 7) miso_bad++;
+   }
+ 
+@@ -303,6 +303,16 @@ struct Chip {
+   }
+ 
+   bool busy() const { return st != IDLE || !todo.empty(); }
++
++  // rst_n low for n clocks, whatever is going on, then high for six.  Returns the clocks of the reset
++  // on which an output was not 0 or a uio pin not an input.
++  int reset(int n) {
++    int bad = 0;
++    st = IDLE; cs = true; sck = mosi = false; wait = 0; quiet = 0; todo.clear(); manual_done = true;
++    for (int i = 0; i < n; i++) { clock(0x9F, 0xFF, false); bad += pout != 0 || poe != 0; }
++    for (int i = 0; i < 6; i++) clock(0x9F, 0xFF);
++    return bad;
++  }
+ };
+ 
+ bool Chip::tapped = false;
+@@ -411,6 +421,7 @@ uint64_t play_run(Vrtl *m, const char *a, int na, const char *b, int nb, uint64_
+ }
+ uint64_t chip_gate_bad(Chip *c) { return c->gate_bad; }
+ uint64_t chip_miso_bad(Chip *c) { return c->miso_bad; }
++int chip_reset(Chip *c, int n) { return c->reset(n); }
+ uint64_t chip_gate_first(Chip *c) { return c->gate_first; }
+ uint64_t chip_gate_cycles(Chip *c) { return c->gate_cycles; }
+ }
+diff --git a/test/rtl/host.py b/test/rtl/host.py
+index 9730880309e30f09d1656dc9a9413321f1a4dcc6..71a8d7e41418dc9060ba39c9017ba19bb58412f3 100644
+--- a/test/rtl/host.py
++++ b/test/rtl/host.py
+@@ -4,9 +4,9 @@
+     python3 test/rtl/host.py build/rtl [--gate] [--n 1500]
+ 
+ Random frames at clk/8: bursts of writes and reads that start anywhere in the map, on running and
+-stopped cores, addresses that do not exist, frames cut short after any byte, and FIFO bursts
+-through a core that echoes.  What must come back is kept here in a dictionary, written from the
+-documentation; the golden model takes no part.
++stopped cores, addresses that do not exist, frames cut short after any byte, FIFO bursts
++through a core that echoes, and resets at any clock of a frame.  What must come back is kept here
++in a dictionary, written from the documentation; the golden model takes no part.
+ 
+ SPDX-License-Identifier: Apache-2.0
+ """
+@@ -45,6 +45,13 @@ class Map:
+         self.mem = [[None] * 256 for _ in range(4)]
+         self.on = 0
+ 
++    def after_reset(self):
++        """The SRAMs keep their words; every register is 0, but for the end of the program's loop."""
++        self.on = 0
++        for a in self.r:
++            if a != 0xA5:
++                self.r[a] = 0x7F << 7 if 0x80 <= a < 0xA0 and a & 7 == 1 else 0
++
+     def bank(self, a):
+         return (a >> 8 & 3, a & 0xFF) if a >> 10 == 1 else None
+ 
+@@ -146,6 +153,16 @@ def main(argv):
+             frames += 1
+             for i, g in enumerate(got):
+                 check(f"FIFO word {i} of {whole}", g, 0x800000 | held.pop(0) if held else 0)
++        if r.random() < 0.02:                                    # a reset in the middle of a read
++            f = read_frame(r.choice([0xA5, 0x9D, 0x80 + 8 * r.randrange(4), imem(r.randrange(3)), 0xA3]), 3)
++            rb.LIB.chip_frame(b.c, f, len(f))
++            b.clocks += rb.LIB.chip_run(b.c, r.randrange(1, 700), 0, 0, 0, 0)
++            check("outputs in the reset", rb.LIB.chip_reset(b.c, r.randrange(1, 5)), 0)
++            m.after_reset()
++            held = []
++            send(0x80 + 8 * 3, [b.prog.regs(0)[k] for k in range(5)])
++            send(0xA0, [0xF008])
++            m.r[0x9E] = None
+         if len(wrong) > 10:
+             break
+     b.close()
+diff --git a/test/rtl/rtl_bench.py b/test/rtl/rtl_bench.py
+index b220714e0fda07dacc17b8af53ffe57181e3f3ff..bec8b369e3e9348e1c2be8c9c9e5743670f4487d 100644
+--- a/test/rtl/rtl_bench.py
++++ b/test/rtl/rtl_bench.py
+@@ -40,7 +40,7 @@ def open_lib(path, gate=False):
+             ("chip_queue", None, [p, i, u32]), ("chip_depth", None, [p, i, i]), ("chip_queued", i, [p]),
+             ("chip_busy", i, [p]), ("chip_rx_n", i, [p, i]), ("chip_rx", u32, [p, i, i]), ("chip_stat", u32, [p]),
+             ("chip_pins", u32, [p]), ("chip_pout", u32, [p]), ("chip_poe", u32, [p]), ("chip_trace_n", u64, [p]),
+-            ("chip_trace", None, [p, C.c_char_p, u64, u64]), ("chip_gate_bad", u64, [p]), ("chip_miso_bad", u64, [p]),
++            ("chip_trace", None, [p, C.c_char_p, u64, u64]), ("chip_gate_bad", u64, [p]), ("chip_miso_bad", u64, [p]), ("chip_reset", i, [p, i]),
+             ("chip_gate_first", u64, [p]), ("chip_gate_cycles", u64, [p]), ("chip_lag", None, [p, i]),
+             ("chip_stream", None, [p, i]), ("chip_noise", None, [p, u32]), ("chip_time", u64, [p]), ("chip_clean", u64, [p]), ("chip_fed", u64, [p])]:
+         f = getattr(LIB, name)
