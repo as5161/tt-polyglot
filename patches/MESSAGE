@@ -1,0 +1,1 @@
+Stuffed zeros at word and packet boundaries (usb_fs_tx, ax25_hdlc_tx), seven_seg_mux off the MISO pin, 10BASE-T and USB suites for the new host format

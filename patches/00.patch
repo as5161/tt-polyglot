@@ -1,0 +1,492 @@
+diff --git a/programs/ax25_hdlc_tx.pga b/programs/ax25_hdlc_tx.pga
+index ab4a2a22487f2f180c810adaa30c482342409746..ac14508a3fa3a8fe9b3c5b7d66f788bda4dcb38c 100644
+--- a/programs/ax25_hdlc_tx.pga
++++ b/programs/ax25_hdlc_tx.pga
+@@ -15,15 +15,21 @@
+ .out     uo0 1
+ .set     uo0 1
+ .jmp_pin uo0                     ; reads back the line level (NRZI phase)
+-.shift   out right autopull 8
++.shift   out right 8
+ .crc     0x8408 reflect out      ; CRC-16/X.25
+ .linecode nrzi pol 0 stuff 5
+-.timing after data data 8 8
++.timing exact data data 8 !more|crc   ; 8 ticks a bit: inside a byte ...
++.timing exact data more 7 !cont|crc   ; ... to the next byte ...
++.timing after more data 1 1
++.timing exact data flo 8 !cont|more   ; ... to the FCS ...
++.timing exact flo flo 8 !fhi
++.timing exact flo fhi 8 !flo_c
++.timing exact fhi fhi 8 !last         ; ... and in it
+     set pins, 0                  ; idle, arm the line coder
+ .wrap_target
+ next:
+     pull                         ; 59: header
+-    out x, 1                     ; 60: 1 = flags only (first: autopull is at 8 bits)
++    out x, 1                     ; 60: 1 = flags only
+     out y, 15                    ; 61: byte count - 1, or flag count - 1
+     mov crc, !null               ; 62: FCS preset
+     jmp pin fB                   ; 63: line high?
+@@ -38,8 +44,8 @@ fA:                              ; a flag starting from a low line
+     jmp next                     ; 58
+ fAd:
+     nop             [1]          ; 54-55
+-    set pins, 0     [6]          ; 56-62: bit 7
+-    jmp data                     ; 63
++    set pins, 0     [5]          ; 56-61: bit 7
++    jmp more                     ; 62
+ fAf:
+     nop                          ; 55
+     set pins, 0     [6]          ; 56-62
+@@ -55,16 +61,19 @@ fB:                              ; the same, starting from a high line
+     jmp next
+ fBd:
+     nop             [1]
+-    set pins, 1     [6]
+-    jmp data
++    set pins, 1     [5]
++    jmp more
+ fBf:
+     nop
+     set pins, 1     [6]
+     jmp fB
+-data:
+-    out pins, 1     [4]          ; 0-4: NRZI + zero insertion; autopull per byte
++more:
++    pull                         ; 7: the next byte, before a stuffed 0 that may
++data:                            ;    be due after the last bit of this one
++    out pins, 1     [4]          ; 0-4: NRZI + zero insertion
+     jmp !osre cont               ; 5
+     jmp y-- more                 ; 6: more bytes?
++crc:
+     mov osr, !crc                ; 7: FCS = ~CRC, low byte first
+ flo:
+     out pins, 1     [4]
+@@ -74,6 +83,7 @@ flo:
+ fhi:
+     out pins, 1     [4]
+     jmp !osre fhi_c
++last:
+     mov osr, y                   ; 6: OSR = 0x00FE
+     nop                          ; 7
+     out pins, 1     [4]          ; 0-4: a pending stuffed 0, else flag bit 0
+@@ -94,8 +104,6 @@ cH:
+     nop             [15]
+     set pins, 0     [1]
+     jmp next
+-more:
+-    jmp data                     ; 7
+ cont:
+     jmp data        [1]          ; 6-7
+ flo_c:
+diff --git a/programs/seven_seg_mux.pga b/programs/seven_seg_mux.pga
+index fd520da43d2a2a7e61e373e1fde8831da11dd81b..8ccee39ff62e06e119464c65c45b9606e30ed51c 100644
+--- a/programs/seven_seg_mux.pga
++++ b/programs/seven_seg_mux.pga
+@@ -1,20 +1,21 @@
+ ; Multiplexed 4-digit 7-segment display driver.  Segments a..g, dp on
+-; uo0..uo7 (1 = lit), digit enables on uio0..uio3 (active low, through the
++; uio0..uio7 (1 = lit), digit enables on uo0..uo3 (active low, through the
+ ; digit transistors).  Each digit is lit for exactly 1 ms with all digits
+ ; off for 62.5 us while the segments change (no ghosting): 235 Hz refresh.
+ ; Push two words: digit 1 << 8 | digit 0, digit 3 << 8 | digit 2 (segment
+ ; patterns); the display keeps showing them until the next pair.
+ .program seven_seg_mux
+ .clkdiv 1875                     ; tick = 31.25 us
+-.out     uo0 8
+-.set     uio0 4
++.out     uio0 8
++.set     uo0 4
+ .shift   out right
+ .timing exact d0 d0x 32               ; each digit on for 32 ticks = 1 ms
+ .timing exact d1 d1x 32
+ .timing exact d2 d2x 32
+ .timing exact d3 d3x 32 !load
+-    set pins, 15                 ; all digits off before the pins are driven
+-    set pindirs, 15
++    set pins, 15                 ; all digits off ...
++    mov osr, !null
++    out pindirs, 8               ; ... before the segments are driven
+ .wrap_target
+     jmp txne load
+ show:
+diff --git a/programs/usb_fs_tx.pga b/programs/usb_fs_tx.pga
+index be2f55bd0a6c126ea6db2f5796fa1f40969e5005..c037b289b318dc3fa4ec74fa27a0ac50d333bab8 100644
+--- a/programs/usb_fs_tx.pga
++++ b/programs/usb_fs_tx.pga
+@@ -7,7 +7,8 @@
+ ;   header [2:0] = words to wait for - 1 (all of them, at most 7 words)
+ ;   header [3]   = the packet has an odd number of bytes: the first word
+ ;                  then holds one byte, in its high half
+-;   header [15:4] = words - 1
++;   header [4]   = the packet ends in six ones, so a stuffed bit goes out
++;                  before the EOP
+ ; Up to 16 bytes fit the FIFO.  Then EOP (SE0, SE0, J) and flag 1.
+ .program usb_fs_tx
+ .clkdiv 1
+@@ -17,7 +18,7 @@
+ .shift  out right autopull 16
+ .fifo_join tx
+ .linecode nrzi pol 0 stuff 6 diff
+-    set pins, 1                 ; full-speed idle J (D+ = 1), arm the coder
++    set pins, 1                 ; full-speed idle J: D+ = 1
+ idle:
+     pull                        ; header
+     mov isr, osr
+@@ -32,16 +33,20 @@ cmp:
+ cmp1:
+     jmp x-- cmp
+     out y, 1                    ; odd number of bytes?
+-    out x, 12                   ; words - 1
++    out x, 1                    ; a stuffed bit at the end?
+     pull                        ; first word
++    set pins, 1                 ; still J: arms the coder
+     jmp !y bit
+     out null, 8
+ .wrap_target
+ bit:
+     out pins, 1                 ; 0: NRZI + 6-bit stuffing, differential
+     jmp !osre more              ; 1: bits left in this word?
+-    jmp x-- refill              ; 2: words left?
+-    jmp eop                     ; 3: packet complete
++    jmp txne refill             ; 2: words left?
++    jmp !x eop                  ; 3: packet complete
++    nop                         ; 4
++    out pins, 1     [2]         ; 0..2: the stuffed bit
++    jmp eop                     ; 3
+ more:
+     nop                         ; 2
+ refill:
+@@ -51,6 +56,6 @@ eop:
+     nop                         ; 4: the last bit's 5th tick
+     set pins, 0     [4]         ; SE0
+     set pins, 0     [4]         ; SE0
+-    set pins, 1     [4]         ; J, and re-arm the coder
++    set pins, 1     [4]         ; J
+     flag set 1                  ; packet sent
+     jmp idle
+diff --git a/test/proto/test_eth_10baset.py b/test/proto/test_eth_10baset.py
+index 89a49ebf48d09b7f1cc93997b986414661bfe5dd..72e58b4658c15790cc6abed9f404a6664274999f 100644
+--- a/test/proto/test_eth_10baset.py
++++ b/test/proto/test_eth_10baset.py
+@@ -1,13 +1,9 @@
+-"""10BASE-T Ethernet (IEEE 802.3) 10 Mbit/s TX + hardware CRC-32 verification (Roadmap #8).
++"""10BASE-T Ethernet (IEEE 802.3), 10 Mbit/s: programs/eth_10baset_tx.pga
++against an independent Manchester decoder and zlib's CRC-32.
+ 
+-Independent IEEE 802.3 Manchester decoder & zlib.crc32 FCS checker at 60 MHz:
+-  1. Transmits a complete 60-byte Ethernet II + IPv4 + ICMP Echo Request (ping)
+-     frame (64 bytes on wire with 4-byte hardware CRC-32 FCS).
+-  2. Verifies exact 6-cycle/bit (10.000 Mbit/s) differential IEEE 802.3 Manchester
+-     encoding, 7-byte 0x55 preamble + 0xD5 SFD, byte-exact frame payload, and
+-     hardware-computed CRC-32 matching Python's zlib.crc32.
+-  3. Kills 4 program mutants (wrong Manchester polarity, wrong CRC poly, missing
+-     CRC init, wrong bit timing).
++The host pushes a frame without preamble, padding or FCS; the wire must carry
++7 x 0x55, 0xD5, the frame padded to 60 bytes and the right CRC-32, at exactly
++6 clocks a bit.  Program mutants must all be caught.
+ 
+     python3 test/proto/test_eth_10baset.py
+ 
+@@ -66,6 +62,14 @@ def decode_10baset(samples):
+     return (body, got_fcs), "ok"
+ 
+ 
++def host_words(frame):
++    """What the host pushes for a frame of 14 to 59 bytes: the chip adds the
++    preamble, the zero padding to 60 bytes and the CRC-32."""
++    f = bytes(frame)
++    pad = f + b"\0" * (len(f) & 1)
++    return [len(f) * 8 - 1, (60 - len(f)) * 8 - 1] + [pad[i] | pad[i + 1] << 8 for i in range(0, len(pad), 2)]
++
++
+ def run_tx(prog, frame_bytes):
+     m = Cluster(aw=8, nc=1)
+     bus = Bus(m)
+@@ -74,13 +78,10 @@ def run_tx(prog, frame_bytes):
+     for _ in range(10):
+         bus.cyc()
+ 
+-    wire_bytes = bytes([0x55] * 7 + [0xD5]) + bytes(frame_bytes)
+-    if len(wire_bytes) & 1:
+-        wire_bytes += b"\x00"
+-    q = [len(frame_bytes) * 8 - 1] + [wire_bytes[i] | (wire_bytes[i + 1] << 8) for i in range(0, len(wire_bytes), 2)]
++    q = host_words(frame_bytes)
+     samples = []
+     bus.cyc(1, 0, 0xA2, 0)
+-    for _ in range(len(q) * 120 + 200):
++    for _ in range(72 * 48 + 1500):
+         if q and not m.cores[0].tx.full:
+             bus.cyc(1, 0, 0x80 + 5, q.pop(0))
+         else:
+@@ -105,28 +106,31 @@ def main():
+     src = open(path, encoding="utf-8").read()
+     prog = load_file(path)
+ 
+-    # 60-byte Ethernet II + IPv4 + ICMP Echo Request (ping) frame
++    # Ethernet II + IPv4 + ICMP echo request with 6 bytes of payload: 48 bytes,
++    # padded to 60 on the chip
+     eth_hdr = bytes.fromhex("ffffffffffff 02005e005301 0800")
+-    ip_hdr = bytes.fromhex("4500 002e 1234 0000 40 01 0000 c0a80102 c0a80101")
+-    icmp_echo = bytes.fromhex("0800 f7ff 0001 0001") + b"POLYGLOT-10BASET-PING!"
+-    ping_frame = (eth_hdr + ip_hdr + icmp_echo).ljust(60, b"\x00")
+-
+-    (dec, msg), done = run_tx(prog, ping_frame)
+-    ok = done and dec is not None and dec[0] == ping_frame
+-    check("10BASE-T 10 Mbit/s ICMP ping frame + hardware CRC-32 FCS",
+-          ok, f"{len(ping_frame)+4}B on wire, fcs=0x{dec[1]:08x}" if ok else msg)
++    ip_hdr = bytes.fromhex("4500 0022 1234 0000 40 01 0000 c0a80102 c0a80101")
++    icmp_echo = bytes.fromhex("0800 f7ff 0001 0001") + b"PG-10B"
++    ping = eth_hdr + ip_hdr + icmp_echo
++    for frame in (ping, ping[:47], eth_hdr, ping + b"\xff" * 11):
++        (dec, msg), done = run_tx(prog, frame)
++        ok = done and dec is not None and dec[0] == frame.ljust(60, b"\0")
++        check(f"{len(frame)} bytes from the host: a legal 64-byte frame on the wire",
++              ok, f"FCS 0x{dec[1]:08x}" if ok else msg)
+ 
+-    # 4 program mutants
+     mutants = [
+-        ("wrong Manchester polarity (Thomas instead of IEEE 802.3)", src.replace("ieee", "thomas")),
+-        ("wrong CRC-32 polynomial", src.replace("0xEDB88320", "0xEDB88321")),
+-        ("missing CRC-32 init (!null)", src.replace("mov crc, !null", "nop")),
+-        ("wrong bit timing (7 ticks/bit)", src.replace("out pins, 1     [2]", "out pins, 1     [3]", 1)),
++        ("wrong Manchester polarity (Thomas instead of IEEE 802.3)", "ieee", "thomas"),
++        ("wrong CRC-32 polynomial", "0xEDB88320", "0xEDB88321"),
++        ("CRC-32 starts at 0", "mov crc, !null", "mov crc, null"),
++        ("wrong bit timing (7 ticks/bit)", "mov y, isr      [1]", "mov y, isr      [2]"),
++        ("padding of ones", "mov osr, null ", "mov osr, !null "),
++        ("no 1 1 at the end of the start delimiter", "set pins, 1     [2]         ; ... 1 1", "set pins, 1     [5]         ; ... 1 1"),
+     ]
+-    for mname, msrc in mutants:
+-        mp = assemble(msrc, "m_eth")
+-        (mdec, _), mdone = run_tx(mp, ping_frame)
+-        check(f"Mutant killed: {mname}", not (mdone and mdec is not None and mdec[0] == ping_frame))
++    for mname, a, c in mutants:
++        assert a in src, a
++        mp = assemble(src.replace(a, c), "m_eth")
++        (mdec, _), mdone = run_tx(mp, ping)
++        check(f"Mutant killed: {mname}", not (mdone and mdec is not None and mdec[0] == ping.ljust(60, b"\0")))
+ 
+     print("eth_10baset:", "all passed" if not fails else f"{fails} failed")
+     return 1 if fails else 0
+diff --git a/test/proto/test_usb_fs_enum.py b/test/proto/test_usb_fs_enum.py
+index 36893548412f280380d35a1436d98d21389e2ec7..b59e27e6f4ff2759a33eabdc9246a0a94708b23b 100644
+--- a/test/proto/test_usb_fs_enum.py
++++ b/test/proto/test_usb_fs_enum.py
+@@ -26,6 +26,7 @@ from polyglot.run import Bus, load  # noqa: E402
+ from polyglot.sim import Cluster  # noqa: E402
+ 
+ B = 5           # 5 cycles/bit at 60 MHz = 12.0 Mbit/s (USB 1.1 Full-Speed)
++HOST = 100      # the host delivers a word every so many clocks: slower than the wire (80)
+ UI0, UI1 = 16, 17   # RX D+, D-
+ UO4, UO5 = 12, 13   # TX D+, D-
+ J_FS, K_FS, SE0 = 1, 2, 0  # Full-Speed: J=(D+=1,D-=0), K=(D+=0,D-=1)
+@@ -137,6 +138,33 @@ def decode_fs(samples):
+     return out[1:], eop_ok
+ 
+ 
++def stuffed_end(pkt):
++    """1 if six ones end the packet: the stuffed zero then comes before the EOP."""
++    ones = 0
++    for b in [0x80] + list(pkt):
++        for i in range(8):
++            ones = 0 if ones == 6 or not (b >> i) & 1 else ones + 1
++            ones = 1 if ones == 0 and (b >> i) & 1 else ones
++    return int(ones == 6)
++
++
++def host_words(pkt):
++    """What the host pushes for a packet (PID to CRC): header, then SYNC and
++    the packet, two bytes a word."""
++    raw = [0x80] + list(pkt)
++    odd = len(raw) & 1
++    if odd:
++        raw = [0] + raw
++    w = [raw[i] | raw[i + 1] << 8 for i in range(0, len(raw), 2)]
++    return [min(len(w), 7) - 1 | odd << 3 | stuffed_end(pkt) << 4] + w
++
++
++def unpack(words, n=None):
++    """Bytes from the receiver's 16-bit words; an odd last byte comes as 0x00BB."""
++    b = [x for w in words for x in (w & 0xFF, w >> 8)]
++    return b[:-1] if (n is not None and n & 1) else b
++
++
+ def run_loopback(p_tx, p_rx, pkt_list):
+     m = Cluster(aw=8)
+     bus = Bus(m)
+@@ -155,19 +183,19 @@ def run_loopback(p_tx, p_rx, pkt_list):
+ 
+     res = []
+     for pkt in pkt_list:
+-        q = [0x80] + list(pkt)
++        q = host_words(pkt)
+         rx = []
+         bus.cyc(1, 0, 0xA2, 0)
+-        for _ in range(len(q) * 10 * B + 12 * B):
++        for t in range((len(pkt) + 1) * 10 * B + 32 * B + HOST * len(q)):
+             wire()
+-            if q and not m.cores[0].tx.full:
++            if q and t % HOST == 0 and not m.cores[0].tx.full:
+                 bus.cyc(1, 0, 0x80 + 5, q.pop(0))
+             elif not m.cores[1].rx.empty:
+-                rx.append(bus.cyc(0, 1, 0x80 + 8 + 5) & 0xFF)
++                rx.append(bus.cyc(0, 1, 0x80 + 8 + 5) & 0xFFFF)
+             else:
+                 bus.cyc()
+         fl = bus.cyc(0, 1, 0xA2) & 0xFF
+-        res.append((rx, bool(fl & 2), bool(fl & 4)))
++        res.append((unpack(rx, len(pkt)), bool(fl & 2), bool(fl & 4)))
+     return res
+ 
+ 
+@@ -191,24 +219,24 @@ class UsbFsHarness:
+             self.bus.pins = sym << UI0
+             for _ in range(B):
+                 if not self.m.cores[1].rx.empty:
+-                    rx.append(self.bus.cyc(0, 1, 0x80 + 8 + 5) & 0xFF)
++                    rx.append(self.bus.cyc(0, 1, 0x80 + 8 + 5) & 0xFFFF)
+                 else:
+                     self.bus.cyc()
+         self.bus.pins = J_FS << UI0
+-        for _ in range(B * 3):
++        for _ in range(B * 5):
+             if not self.m.cores[1].rx.empty:
+-                rx.append(self.bus.cyc(0, 1, 0x80 + 8 + 5) & 0xFF)
++                rx.append(self.bus.cyc(0, 1, 0x80 + 8 + 5) & 0xFFFF)
+             else:
+                 self.bus.cyc()
+         fl = self.bus.cyc(0, 1, 0xA2) & 0xFF
+-        return rx, bool(fl & 4)
++        return unpack(rx, len(pkt_bytes)), bool(fl & 4)
+ 
+     def dev_send(self, pkt_bytes):
+-        q = [0x80] + list(pkt_bytes)
++        q = host_words(pkt_bytes)
+         samples = []
+         self.bus.cyc(1, 0, 0xA2, 0)
+-        for _ in range(len(q) * 10 * B + 12 * B):
+-            if q and not self.m.cores[0].tx.full:
++        for t in range((len(pkt_bytes) + 1) * 10 * B + 32 * B + HOST * len(q)):
++            if q and t % HOST == 0 and not self.m.cores[0].tx.full:
+                 self.bus.cyc(1, 0, 0x80 + 5, q.pop(0))
+             else:
+                 self.bus.cyc()
+@@ -345,6 +373,8 @@ def main():
+     mutants = [
+         ("TX wrong bit timing (6 ticks/bit)",
+          tx_src.replace("nop             [1]", "nop             [2]"), rx_src),
++        ("TX starts before the packet is in the FIFO",
++         tx_src.replace("jmp level ", "jmp cmp1 "), rx_src),
+         ("TX bit-stuffing disabled",
+          tx_src.replace("stuff 6", "stuff 0"), rx_src),
+         ("TX NRZ instead of NRZI",
+diff --git a/test/rtl/rtl_bench.py b/test/rtl/rtl_bench.py
+index 559c2e111ae5691e7f4ad10168a7ef00848e3f39..c96bf79715fc0afea247909d2d3af51d3baa4f73 100644
+--- a/test/rtl/rtl_bench.py
++++ b/test/rtl/rtl_bench.py
+@@ -135,6 +135,15 @@ class ChipBench(bench.Bench):
+             if frame and LIB.chip_frame_done(self.c):
+                 return
+ 
++    def _early(self):
++        """Levels the outside world drives before the cores start (timed stimuli only)."""
++        em = ev = 0
++        if hasattr(self.stim, "next_change"):
++            for p, b in self.stim(self.t).items():
++                em |= 1 << p
++                ev |= (b & 1) << p
++        return em, ev
++
+     def _frame(self, data, ops=1):
+         """One SPI frame, start to end.  Before the cores start, time counts
+         one clock per host operation (as on the model), so stimuli given at
+@@ -144,7 +153,7 @@ class ChipBench(bench.Bench):
+             self._adv(1 << 40, frame=True)
+         else:
+             while not LIB.chip_frame_done(self.c):
+-                self.clocks += LIB.chip_run(self.c, 1 << 40, 0, 0, 0, 1)
++                self.clocks += LIB.chip_run(self.c, 1 << 40, *self._early(), 0, 1)
+             self.t += ops
+             self.m.pout, self.m.poe = LIB.chip_pout(self.c), LIB.chip_poe(self.c)
+             self.pins = LIB.chip_pins(self.c)
+@@ -219,7 +228,7 @@ class ChipBench(bench.Bench):
+         m = self.mask
+         f = host.write_frame(0xA0, [m | (m << 4) | (m << 8)])
+         LIB.chip_frame(self.c, f, len(f))
+-        self.clocks += LIB.chip_run(self.c, 1 << 40, 0, 0, 0, 2)     # up to the last bit: the cores start now
++        self.clocks += LIB.chip_run(self.c, 1 << 40, *self._early(), 0, 2)     # up to the last bit: the cores start now
+         self.t += 1
+         self.m.pout, self.m.poe = LIB.chip_pout(self.c), LIB.chip_poe(self.c)
+         self._started = True
+diff --git a/test/sigrok/cases_b.py b/test/sigrok/cases_b.py
+index eb385fff13788c1e16936716a85c29caf62197d4..d4381421506bc40f552edfe14ddbcfcd71796945 100644
+--- a/test/sigrok/cases_b.py
++++ b/test/sigrok/cases_b.py
+@@ -549,7 +549,7 @@ def hdlc_decode(trace, bit_clk):
+       "AX.25 HDLC: NRZI + zero insertion + FCS in hardware")
+ def _(patch):
+     hdr = ax25_addr("APRS", 0, False) + ax25_addr("N0CALL", 7, True) + [0x03, 0xF0]
+-    f1 = hdr + list(b"Polyglot \xff\xff\x7e test")
++    f1 = hdr + list(b"Polyglot \xff\xff\x7e \xf8\x1f\xf8\xf8\x00 test")      # zeros stuffed inside and between bytes
+     f2 = hdr + list(b"stuff before the flag")
+     for x in range(256):                        # FCS ending in five 1s: stuffed 0 before the flag
+         if crc_x25(f2 + [x]) & 0xF800 == 0xF800:
+@@ -718,13 +718,15 @@ class Watch:
+       "4-digit multiplexed 7-segment display")
+ def _(patch):
+     b = Bench()
+-    w = Watch(b, [f"uo{i}" for i in range(8)] + [f"uio{i}" for i in range(4)])
++    w = Watch(b, [f"uio{i}" for i in range(8)] + [f"uo{i}" for i in range(4)])
+     b.stim = w
+     b.load(0, P + "seven_seg_mux.pga", patch=patch)
+     b.push(0, SEG[2] << 8 | SEG[1], SEG[4] << 8 | SEG[3])
+-    b.run(int(0.012 * 60e6), record=[f"uo{i}" for i in range(7)])
+-    a = ann(b, [(c, f"uo{i}") for i, c in enumerate("ABCDEFG")],
++    b.run(int(0.012 * 60e6), record=[f"uio{i}" for i in range(7)])
++    a = ann(b, [(c, f"uio{i}") for i, c in enumerate("ABCDEFG")],
+             "seven_segment:a=A:b=B:c=C:d=D:e=E:f=F:g=G", "seven_segment")
++    if b.trace[0] & 0x7F == 0x7F:                 # the pull-ups on the bus before the core drives it
++        a = a[1:]
+     shown, ghost = [], 0
+     for (t0, cur), nxt in zip(w.log, w.log[1:] + [(b.t, None)]):
+         seg = sum(v << i for i, v in enumerate(cur[:8]))
+diff --git a/test/sigrok/cases_c.py b/test/sigrok/cases_c.py
+index d33612eace01ec0c8a26d7dc824d827e2fcd3148..70a35bbffdd0db673615114db5521e73a4ec60cf 100644
+--- a/test/sigrok/cases_c.py
++++ b/test/sigrok/cases_c.py
+@@ -563,12 +563,12 @@ def _(patch):
+     frame = ch + [22500 - sum(ch)]
+     b.push(0, *(frame * 2))
+     b.run(int(0.046 * 60e6), record=["uo0"], every=30)
+-    v = [x & 1 for x in b.trace]
++    v = [0] + [x & 1 for x in b.trace]            # the line is low until the core starts
+     r = [i for i in range(1, len(v)) if v[i] and not v[i - 1]]
+     f = [i for i in range(1, len(v)) if not v[i] and v[i - 1]]
+-    gaps = [(y - x) // 2 for x, y in zip(r, r[1:])]
+-    pulses = {(y - x) / 2 for x, y in zip(r, f[1:] if f[0] < r[0] else f)}
+-    ok = gaps[:17] == (frame * 2)[1:18] and pulses == {300.0}
++    gaps = [round((y - x) / 2) for x, y in zip(r, r[1:])]
++    pulses = {(y - x) / 2 for x, y in list(zip(r, f))[1:]}
++    ok = gaps[:17] == (frame * 2)[:17] and pulses == {300.0}
+     return ok, f"channel periods {gaps[:9]} us, pulse {pulses} us"
+ 
+ 
+diff --git a/test/sigrok/cases_e.py b/test/sigrok/cases_e.py
+index c0c59ab2c2a71578df5434ae2a24d19f2b82719b..0c4dc8a8c46ea6dd7847fea7c1dbf611ce827900 100644
+--- a/test/sigrok/cases_e.py
++++ b/test/sigrok/cases_e.py
+@@ -258,10 +258,6 @@ def _(patch):
+ 
+ 
+ def usb_fs_words(pkt):
+-    """Host words for usb_fs_tx: header, then SYNC + packet, 16 bits a word."""
+-    raw = [0x80] + list(pkt)
+-    odd = len(raw) & 1
+-    if odd:
+-        raw = [0] + raw
+-    w = [raw[i] | raw[i + 1] << 8 for i in range(0, len(raw), 2)]
+-    return [min(len(w), 7) - 1 | odd << 3 | (len(w) - 1) << 4] + w
++    """Host words for usb_fs_tx (see the program's header)."""
++    from test_usb_fs_enum import host_words
++    return host_words(pkt)
