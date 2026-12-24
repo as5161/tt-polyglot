@@ -630,7 +630,11 @@ class Cluster:
         # which is the core's fetch register (it holds bank[pc])
         self.banks = [[0] * 256 for _ in range(4)]
         self.dout = [0] * 4
-        self.cores = [Core(aw) for _ in range(nc)]
+        self.reset()
+
+    def reset(self):
+        """rst_n low: every register but the SRAM and its output."""
+        self.cores = [Core(self.aw) for _ in range(self.nc)]
         self.en = 0
         self.flags = 0
         self.timer = 0
@@ -853,5 +857,6 @@ class Cluster:
         s = [self.pout, self.poe, self.flags, self.en]
         for i, c in enumerate(self.cores):
             s += [c.pc, c.x, c.y, c.isr, c.osr, c.crc & 0xFFFFFFFF, c.isr_cnt, c.osr_cnt, c.dly,
-                  c.tx.cnt, c.rx.cnt, c.exec_pend, 0 if c.rx.empty else c.rx.head, self.dout[i]]
+                  c.tx.cnt, c.rx.cnt, c.exec_pend, 0 if c.rx.empty else c.rx.head, self.dout[i],
+                  c.lc_run << 3 | c.lc_err << 2 | c.lc_half << 1 | c.lc_prev]
         return s

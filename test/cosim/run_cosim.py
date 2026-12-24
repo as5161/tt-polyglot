@@ -2,8 +2,9 @@
 """Constrained-random lock-step co-simulation: RTL (iverilog) vs golden ISS.
 
 For every seed: generate a random program image + random configuration +
-random host traffic + random pin activity, run both models for N cycles and
-compare ~50 architectural state fields every single cycle.
+random host traffic + random pin activity + a reset in the middle of it, run
+both models for N cycles and compare 65 architectural state fields every
+single cycle.
 
     python3 run_cosim.py --seeds 200 --cycles 4000
 
@@ -27,7 +28,7 @@ BANK = 0x400  # IMEM of core c: BANK + 0x100 * c + word
 SRC = ["pg_cluster.v", "pg_core.v", "pg_fifo.v", "pg_bank.v"]
 FIELDS = ["hrdata", "pout", "poe", "flags", "en"] + [
     f"c{i}.{n}" for i in range(NC) for n in
-    ("pc", "x", "y", "isr", "osr", "crc", "isr_cnt", "osr_cnt", "dly", "tx_cnt", "rx_cnt", "exec_pend", "rx_head", "ir")]
+    ("pc", "x", "y", "isr", "osr", "crc", "isr_cnt", "osr_cnt", "dly", "tx_cnt", "rx_cnt", "exec_pend", "rx_head", "ir", "line")]
 
 
 WEIGHTS = [14, 6, 12, 12, 8, 12, 5, 12, 8, 2]
@@ -37,6 +38,8 @@ def rand_instr(r, mode, weights=None):
     """Random instruction, biased towards meaningful encodings."""
     if r.random() < 0.03:
         return r.getrandbits(24)                     # anything, incl. reserved ops
+    if mode == "line" and r.random() < 0.6:          # single bits in and out through the line-coding unit
+        return (r.choice([2, 2, 3, 3, 3]) << 20) | r.choice([0, 0, 0, 1, 2]) << 11 | (r.getrandbits(11) & ~0xF) | 1
     op = r.choices(range(10), weights=weights or WEIGHTS)[0]
     if op == 9:
         op = r.randrange(9, 16)
@@ -59,10 +62,10 @@ def gen(seed, cycles):
     r = random.Random(seed)
     stim = []
 
-    def op(hw=0, hr=0, addr=0, data=0, pk=0):
-        stim.append([hw, hr, addr, data, pk])
+    def op(hw=0, hr=0, addr=0, data=0, pk=0, rst=0):
+        stim.append([hw, hr, addr, data, pk, rst])
 
-    mode = r.choice(["fast", "normal", "normal", "side"])
+    mode = r.choice(["fast", "normal", "normal", "side", "line", "line"])
     # per-seed opcode mix: half the seeds focus on a random subset of opcodes
     wts = WEIGHTS if r.random() < 0.5 else [w * r.choice([0, 1, 4, 8]) + (8 if i == 0 else 0)
                                              for i, w in enumerate(WEIGHTS)]
@@ -72,25 +75,41 @@ def gen(seed, cycles):
     for c in range(4):
         for i in range(plen):
             op(1, 0, BANK + 0x100 * c + i, rand_instr(r, mode, wts))
-    for c in range(4):
-        b = 0x80 + 8 * c
-        op(1, 0, b + 0, r.choice([0, 0, 1, 2, 3, r.randrange(8)]) | (r.choice([0, 0, 64, 128, 192, r.randrange(256)]) << 16))
-        wb, wt = sorted([r.randrange(min(plen, 128)), r.randrange(min(plen, 128))])   # 7-bit in-page fields
-        op(1, 0, b + 1, wb | wt << 7 | r.randrange(32) << 14 | r.getrandbits(2) << 19 | r.choice([0, 0, 1, 2, 3]) << 21)
-        op(1, 0, b + 2, r.getrandbits(17) | (r.choice([0, 0, 1, 2]) << 17))
-        pb = lambda: r.choice([r.randrange(32), r.randrange(4), r.randrange(8, 12)])  # noqa: E731
-        ob, sb = pb(), pb()
-        if mode == "side":
-            ob = sb = r.randrange(8)       # force side-set / main-op pin overlap
-        op(1, 0, b + 3, ob | r.randrange(1, 17) << 5 | sb << 10 | r.randrange(1, 9) << 15)
-        op(1, 0, b + 4, pb() | sb << 5 | r.randrange(1, 4) << 10)
-        op(1, 0, b + 6, r.randrange(plen))
-        op(1, 0, 0xA8 + c, r.getrandbits(16))
-    op(1, 0, 0xA7, r.choice([0, 0, r.getrandbits(8)]))
-    op(1, 0, 0xA0, r.randrange(1, 16) | 0xFF0)
+
+    def configure():
+        for c in range(4):
+            b = 0x80 + 8 * c
+            op(1, 0, b + 0, r.choice([0, 0, 1, 2, 3, r.randrange(8)]) | (r.choice([0, 0, 64, 128, 192, r.randrange(256)]) << 16))
+            wb, wt = sorted([r.randrange(min(plen, 128)), r.randrange(min(plen, 128))])   # 7-bit in-page fields
+            op(1, 0, b + 1, wb | wt << 7 | r.randrange(32) << 14 | r.getrandbits(2) << 19 | r.choice([0, 0, 1, 2, 3]) << 21)
+            # some cores use the line-coding unit or the 32-bit CRC
+            lcu = r.getrandbits(5) << 19 if mode == "line" or r.random() < 0.3 else 0
+            op(1, 0, b + 2, r.getrandbits(17) | (r.choice([0, 0, 1, 2]) << 17) | lcu)
+            pb = lambda: r.choice([r.randrange(32), r.randrange(4), r.randrange(8, 12)])  # noqa: E731
+            ob, sb = pb(), pb()
+            if mode == "side":
+                ob = sb = r.randrange(8)       # force side-set / main-op pin overlap
+            op(1, 0, b + 3, ob | r.randrange(1, 17) << 5 | sb << 10 | r.randrange(1, 9) << 15)
+            op(1, 0, b + 4, pb() | sb << 5 | r.randrange(1, 4) << 10 | (r.randrange(8) << 12 if lcu else 0))
+            op(1, 0, b + 6, r.randrange(plen))
+            op(1, 0, 0xA8 + c, r.getrandbits(16))
+            op(1, 0, 0xB8 + c, r.getrandbits(16))
+        op(1, 0, 0xA7, r.choice([0, 0, r.getrandbits(8)]))
+        op(1, 0, 0xA0, r.randrange(1, 16) | 0xFF0)
+    configure()
     rate = r.choice([0.02, 0.05, 0.2])
+    reset = r.randrange(cycles // 3, cycles * 2 // 3)         # then every register holds its reset value again
     while len(stim) < cycles:
-        if r.random() < rate:
+        if reset and len(stim) >= reset:
+            op(rst=1)
+            for a in r.sample(range(0x80, 0xC0), 12):          # read some of them, run on them for a while
+                op(0, 1, a)
+            op(1, 0, 0xA0, 0xF)
+            for _ in range(r.randrange(200)):
+                op()
+            configure()
+            reset = 0
+        elif r.random() < rate:
             k = r.random()
             c = r.randrange(4)
             b = 0x80 + 8 * c
@@ -128,7 +147,7 @@ def gen(seed, cycles):
         else:
             op(0, 0, r.choice([r.randrange(256), r.getrandbits(15)]), r.getrandbits(24),
                int(r.random() < 0.02))
-    del stim[cycles:]      # a two-cycle operation can overshoot by one
+    del stim[cycles:]      # an operation of several cycles can overshoot
     # pin activity: random walk with per-seed toggle rate
     pins = r.getrandbits(32)
     tog = r.choice([0.01, 0.05, 0.3])
@@ -146,8 +165,8 @@ COV = {}
 def run(seed, cycles, workdir, verbose=False):
     stim = gen(seed, cycles)
     with open(os.path.join(workdir, "stim.hex"), "w") as f:
-        for hw, hr, addr, data, pk, pins in stim:
-            v = (pk << 73) | (hw << 72) | (hr << 71) | (addr << 56) | (data << 32) | pins
+        for hw, hr, addr, data, pk, rst, pins in stim:
+            v = (rst << 74) | (pk << 73) | (hw << 72) | (hr << 71) | (addr << 56) | (data << 32) | pins
             f.write(f"{v:019x}\n")
     subprocess.run(["vvp", "-n", os.path.join(workdir, "sim.vvp"), f"+N={cycles}"],
                    cwd=workdir, check=True, stdout=subprocess.DEVNULL)
@@ -159,10 +178,16 @@ def run(seed, cycles, workdir, verbose=False):
     m = Cluster(aw=8)
     for c in m.cores:
         c.cov = COV
-    for cyc, (hw, hr, addr, data, pk, pins) in enumerate(stim):
+    for cyc, (hw, hr, addr, data, pk, rst, pins) in enumerate(stim):
         pcs = [c.pc for c in m.cores]
         irs = list(m.dout)
+        if rst:
+            m.reset()
         rd = m.cycle(hw, hr, addr, data, pins, pk)
+        if rst:                                            # only the SRAM saw this clock
+            m.reset()
+            for c in m.cores:
+                c.cov = COV
         exp = [rd] + m.snapshot()
         got = rtl[cyc]
         for i, (e, g) in enumerate(zip(exp, got)):

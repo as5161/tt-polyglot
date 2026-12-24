@@ -3,6 +3,7 @@
 #   tools/prove/chip_aig.sh OUT.aag
 # The four SRAM banks are cut: their read data become inputs, their address,
 # write enable and write data outputs.  Reset is released (rst_n = 1).  Needs Yosys.
+# RESETS=FILE also writes the registers with their reset values (RTLIL).
 # SPDX-License-Identifier: Apache-2.0
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -28,6 +29,7 @@ read_verilog -sv -lib $tmp/bank.v
 hierarchy -check -top top
 proc
 flatten
+${RESETS:+dump -o $RESETS t:*dff*}
 opt -full
 async2sync
 expose -evert

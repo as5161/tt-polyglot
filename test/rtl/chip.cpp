@@ -32,6 +32,7 @@ struct Tap {
   std::vector<uint32_t> a, b;          // SPI frames; levels of ui[4:0] and uio[7:0]
   uint64_t n = 0;                      // clocks
   uint32_t digest = 0xFFFFFFFF;
+  uint32_t early = 0xFFFFFFFF;         // of the first 16 clocks, the reset; not known to the FPGA
   uint32_t level = 0, held = 0;
   uint64_t idle_from = 12;             // where the last frame ended
   std::vector<uint8_t> last;
@@ -127,7 +128,10 @@ struct Chip {
 
   template <class M> static void edge(M &m, uint8_t ui, uint8_t uio, bool rst_n, Tap *tap = nullptr) {
     m.clk = 0; m.ena = 1; m.rst_n = rst_n; m.ui_in = ui; m.uio_in = uio; m.eval();
-    if (tap && tap->n++ >= 16) tap->digest = Tap::mix(tap->digest, uint32_t(m.uo_out) << 16 | uint32_t(m.uio_out) << 8 | m.uio_oe);
+    if (tap) {
+      uint32_t &d = tap->n++ >= 16 ? tap->digest : tap->early;
+      d = Tap::mix(d, uint32_t(m.uo_out) << 16 | uint32_t(m.uio_out) << 8 | m.uio_oe);
+    }
     m.clk = 1; m.eval();
   }
 
@@ -299,8 +303,8 @@ struct Chip {
 
 bool Chip::tapped = false;
 
-// Play a tap back into a chip, as the FPGA does, and return the digest.
-uint32_t play(Vrtl &m, const uint32_t *a, size_t na, const uint32_t *b, size_t nb) {
+// Play a tap back into a chip, as the FPGA does, and return both digests; stop dead after `stop` clocks, if given.
+uint64_t play(Vrtl &m, const uint32_t *a, size_t na, const uint32_t *b, size_t nb, uint64_t stop) {
   Tap t;
   size_t i = 0;
   std::vector<uint8_t> tx;
@@ -330,8 +334,9 @@ uint32_t play(Vrtl &m, const uint32_t *a, size_t na, const uint32_t *b, size_t n
         }
       }
       Chip::edge(m, uint8_t(cs << 7 | sck << 6 | mosi << 5 | (b[j] >> 8 & 31)), uint8_t(b[j]), t.n >= 6, &t);
+      if (t.n == stop) return uint64_t(t.early) << 32 | t.digest;
     }
-  return t.digest;
+  return uint64_t(t.early) << 32 | t.digest;
 }
 
 double sc_time_stamp() { return 0; }
@@ -397,8 +402,8 @@ void chip_tap_words(Chip *c, int which, char *b) {
 uint32_t chip_tap_digest(Chip *c) { return c->tap.digest; }
 uint64_t chip_tap_clocks(Chip *c) { return c->tap.n; }
 Vrtl *play_new() { static VerilatedContext ctx; return new Vrtl(&ctx); }
-uint32_t play_run(Vrtl *m, const char *a, int na, const char *b, int nb) {
-  return play(*m, reinterpret_cast<const uint32_t *>(a), na, reinterpret_cast<const uint32_t *>(b), nb);
+uint64_t play_run(Vrtl *m, const char *a, int na, const char *b, int nb, uint64_t stop) {
+  return play(*m, reinterpret_cast<const uint32_t *>(a), na, reinterpret_cast<const uint32_t *>(b), nb, stop);
 }
 uint64_t chip_gate_bad(Chip *c) { return c->gate_bad; }
 uint64_t chip_gate_first(Chip *c) { return c->gate_first; }

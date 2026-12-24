@@ -9,9 +9,11 @@ formal properties left out), and N of them are drawn at random.  For each one:
 
   1. Is it a bug at all?  Both designs are turned into gates and a SAT solver
      compares every register's next value, every output and every SRAM pin.  If all are
-     equal for every state and input, the change makes no difference and is not counted.
+     equal for every state and input, and every register has the same value in reset, the
+     change makes no difference and is not counted.
   2. The lock-step co-simulation against the golden model (run_cosim.py).
-  3. If that sees nothing: programs on the whole chip, read from outside (test/rtl).
+  3. If that sees nothing: programs on the whole chip, read from outside (test/rtl),
+     then the same after a reset in the middle of another program (fpga/replay/make.py).
 
 A survivor is a real change of behaviour that no test saw: the list to work on.
 
@@ -21,7 +23,9 @@ import json
 import os
 import random
 import re
+import resource
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -34,6 +38,7 @@ sys.path[:0] = [os.path.join(ROOT, "tools", "prove")]
 FILES = ["pg_core.v", "pg_cluster.v", "pg_fifo.v", "pg_host_spi.v", "pg_bank.v", "project.v"]
 LIBRARY = ["uart", "spi_", "i2c", "can_", "usb_", "modbus", "ps2", "mil1553", "swd", "manchester", "usb_pd", "ax25", "mdio", "sdcard", "servo",
            "stepper", "ws2812", "edge_capture", "wiegand", "quadrature", "tdm", "spdif", "dshot", "lin_", "eth", "jtag", "morse", "seven", "round3"]
+RESET = ["uart_", "spi_", "i2c_", "manchester", "usb_", "can_"]          # programs whose recordings are cut short by a reset
 
 
 def blank(text):
@@ -101,10 +106,23 @@ def candidates(name, text):
 
 
 # ------------------------------------------------------- is it the same chip? --
+def gates(out, src=None):
+    """A design as Gates, or None if it does not elaborate."""
+    env = dict(os.environ, RESETS=out + ".il", **({"SRC": src} if src else {}))
+    return None if run([os.path.join(ROOT, "tools", "prove", "chip_aig.sh"), out], env=env) else Gates(out)
+
+
 class Gates:
-    """An ASCII AIGER file with names."""
+    """An ASCII AIGER file with names, and the reset value of every register."""
 
     def __init__(self, path):
+        with open(path + ".il") as f:
+            self.resets = {}
+            for cell in f.read().split("\n  end\n"):
+                kind, q = re.search(r"cell (\$\w+)", cell), re.search(r"connect \\Q (.*)", cell)
+                if q:
+                    v = re.search(r"\\ARST_VALUE (\S+)", cell)
+                    self.resets[q.group(1)] = (kind.group(1), v and v.group(1))
         self.ands = {}
         with open(path) as f:
             _, _, ni, nl, no, na = f.readline().split()
@@ -114,36 +132,62 @@ class Gates:
             for _ in range(int(na)):
                 a, b, c = f.readline().split()
                 self.ands[int(a) >> 1] = (int(b), int(c))
-            name = {}
+            self.names = {"i": {}, "l": {}, "o": {}}                     # every alias -> index
             for line in f:
                 m = re.match(r"([ilo])(\d+) (.*)$", line)
                 if m:
-                    name[m.group(1), int(m.group(2))] = min(m.group(3).split(), key=lambda s: (len(s), s))
-        self.free = {x >> 1: ("i", name.get(("i", k), k)) for k, x in enumerate(ins)}
-        self.free.update({x[0] >> 1: ("l", name.get(("l", k), k)) for k, x in enumerate(lat)})
-        self.points = {("l", name.get(("l", k), k)): x[1] for k, x in enumerate(lat)}
-        self.points.update({("o", name.get(("o", k), k)): x for k, x in enumerate(outs)})
+                    for alias in m.group(3).split():
+                        if m.group(1) != "o" or re.match(r"(uo_out|uio_out|uio_oe)\[|.*\.u_bank\.", alias):       # the others are wires inside
+                            self.names[m.group(1)][alias] = int(m.group(2))
+        self.var = {"i": [x >> 1 for x in ins], "l": [x[0] >> 1 for x in lat]}
+        self.points = {"l": [x[1] for x in lat], "o": outs}
+
+    def pairs(self, other, kind):
+        """This design's points of a kind and the other's, joined by any name they share; None if one is left over.
+        Only the temporaries of Verilog functions have no name."""
+        mine, theirs = self.names[kind], other.names[kind]
+        out = {k: theirs[alias] for alias, k in mine.items() if alias in theirs}
+        return out if set(out) == set(mine.values()) and sorted(out.values()) == sorted(set(theirs.values())) else None
 
 
 def same(a, b):
     """True if every register, output and SRAM pin of two designs is the same function."""
     from aig import Ctx
-    if a.points.keys() != b.points.keys():
+    if a.resets != b.resets:
         return False
     x = Ctx(a)
-    var = {}
-    envs = []
-    for g in (a, b):
-        envs.append({v: var.setdefault(k, None) or var.__setitem__(k, x.var(k)) or var[k] for v, k in g.free.items()})
-    keys = sorted(a.points, key=str)
-    x.chip = a
-    la = x.load([a.points[k] for k in keys], envs[0])
+    ea, eb = ({v: x.var((side, v)) for k, v in enumerate(g.var["i"]) if k not in set(g.names["i"].values())} for side, g in (("a", a), ("b", b)))
+    pts = []
+    for kind in "ilo":
+        ab = a.pairs(b, kind)
+        if ab is None:
+            return False                                       # a register or a pin has gone: certainly not the same
+        for i, j in ab.items():
+            if kind in a.var:
+                ea[a.var[kind][i]] = eb[b.var[kind][j]] = x.var((kind, i))
+            if kind in a.points:
+                pts.append((a.points[kind][i], b.points[kind][j]))
+    la = x.load([p for p, _ in pts], ea)
     x.chip = b
-    lb = x.load([b.points[k] for k in keys], envs[1])
+    lb = x.load([q for _, q in pts], eb)
     return all(p == q or x.sat([x.XOR(p, q)]) is None for p, q in zip(la, lb))
 
 
-def judge(m, ref, log):
+def run(cmd, seconds=900, **kw):
+    """A return code; a changed design that runs for ever or eats the memory counts as a failure."""
+    def limits():
+        resource.setrlimit(resource.RLIMIT_AS, (6 << 30, 6 << 30))
+        os.setsid()
+    p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=limits, **kw)
+    try:
+        return p.wait(seconds)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        return -1
+
+
+def judge(m, ref):
     """'same', 'broken' (does not elaborate) or the layer that noticed, or 'survived'."""
     name, _, _, a, b, new = m
     tmp = tempfile.mkdtemp()
@@ -155,28 +199,22 @@ def judge(m, ref, log):
             s = f.read()
         with open(p, "w") as f:
             f.write(s[:a] + new + s[b:])
-        env = dict(os.environ, SRC=src)
-        aag = os.path.join(tmp, "m.aag")
-        r = subprocess.run([os.path.join(ROOT, "tools", "prove", "chip_aig.sh"), aag], env=env, capture_output=True, text=True)
-        if r.returncode:
+        changed = gates(os.path.join(tmp, "m.aag"), src)
+        if changed is None:
             return "broken"
-        if same(ref, Gates(aag)):
+        if same(ref, changed):
             return "same"
         if name in ("pg_core.v", "pg_cluster.v", "pg_fifo.v", "pg_bank.v"):
-            for start, seeds in ((0, 6), (6, 54)):
-                r = subprocess.run([sys.executable, os.path.join(HERE, "run_cosim.py"), "--seeds", str(seeds), "--start", str(start), "--cycles", "2000",
-                                    "--src", src, "--work", os.path.join(tmp, "work")], capture_output=True, text=True)
-                if r.returncode:
+            for start, seeds in ((0, 6), (6, 54), (60, 140)):
+                if run([sys.executable, os.path.join(HERE, "run_cosim.py"), "--seeds", str(seeds), "--start", str(start), "--cycles", "3000",
+                        "--src", src, "--work", os.path.join(tmp, "work")], 600):
                     return "co-simulation"
-        r = subprocess.run([os.path.join(ROOT, "test", "rtl", "build.sh"), os.path.join(tmp, "rtl")], env=env, capture_output=True, text=True)
-        if r.returncode:
+        if run([os.path.join(ROOT, "test", "rtl", "build.sh"), os.path.join(tmp, "rtl")], env=dict(os.environ, SRC=src)):
             return "broken"
-        for step in ([["test/rtl/run.py", LIBRARY[k:k + 10]] for k in range(0, len(LIBRARY), 10)] + [["test/rtl/fuzz.py", ["40"]]]):
-            try:
-                r = subprocess.run([sys.executable, os.path.join(ROOT, step[0]), os.path.join(tmp, "rtl"), *step[1]], capture_output=True, text=True, timeout=900)
-            except subprocess.TimeoutExpired:
-                return "programs on the chip"
-            if r.returncode:
+        lib = os.path.join(tmp, "rtl")
+        for step in ([["test/rtl/run.py", lib, *LIBRARY[k:k + 10]] for k in range(0, len(LIBRARY), 10)] + [["test/rtl/fuzz.py", lib, "40"]]
+                     + [["fpga/replay/make.py", os.path.join(tmp, "replay.bin"), "--rtl", lib, "--invented", "0", *RESET]]):
+            if run([sys.executable, os.path.join(ROOT, step[0]), *step[1:]]):
                 return "programs on the chip"
         return "survived"
     finally:
@@ -229,12 +267,11 @@ def main(argv):
             print(f"{m[0]}:{m[1]}: {m[2]}")
         return 0
     tmp = tempfile.mkdtemp()
-    subprocess.run([os.path.join(ROOT, "tools", "prove", "chip_aig.sh"), os.path.join(tmp, "ref.aag")], check=True, capture_output=True)
-    ref = Gates(os.path.join(tmp, "ref.aag"))
+    ref = gates(os.path.join(tmp, "ref.aag"))
     rows, t0 = [], time.time()
     for m in mine:
         t = time.time()
-        v = judge(m, ref, print)
+        v = judge(m, ref)
         rows.append(dict(file=m[0], line=m[1], change=m[2], verdict=v))
         print(f"{v:<22} {m[0]}:{m[1]}: {m[2]}  ({time.time() - t:.0f} s)", flush=True)
     total(rows)
