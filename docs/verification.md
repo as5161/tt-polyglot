@@ -89,6 +89,7 @@ EVIDENCE_MUTATION
 | Words of the old mode left in a FIFO after its depth was switched | review, then a formal property and a planted bug |
 | A read frame cut short could upset the next one | the formal proof of the SPI port |
 | Ten programs that worked on the model and not at the pins | `test/rtl`, its random frames, and the prover |
+| An I²C master too quick around START and STOP: SCL low for 2.9 µs where the standard wants 4.7 | changing the programs and reading what nobody had noticed |
 | Two crashes in sigrok's `avr_pdi` decoder | the first blind round |
 
 ## What is still open

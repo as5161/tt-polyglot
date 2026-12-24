@@ -2,7 +2,8 @@
 ; Supports multi-byte writes, multi-byte reads, repeated START, and
 ; automatic hardware clock stretching (holds SCL low while stalled on TX FIFO).
 ; uio6 = SCL, uio7 = SDA (FPGA same-chip test: jumper uio4<->uio6, uio5<->uio7, pull-ups on the nets).
-; Run at clkdiv 1 (full system clock).
+; Run at clkdiv 1 (full system clock).  SDA changes at least 300 ns after SCL has
+; fallen and 250 ns before the target lets SCL rise, so it suits 100 and 400 kHz.
 .program i2c_target
 .clkdiv 1
 .opendrain
@@ -42,15 +43,15 @@ addr_lo:
     jmp x-- addr_bit side 1
 
     ; Clock-stretch while checking address match
-    mov x, isr      side 0
+    mov x, isr      side 0 [16]
     set y, ADDR_W   side 0
     jmp x!=y chk_rd side 0
 
     ; Address matched WRITE: drive ACK, then receive data bytes
-    set pins, 0     side 0   ; ACK = SDA low
+    set pins, 0     side 0 [15] ; ACK = SDA low
     nop             side 1   ; release SCL
     wait 1 gpio SCL side 1
-    wait 0 gpio SCL side 1
+    wait 0 gpio SCL side 1 [17]
     set pins, 1     side 1   ; release SDA
 
 rx_byte:
@@ -80,11 +81,11 @@ rx_1:
 rx_lo:
     wait 0 gpio SCL side 1
     jmp x-- rx_bit  side 1
-    push noblock    side 0   ; push byte to RX FIFO, hold SCL low for ACK
-    set pins, 0     side 0   ; ACK = SDA low
+    push noblock    side 0 [16] ; push byte to RX FIFO, hold SCL low for ACK
+    set pins, 0     side 0 [15] ; ACK = SDA low
     nop             side 1   ; release SCL
     wait 1 gpio SCL side 1
-    wait 0 gpio SCL side 1
+    wait 0 gpio SCL side 1 [17]
     set pins, 1     side 1   ; release SDA
     jmp rx_byte     side 1
 
@@ -93,26 +94,26 @@ chk_rd:
     jmp x!=y nack   side 0
 
     ; Address matched READ: drive ACK, then transmit bytes from TX FIFO
-    set pins, 0     side 0   ; ACK = SDA low
+    set pins, 0     side 0 [15] ; ACK = SDA low
     nop             side 1   ; release SCL
     wait 1 gpio SCL side 1
-    wait 0 gpio SCL side 1
+    wait 0 gpio SCL side 1 [17]
 tx_byte:
     set pins, 1     side 0   ; release SDA, hold SCL low (clock-stretch)
     pull block      side 0   ; stretch SCL until host provides TX byte
     out null, 8     side 0   ; align low byte to MSB
     set x, 7        side 0   ; 8 bits to send
 tx_bit:
-    out pins, 1     side 0   ; put next bit on SDA while SCL low
+    out pins, 1     side 0 [15] ; put next bit on SDA while SCL low
     nop             side 1   ; release SCL
     wait 1 gpio SCL side 1
-    wait 0 gpio SCL side 1
+    wait 0 gpio SCL side 1 [17]
     jmp x-- tx_bit  side 0
     set pins, 1     side 0   ; release SDA for master's ACK/NACK
     nop             side 1   ; release SCL
     wait 1 gpio SCL side 1
     jmp pin tx_done side 1   ; master NACKed (SDA high) -> expect STOP/ReSTART
-    wait 0 gpio SCL side 1   ; master ACKed -> send next byte
+    wait 0 gpio SCL side 1 [17] ; master ACKed -> send next byte
     jmp tx_byte     side 0
 tx_done:
     wait 0 gpio SCL side 1

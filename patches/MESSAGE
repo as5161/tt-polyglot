@@ -1,1 +1,0 @@
-i2c_master, i2c_target: keep the minimum times of the I2C standard; tests that measure the limits of the standards; every one-instruction change of every program

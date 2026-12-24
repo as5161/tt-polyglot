@@ -24,7 +24,9 @@ import rtl_bench as rb  # noqa: E402
 from polyglot import bench, timing  # noqa: E402
 from polyglot.asm import AsmError, assemble  # noqa: E402
 
-LIMIT = 40              # seconds: a program that hangs has been noticed
+# Protocols with bit stuffing also get random frames, as in fuzz.py.
+FRAMES = {"usb_ls_tx": "usb_ls_tx", "usb_ls_rx": "usb_ls_rx", "usb_fs_tx": "usb_fs_tx", "usb_fs_rx": "usb_fs_rx", "can_tx": "can", "can_rx": "can",
+          "ax25_hdlc_tx": "ax25"}
 
 
 class Slow(Exception):
@@ -44,7 +46,28 @@ def contracts(src):
     return all(r["status"] == "PASS" for r in res)
 
 
-def passes(test, limit=LIMIT):
+def frames(name, path):
+    """40 random frames with the changed program in the place of the library's."""
+    import random
+
+    import fuzz
+    fn = getattr(fuzz, FRAMES[name])
+    load = rb.ChipBench.load
+
+    def run(src):
+        def loading(self, core, prog, origin=0, patch=None):
+            if src and isinstance(prog, str) and os.path.basename(prog) == os.path.basename(path):
+                return load(self, core, prog, origin, lambda _: patch(src) if patch else src)
+            return load(self, core, prog, origin, patch)
+        rb.ChipBench.load = loading
+        try:
+            return (not fn(random.Random(1), 40),)
+        finally:
+            rb.ChipBench.load = load
+    return run
+
+
+def passes(test, limit):
     signal.signal(signal.SIGALRM, alarm)
     signal.alarm(limit)
     try:
@@ -98,7 +121,12 @@ def main(argv):
     from run import module
     todo = []
     for c in runner.load_cases():
-        todo.append((c["name"], os.path.join(ROOT, c["prog"]), lambda src, fn=c["fn"]: fn(lambda _: src) if src else fn(None)))
+        path = os.path.join(ROOT, c["prog"])
+
+        def both(src, fn=c["fn"], more=frames(c["name"], path) if c["name"] in FRAMES else None):
+            ok = fn(lambda _: src) if src else fn(None)
+            return more(src) if ok[0] and more else ok
+        todo.append((c["name"], path, both))
     r3 = module("round3_run", "heldout/round3/run.py")
     tmp = os.path.join(ROOT, "build", f"mutants{shard[0]}")
     os.makedirs(tmp, exist_ok=True)
@@ -120,14 +148,16 @@ def main(argv):
         jobs += [(name, test, src, what, text) for what, text in runner.candidates(src)]
     jobs = [j for i, j in enumerate(jobs) if i % shard[1] == shard[0]]
     print(f"{len(jobs)} changes", flush=True)
-    rows, sound, t0 = [], {}, time.time()
+    rows, sound, limit, t0 = [], {}, {}, time.time()
     for name, test, src, what, text in jobs:
         if name not in sound:
+            t = time.time()
             sound[name] = passes(lambda: test(None), 600)
+            limit[name] = 20 + 4 * int(time.time() - t)              # seconds: a program that hangs has been noticed
             if not sound[name]:
                 print(f"{name}: its test fails without a change", flush=True)
         kind = what.split()[-1]
-        noticed = "contracts" if not contracts(text) else "nobody" if passes(lambda: test(text)) else "test"
+        noticed = "contracts" if not contracts(text) else "nobody" if passes(lambda: test(text), limit[name]) else "test"
         rows.append(dict(program=name, change=what, kind=kind, noticed=noticed))
         if noticed == "nobody":
             print(f"survived: {name} {what}: {text.splitlines()[int(what.split()[1]) - 1].strip()[:90]}", flush=True)
