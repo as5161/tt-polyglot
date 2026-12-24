@@ -1,13 +1,9 @@
-"""10BASE-T Ethernet (IEEE 802.3) 10 Mbit/s TX + hardware CRC-32 verification (Roadmap #8).
+"""10BASE-T Ethernet (IEEE 802.3), 10 Mbit/s: programs/eth_10baset_tx.pga
+against an independent Manchester decoder and zlib's CRC-32.
 
-Independent IEEE 802.3 Manchester decoder & zlib.crc32 FCS checker at 60 MHz:
-  1. Transmits a complete 60-byte Ethernet II + IPv4 + ICMP Echo Request (ping)
-     frame (64 bytes on wire with 4-byte hardware CRC-32 FCS).
-  2. Verifies exact 6-cycle/bit (10.000 Mbit/s) differential IEEE 802.3 Manchester
-     encoding, 7-byte 0x55 preamble + 0xD5 SFD, byte-exact frame payload, and
-     hardware-computed CRC-32 matching Python's zlib.crc32.
-  3. Kills 4 program mutants (wrong Manchester polarity, wrong CRC poly, missing
-     CRC init, wrong bit timing).
+The host pushes a frame without preamble, padding or FCS; the wire must carry
+7 x 0x55, 0xD5, the frame padded to 60 bytes and the right CRC-32, at exactly
+6 clocks a bit.  Program mutants must all be caught.
 
     python3 test/proto/test_eth_10baset.py
 
@@ -66,6 +62,14 @@ def decode_10baset(samples):
     return (body, got_fcs), "ok"
 
 
+def host_words(frame):
+    """What the host pushes for a frame of 14 to 59 bytes: the chip adds the
+    preamble, the zero padding to 60 bytes and the CRC-32."""
+    f = bytes(frame)
+    pad = f + b"\0" * (len(f) & 1)
+    return [len(f) * 8 - 1, (60 - len(f)) * 8 - 1] + [pad[i] | pad[i + 1] << 8 for i in range(0, len(pad), 2)]
+
+
 def run_tx(prog, frame_bytes):
     m = Cluster(aw=8, nc=1)
     bus = Bus(m)
@@ -74,13 +78,10 @@ def run_tx(prog, frame_bytes):
     for _ in range(10):
         bus.cyc()
 
-    wire_bytes = bytes([0x55] * 7 + [0xD5]) + bytes(frame_bytes)
-    if len(wire_bytes) & 1:
-        wire_bytes += b"\x00"
-    q = [len(frame_bytes) * 8 - 1] + [wire_bytes[i] | (wire_bytes[i + 1] << 8) for i in range(0, len(wire_bytes), 2)]
+    q = host_words(frame_bytes)
     samples = []
     bus.cyc(1, 0, 0xA2, 0)
-    for _ in range(len(q) * 120 + 200):
+    for _ in range(72 * 48 + 1500):
         if q and not m.cores[0].tx.full:
             bus.cyc(1, 0, 0x80 + 5, q.pop(0))
         else:
@@ -105,28 +106,31 @@ def main():
     src = open(path, encoding="utf-8").read()
     prog = load_file(path)
 
-    # 60-byte Ethernet II + IPv4 + ICMP Echo Request (ping) frame
+    # Ethernet II + IPv4 + ICMP echo request with 6 bytes of payload: 48 bytes,
+    # padded to 60 on the chip
     eth_hdr = bytes.fromhex("ffffffffffff 02005e005301 0800")
-    ip_hdr = bytes.fromhex("4500 002e 1234 0000 40 01 0000 c0a80102 c0a80101")
-    icmp_echo = bytes.fromhex("0800 f7ff 0001 0001") + b"POLYGLOT-10BASET-PING!"
-    ping_frame = (eth_hdr + ip_hdr + icmp_echo).ljust(60, b"\x00")
+    ip_hdr = bytes.fromhex("4500 0022 1234 0000 40 01 0000 c0a80102 c0a80101")
+    icmp_echo = bytes.fromhex("0800 f7ff 0001 0001") + b"PG-10B"
+    ping = eth_hdr + ip_hdr + icmp_echo
+    for frame in (ping, ping[:47], eth_hdr, ping + b"\xff" * 11):
+        (dec, msg), done = run_tx(prog, frame)
+        ok = done and dec is not None and dec[0] == frame.ljust(60, b"\0")
+        check(f"{len(frame)} bytes from the host: a legal 64-byte frame on the wire",
+              ok, f"FCS 0x{dec[1]:08x}" if ok else msg)
 
-    (dec, msg), done = run_tx(prog, ping_frame)
-    ok = done and dec is not None and dec[0] == ping_frame
-    check("10BASE-T 10 Mbit/s ICMP ping frame + hardware CRC-32 FCS",
-          ok, f"{len(ping_frame)+4}B on wire, fcs=0x{dec[1]:08x}" if ok else msg)
-
-    # 4 program mutants
     mutants = [
-        ("wrong Manchester polarity (Thomas instead of IEEE 802.3)", src.replace("ieee", "thomas")),
-        ("wrong CRC-32 polynomial", src.replace("0xEDB88320", "0xEDB88321")),
-        ("missing CRC-32 init (!null)", src.replace("mov crc, !null", "nop")),
-        ("wrong bit timing (7 ticks/bit)", src.replace("out pins, 1     [2]", "out pins, 1     [3]", 1)),
+        ("wrong Manchester polarity (Thomas instead of IEEE 802.3)", "ieee", "thomas"),
+        ("wrong CRC-32 polynomial", "0xEDB88320", "0xEDB88321"),
+        ("CRC-32 starts at 0", "mov crc, !null", "mov crc, null"),
+        ("wrong bit timing (7 ticks/bit)", "mov y, isr      [1]", "mov y, isr      [2]"),
+        ("padding of ones", "mov osr, null ", "mov osr, !null "),
+        ("no 1 1 at the end of the start delimiter", "set pins, 1     [2]         ; ... 1 1", "set pins, 1     [5]         ; ... 1 1"),
     ]
-    for mname, msrc in mutants:
-        mp = assemble(msrc, "m_eth")
-        (mdec, _), mdone = run_tx(mp, ping_frame)
-        check(f"Mutant killed: {mname}", not (mdone and mdec is not None and mdec[0] == ping_frame))
+    for mname, a, c in mutants:
+        assert a in src, a
+        mp = assemble(src.replace(a, c), "m_eth")
+        (mdec, _), mdone = run_tx(mp, ping)
+        check(f"Mutant killed: {mname}", not (mdone and mdec is not None and mdec[0] == ping.ljust(60, b"\0")))
 
     print("eth_10baset:", "all passed" if not fails else f"{fails} failed")
     return 1 if fails else 0

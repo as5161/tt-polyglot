@@ -1,20 +1,21 @@
 ; Multiplexed 4-digit 7-segment display driver.  Segments a..g, dp on
-; uo0..uo7 (1 = lit), digit enables on uio0..uio3 (active low, through the
+; uio0..uio7 (1 = lit), digit enables on uo0..uo3 (active low, through the
 ; digit transistors).  Each digit is lit for exactly 1 ms with all digits
 ; off for 62.5 us while the segments change (no ghosting): 235 Hz refresh.
 ; Push two words: digit 1 << 8 | digit 0, digit 3 << 8 | digit 2 (segment
 ; patterns); the display keeps showing them until the next pair.
 .program seven_seg_mux
 .clkdiv 1875                     ; tick = 31.25 us
-.out     uo0 8
-.set     uio0 4
+.out     uio0 8
+.set     uo0 4
 .shift   out right
 .timing exact d0 d0x 32               ; each digit on for 32 ticks = 1 ms
 .timing exact d1 d1x 32
 .timing exact d2 d2x 32
 .timing exact d3 d3x 32 !load
-    set pins, 15                 ; all digits off before the pins are driven
-    set pindirs, 15
+    set pins, 15                 ; all digits off ...
+    mov osr, !null
+    out pindirs, 8               ; ... before the segments are driven
 .wrap_target
     jmp txne load
 show:

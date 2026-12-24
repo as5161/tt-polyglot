@@ -15,15 +15,21 @@
 .out     uo0 1
 .set     uo0 1
 .jmp_pin uo0                     ; reads back the line level (NRZI phase)
-.shift   out right autopull 8
+.shift   out right 8
 .crc     0x8408 reflect out      ; CRC-16/X.25
 .linecode nrzi pol 0 stuff 5
-.timing after data data 8 8
+.timing exact data data 8 !more|crc   ; 8 ticks a bit: inside a byte ...
+.timing exact data more 7 !cont|crc   ; ... to the next byte ...
+.timing after more data 1 1
+.timing exact data flo 8 !cont|more   ; ... to the FCS ...
+.timing exact flo flo 8 !fhi
+.timing exact flo fhi 8 !flo_c
+.timing exact fhi fhi 8 !last         ; ... and in it
     set pins, 0                  ; idle, arm the line coder
 .wrap_target
 next:
     pull                         ; 59: header
-    out x, 1                     ; 60: 1 = flags only (first: autopull is at 8 bits)
+    out x, 1                     ; 60: 1 = flags only
     out y, 15                    ; 61: byte count - 1, or flag count - 1
     mov crc, !null               ; 62: FCS preset
     jmp pin fB                   ; 63: line high?
@@ -38,8 +44,8 @@ fA:                              ; a flag starting from a low line
     jmp next                     ; 58
 fAd:
     nop             [1]          ; 54-55
-    set pins, 0     [6]          ; 56-62: bit 7
-    jmp data                     ; 63
+    set pins, 0     [5]          ; 56-61: bit 7
+    jmp more                     ; 62
 fAf:
     nop                          ; 55
     set pins, 0     [6]          ; 56-62
@@ -55,16 +61,19 @@ fB:                              ; the same, starting from a high line
     jmp next
 fBd:
     nop             [1]
-    set pins, 1     [6]
-    jmp data
+    set pins, 1     [5]
+    jmp more
 fBf:
     nop
     set pins, 1     [6]
     jmp fB
-data:
-    out pins, 1     [4]          ; 0-4: NRZI + zero insertion; autopull per byte
+more:
+    pull                         ; 7: the next byte, before a stuffed 0 that may
+data:                            ;    be due after the last bit of this one
+    out pins, 1     [4]          ; 0-4: NRZI + zero insertion
     jmp !osre cont               ; 5
     jmp y-- more                 ; 6: more bytes?
+crc:
     mov osr, !crc                ; 7: FCS = ~CRC, low byte first
 flo:
     out pins, 1     [4]
@@ -74,6 +83,7 @@ flo:
 fhi:
     out pins, 1     [4]
     jmp !osre fhi_c
+last:
     mov osr, y                   ; 6: OSR = 0x00FE
     nop                          ; 7
     out pins, 1     [4]          ; 0-4: a pending stuffed 0, else flag bit 0
@@ -94,8 +104,6 @@ cH:
     nop             [15]
     set pins, 0     [1]
     jmp next
-more:
-    jmp data                     ; 7
 cont:
     jmp data        [1]          ; 6-7
 flo_c:

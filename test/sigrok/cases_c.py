@@ -563,12 +563,12 @@ def _(patch):
     frame = ch + [22500 - sum(ch)]
     b.push(0, *(frame * 2))
     b.run(int(0.046 * 60e6), record=["uo0"], every=30)
-    v = [x & 1 for x in b.trace]
+    v = [0] + [x & 1 for x in b.trace]            # the line is low until the core starts
     r = [i for i in range(1, len(v)) if v[i] and not v[i - 1]]
     f = [i for i in range(1, len(v)) if not v[i] and v[i - 1]]
-    gaps = [(y - x) // 2 for x, y in zip(r, r[1:])]
-    pulses = {(y - x) / 2 for x, y in zip(r, f[1:] if f[0] < r[0] else f)}
-    ok = gaps[:17] == (frame * 2)[1:18] and pulses == {300.0}
+    gaps = [round((y - x) / 2) for x, y in zip(r, r[1:])]
+    pulses = {(y - x) / 2 for x, y in list(zip(r, f))[1:]}
+    ok = gaps[:17] == (frame * 2)[:17] and pulses == {300.0}
     return ok, f"channel periods {gaps[:9]} us, pulse {pulses} us"
 
 

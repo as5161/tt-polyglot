@@ -135,6 +135,15 @@ class ChipBench(bench.Bench):
             if frame and LIB.chip_frame_done(self.c):
                 return
 
+    def _early(self):
+        """Levels the outside world drives before the cores start (timed stimuli only)."""
+        em = ev = 0
+        if hasattr(self.stim, "next_change"):
+            for p, b in self.stim(self.t).items():
+                em |= 1 << p
+                ev |= (b & 1) << p
+        return em, ev
+
     def _frame(self, data, ops=1):
         """One SPI frame, start to end.  Before the cores start, time counts
         one clock per host operation (as on the model), so stimuli given at
@@ -144,7 +153,7 @@ class ChipBench(bench.Bench):
             self._adv(1 << 40, frame=True)
         else:
             while not LIB.chip_frame_done(self.c):
-                self.clocks += LIB.chip_run(self.c, 1 << 40, 0, 0, 0, 1)
+                self.clocks += LIB.chip_run(self.c, 1 << 40, *self._early(), 0, 1)
             self.t += ops
             self.m.pout, self.m.poe = LIB.chip_pout(self.c), LIB.chip_poe(self.c)
             self.pins = LIB.chip_pins(self.c)
@@ -219,7 +228,7 @@ class ChipBench(bench.Bench):
         m = self.mask
         f = host.write_frame(0xA0, [m | (m << 4) | (m << 8)])
         LIB.chip_frame(self.c, f, len(f))
-        self.clocks += LIB.chip_run(self.c, 1 << 40, 0, 0, 0, 2)     # up to the last bit: the cores start now
+        self.clocks += LIB.chip_run(self.c, 1 << 40, *self._early(), 0, 2)     # up to the last bit: the cores start now
         self.t += 1
         self.m.pout, self.m.poe = LIB.chip_pout(self.c), LIB.chip_poe(self.c)
         self._started = True

@@ -549,7 +549,7 @@ def hdlc_decode(trace, bit_clk):
       "AX.25 HDLC: NRZI + zero insertion + FCS in hardware")
 def _(patch):
     hdr = ax25_addr("APRS", 0, False) + ax25_addr("N0CALL", 7, True) + [0x03, 0xF0]
-    f1 = hdr + list(b"Polyglot \xff\xff\x7e test")
+    f1 = hdr + list(b"Polyglot \xff\xff\x7e \xf8\x1f\xf8\xf8\x00 test")      # zeros stuffed inside and between bytes
     f2 = hdr + list(b"stuff before the flag")
     for x in range(256):                        # FCS ending in five 1s: stuffed 0 before the flag
         if crc_x25(f2 + [x]) & 0xF800 == 0xF800:
@@ -718,13 +718,15 @@ class Watch:
       "4-digit multiplexed 7-segment display")
 def _(patch):
     b = Bench()
-    w = Watch(b, [f"uo{i}" for i in range(8)] + [f"uio{i}" for i in range(4)])
+    w = Watch(b, [f"uio{i}" for i in range(8)] + [f"uo{i}" for i in range(4)])
     b.stim = w
     b.load(0, P + "seven_seg_mux.pga", patch=patch)
     b.push(0, SEG[2] << 8 | SEG[1], SEG[4] << 8 | SEG[3])
-    b.run(int(0.012 * 60e6), record=[f"uo{i}" for i in range(7)])
-    a = ann(b, [(c, f"uo{i}") for i, c in enumerate("ABCDEFG")],
+    b.run(int(0.012 * 60e6), record=[f"uio{i}" for i in range(7)])
+    a = ann(b, [(c, f"uio{i}") for i, c in enumerate("ABCDEFG")],
             "seven_segment:a=A:b=B:c=C:d=D:e=E:f=F:g=G", "seven_segment")
+    if b.trace[0] & 0x7F == 0x7F:                 # the pull-ups on the bus before the core drives it
+        a = a[1:]
     shown, ghost = [], 0
     for (t0, cur), nxt in zip(w.log, w.log[1:] + [(b.t, None)]):
         seg = sum(v << i for i, v in enumerate(cur[:8]))

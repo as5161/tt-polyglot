@@ -26,6 +26,7 @@ from polyglot.run import Bus, load  # noqa: E402
 from polyglot.sim import Cluster  # noqa: E402
 
 B = 5           # 5 cycles/bit at 60 MHz = 12.0 Mbit/s (USB 1.1 Full-Speed)
+HOST = 100      # the host delivers a word every so many clocks: slower than the wire (80)
 UI0, UI1 = 16, 17   # RX D+, D-
 UO4, UO5 = 12, 13   # TX D+, D-
 J_FS, K_FS, SE0 = 1, 2, 0  # Full-Speed: J=(D+=1,D-=0), K=(D+=0,D-=1)
@@ -137,6 +138,33 @@ def decode_fs(samples):
     return out[1:], eop_ok
 
 
+def stuffed_end(pkt):
+    """1 if six ones end the packet: the stuffed zero then comes before the EOP."""
+    ones = 0
+    for b in [0x80] + list(pkt):
+        for i in range(8):
+            ones = 0 if ones == 6 or not (b >> i) & 1 else ones + 1
+            ones = 1 if ones == 0 and (b >> i) & 1 else ones
+    return int(ones == 6)
+
+
+def host_words(pkt):
+    """What the host pushes for a packet (PID to CRC): header, then SYNC and
+    the packet, two bytes a word."""
+    raw = [0x80] + list(pkt)
+    odd = len(raw) & 1
+    if odd:
+        raw = [0] + raw
+    w = [raw[i] | raw[i + 1] << 8 for i in range(0, len(raw), 2)]
+    return [min(len(w), 7) - 1 | odd << 3 | stuffed_end(pkt) << 4] + w
+
+
+def unpack(words, n=None):
+    """Bytes from the receiver's 16-bit words; an odd last byte comes as 0x00BB."""
+    b = [x for w in words for x in (w & 0xFF, w >> 8)]
+    return b[:-1] if (n is not None and n & 1) else b
+
+
 def run_loopback(p_tx, p_rx, pkt_list):
     m = Cluster(aw=8)
     bus = Bus(m)
@@ -155,19 +183,19 @@ def run_loopback(p_tx, p_rx, pkt_list):
 
     res = []
     for pkt in pkt_list:
-        q = [0x80] + list(pkt)
+        q = host_words(pkt)
         rx = []
         bus.cyc(1, 0, 0xA2, 0)
-        for _ in range(len(q) * 10 * B + 12 * B):
+        for t in range((len(pkt) + 1) * 10 * B + 32 * B + HOST * len(q)):
             wire()
-            if q and not m.cores[0].tx.full:
+            if q and t % HOST == 0 and not m.cores[0].tx.full:
                 bus.cyc(1, 0, 0x80 + 5, q.pop(0))
             elif not m.cores[1].rx.empty:
-                rx.append(bus.cyc(0, 1, 0x80 + 8 + 5) & 0xFF)
+                rx.append(bus.cyc(0, 1, 0x80 + 8 + 5) & 0xFFFF)
             else:
                 bus.cyc()
         fl = bus.cyc(0, 1, 0xA2) & 0xFF
-        res.append((rx, bool(fl & 2), bool(fl & 4)))
+        res.append((unpack(rx, len(pkt)), bool(fl & 2), bool(fl & 4)))
     return res
 
 
@@ -191,24 +219,24 @@ class UsbFsHarness:
             self.bus.pins = sym << UI0
             for _ in range(B):
                 if not self.m.cores[1].rx.empty:
-                    rx.append(self.bus.cyc(0, 1, 0x80 + 8 + 5) & 0xFF)
+                    rx.append(self.bus.cyc(0, 1, 0x80 + 8 + 5) & 0xFFFF)
                 else:
                     self.bus.cyc()
         self.bus.pins = J_FS << UI0
-        for _ in range(B * 3):
+        for _ in range(B * 5):
             if not self.m.cores[1].rx.empty:
-                rx.append(self.bus.cyc(0, 1, 0x80 + 8 + 5) & 0xFF)
+                rx.append(self.bus.cyc(0, 1, 0x80 + 8 + 5) & 0xFFFF)
             else:
                 self.bus.cyc()
         fl = self.bus.cyc(0, 1, 0xA2) & 0xFF
-        return rx, bool(fl & 4)
+        return unpack(rx, len(pkt_bytes)), bool(fl & 4)
 
     def dev_send(self, pkt_bytes):
-        q = [0x80] + list(pkt_bytes)
+        q = host_words(pkt_bytes)
         samples = []
         self.bus.cyc(1, 0, 0xA2, 0)
-        for _ in range(len(q) * 10 * B + 12 * B):
-            if q and not self.m.cores[0].tx.full:
+        for t in range((len(pkt_bytes) + 1) * 10 * B + 32 * B + HOST * len(q)):
+            if q and t % HOST == 0 and not self.m.cores[0].tx.full:
                 self.bus.cyc(1, 0, 0x80 + 5, q.pop(0))
             else:
                 self.bus.cyc()
@@ -345,6 +373,8 @@ def main():
     mutants = [
         ("TX wrong bit timing (6 ticks/bit)",
          tx_src.replace("nop             [1]", "nop             [2]"), rx_src),
+        ("TX starts before the packet is in the FIFO",
+         tx_src.replace("jmp level ", "jmp cmp1 "), rx_src),
         ("TX bit-stuffing disabled",
          tx_src.replace("stuff 6", "stuff 0"), rx_src),
         ("TX NRZ instead of NRZI",

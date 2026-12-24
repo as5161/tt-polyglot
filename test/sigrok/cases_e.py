@@ -258,10 +258,6 @@ def _(patch):
 
 
 def usb_fs_words(pkt):
-    """Host words for usb_fs_tx: header, then SYNC + packet, 16 bits a word."""
-    raw = [0x80] + list(pkt)
-    odd = len(raw) & 1
-    if odd:
-        raw = [0] + raw
-    w = [raw[i] | raw[i + 1] << 8 for i in range(0, len(raw), 2)]
-    return [min(len(w), 7) - 1 | odd << 3 | (len(w) - 1) << 4] + w
+    """Host words for usb_fs_tx (see the program's header)."""
+    from test_usb_fs_enum import host_words
+    return host_words(pkt)

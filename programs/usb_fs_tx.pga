@@ -7,7 +7,8 @@
 ;   header [2:0] = words to wait for - 1 (all of them, at most 7 words)
 ;   header [3]   = the packet has an odd number of bytes: the first word
 ;                  then holds one byte, in its high half
-;   header [15:4] = words - 1
+;   header [4]   = the packet ends in six ones, so a stuffed bit goes out
+;                  before the EOP
 ; Up to 16 bytes fit the FIFO.  Then EOP (SE0, SE0, J) and flag 1.
 .program usb_fs_tx
 .clkdiv 1
@@ -17,7 +18,7 @@
 .shift  out right autopull 16
 .fifo_join tx
 .linecode nrzi pol 0 stuff 6 diff
-    set pins, 1                 ; full-speed idle J (D+ = 1), arm the coder
+    set pins, 1                 ; full-speed idle J: D+ = 1
 idle:
     pull                        ; header
     mov isr, osr
@@ -32,16 +33,20 @@ cmp:
 cmp1:
     jmp x-- cmp
     out y, 1                    ; odd number of bytes?
-    out x, 12                   ; words - 1
+    out x, 1                    ; a stuffed bit at the end?
     pull                        ; first word
+    set pins, 1                 ; still J: arms the coder
     jmp !y bit
     out null, 8
 .wrap_target
 bit:
     out pins, 1                 ; 0: NRZI + 6-bit stuffing, differential
     jmp !osre more              ; 1: bits left in this word?
-    jmp x-- refill              ; 2: words left?
-    jmp eop                     ; 3: packet complete
+    jmp txne refill             ; 2: words left?
+    jmp !x eop                  ; 3: packet complete
+    nop                         ; 4
+    out pins, 1     [2]         ; 0..2: the stuffed bit
+    jmp eop                     ; 3
 more:
     nop                         ; 2
 refill:
@@ -51,6 +56,6 @@ eop:
     nop                         ; 4: the last bit's 5th tick
     set pins, 0     [4]         ; SE0
     set pins, 0     [4]         ; SE0
-    set pins, 1     [4]         ; J, and re-arm the coder
+    set pins, 1     [4]         ; J
     flag set 1                  ; packet sent
     jmp idle
