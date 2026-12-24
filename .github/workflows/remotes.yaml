@@ -1,0 +1,82 @@
+name: remotes
+
+# Every raw recording of the Flipper-IRDB, made from some 750 real remote
+# controls: played to the RTL of the chip, learned, proved, and sent back by the
+# chip.  Each time is compared with the recording, and an infrared library that
+# knows 120 protocols reads both (test/learn/remotes.py).
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'tools/polyglot/learn.py'
+      - 'tools/polyglot/run_capture.pga'
+      - 'test/learn/remotes.*'
+      - 'test/learn/irread.cpp'
+      - '.github/workflows/remotes.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y verilator yosys
+      - run: test/rtl/build.sh build/rtl && tools/prove/chip_aig.sh build/chip.aag
+      - run: test/learn/remotes.sh build/ir && rm -rf build/ir/obj build/ir/irlib build/ir/irdb/.git
+      - run: tar cf build.tar build/rtl/libchip.so build/chip.aag build/ir
+      - uses: actions/upload-artifact@v7
+        with:
+          name: remotes-build
+          path: build.tar
+          retention-days: 3
+
+  remotes:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v6
+      - run: pip install --break-system-packages python-sat==1.9.dev27
+      - uses: actions/download-artifact@v8
+        with:
+          name: remotes-build
+      - run: tar xf build.tar
+      - run: |
+          set -o pipefail
+          python3 test/learn/remotes.py build/rtl build/ir --aig build/chip.aag --shard ${{ matrix.shard }}/20 --json remotes${{ matrix.shard }}.json | tee remotes${{ matrix.shard }}.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: remotes-${{ matrix.shard }}
+          path: remotes${{ matrix.shard }}.*
+
+  sum:
+    needs: remotes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: remotes-*
+          merge-multiple: true
+      - run: |
+          set -o pipefail
+          python3 test/learn/remotes.py --sum remotes[0-9]*.json | tee remotes.txt
+          cat remotes[0-9]*.txt | grep -v " others;" > remotes-all.txt
+          python3 -c "import json,glob; json.dump([x for f in sorted(glob.glob('remotes[0-9]*.json')) for x in json.load(open(f))], open('remotes.json', 'w'))"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: remotes
+          path: |
+            remotes.txt
+            remotes-all.txt
+            remotes.json
