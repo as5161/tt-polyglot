@@ -766,16 +766,18 @@ def _(patch):
     seq = [0, 1, 3, 2]                          # B A states, forward
     moves = [+1] * 37 + [-1] * 50 + [+1] * 5    # net -8
     t, st, ev = 300, 0, []
-    for m in moves:
+    for k, m in enumerate(moves):
         st = (st + m) % 4
         ev.append((t, seq[st]))
         t += 61 + (t % 7)                       # ~1 us steps, irregular
+        if k + 1 in (20, 37, 60) and Bench.HOST > 100:
+            t += 4 * Bench.HOST                 # stand still while a real host reads the position
     stim = Steps([(t0, {pin_n("ui0"): s0 & 1, pin_n("ui1"): s0 >> 1}) for t0, s0 in ev],
                  {pin_n("ui0"): 0, pin_n("ui1"): 0})
     b = Bench(stim=stim)
     b.load(0, P + "quadrature_rx.pga", patch=patch)
     want = []
-    for k, (t0, _) in enumerate(ev):             # read after steps 20, 37, 60 (mid-motion)
+    for k, (t0, _) in enumerate(ev):             # read after steps 20, 37, 60 (mid-motion on the model)
         if k + 1 in (20, 37, 60):
             b.run(t0 + 30 - b.t)
             b.push(0, 0)
@@ -793,6 +795,8 @@ def _(patch):
 @case("pwm_capture", P + "pwm_capture.pga", "model (known PWM stimulus)", "Pulse/PWM capture, 2-cycle resolution")
 def _(patch):
     periods = [(1234, 4321), (77, 91), (2000, 2000), (501, 1500), (100, 101), (101, 100), (33, 34)]
+    if Bench.HOST > 100:                          # two words a period: no faster than the host port empties
+        periods = [(1234, 4321), (77, 1900), (2000, 2000), (501, 1500), (1100, 1101), (1901, 100), (33, 1934)]
     ev, t = [], 100
     for hi, lo in periods * 2:
         ev += [(t, 1), (t + hi, 0)]
@@ -951,6 +955,7 @@ def _(patch):
 @case("tdm_tx", P + "tdm_tx.pga", "sigrok:tdm_audio", "TDM8 audio, 6.144 MHz BCLK from the fractional divider")
 def _(patch):
     b = Bench()
+    b.stream = True                              # 24 slots: a burst the host port can keep up with
     b.load(0, P + "tdm_tx.pga", patch=patch)
     s = [0x1111 * (i + 1) & 0xFFFF for i in range(8)] + [0x8000 | i for i in range(8)] + [0] * 8
     b.push(0, *s)

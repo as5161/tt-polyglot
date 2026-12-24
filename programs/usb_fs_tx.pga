@@ -1,33 +1,56 @@
-; USB 1.1 full-speed (12 Mbit/s) packet transmitter using the v3.0 LCU.
-; uo4 = D+, uo5 = D-.  B = 5 ticks/bit at 60 MHz (clkdiv = 1).
-; Push bytes LSB-first starting with SYNC (0x80), PID, payload, CRC16.
-; When TX FIFO empties, drives EOP (SE0, SE0, J) and sets flag 1.
+; USB 1.1 full-speed (12 Mbit/s) packet transmitter using the line-coding
+; unit.  uo4 = D+, uo5 = D-.  5 ticks a bit at 60 MHz (clkdiv 1).
+; A packet leaves without a gap, 16 bits every 1.33 us, faster than the
+; host port can deliver them, so the program waits until the packet is in
+; the FIFO.  Push a header, then the packet as 16-bit words, LSB first,
+; from SYNC (0x80), PID to CRC16:
+;   header [2:0] = words to wait for - 1 (all of them, at most 7 words)
+;   header [3]   = the packet has an odd number of bytes: the first word
+;                  then holds one byte, in its high half
+;   header [15:4] = words - 1
+; Up to 16 bytes fit the FIFO.  Then EOP (SE0, SE0, J) and flag 1.
 .program usb_fs_tx
 .clkdiv 1
 .timing after bit bit 5 5         ; 83.3 ns bit: 12 Mbit/s
 .out    uo4 2
 .set    uo4 2
-.shift  out right autopull 8
+.shift  out right autopull 16
 .fifo_join tx
 .linecode nrzi pol 0 stuff 6 diff
-    set pins, 1                 ; Full-Speed idle J (D+=1, D-=0) & arm TX LCU
+    set pins, 1                 ; full-speed idle J (D+ = 1), arm the coder
 idle:
-    pull                        ; block for first byte (SYNC = 0x80)
+    pull                        ; header
+    mov isr, osr
+level:
+    mov osr, status
+    out y, 3                    ; words in the FIFO
+    mov osr, isr
+    out x, 3                    ; words to wait for - 1
+cmp:
+    jmp y-- cmp1
+    jmp level                   ; fewer: look again
+cmp1:
+    jmp x-- cmp
+    out y, 1                    ; odd number of bytes?
+    out x, 12                   ; words - 1
+    pull                        ; first word
+    jmp !y bit
+    out null, 8
 .wrap_target
 bit:
-    out pins, 1                 ; 0: NRZI + 6-bit stuff + diff {D-, D+}
-    jmp !osre more              ; 1: bits remaining in current byte?
-    jmp txne refill             ; 2: more bytes queued in TX FIFO?
+    out pins, 1                 ; 0: NRZI + 6-bit stuffing, differential
+    jmp !osre more              ; 1: bits left in this word?
+    jmp x-- refill              ; 2: words left?
     jmp eop                     ; 3: packet complete
 more:
     nop                         ; 2
 refill:
-    nop             [1]         ; 3..4 -> wrap to bit at tick 5 (12 Mbit/s)
+    nop             [1]         ; 3..4 -> bit at tick 5
 .wrap
 eop:
-    nop                         ; 4: finish 5th tick of final bit
-    set pins, 0     [4]         ; 5..9:   SE0 bit 0 (5 ticks)
-    set pins, 0     [4]         ; 10..14: SE0 bit 1 (5 ticks)
-    set pins, 1     [4]         ; 15..19: idle J (5 ticks) & re-arm TX LCU
-    flag set 1                  ; 20: packet sent
+    nop                         ; 4: the last bit's 5th tick
+    set pins, 0     [4]         ; SE0
+    set pins, 0     [4]         ; SE0
+    set pins, 1     [4]         ; J, and re-arm the coder
+    flag set 1                  ; packet sent
     jmp idle

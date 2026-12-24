@@ -1,19 +1,19 @@
 ; 8-bit 8080-style MCU bus for display controllers (ILI9341, ST7789,
-; SSD1963...): D0-D7 on uo0-uo7, WR on uio0 (data latched on its rising
-; edge), D/C on uio1, CS on uio2.  WR is low for 1 cycle with D/C and data
+; SSD1963...): D0-D7 on uio0-uio7, WR on uo0 (data latched on its rising
+; edge), D/C on uo1, CS on uo2.  WR is low for 1 cycle with D/C and data
 ; set up a cycle before it falls; a data byte takes 6 cycles (100 ns).
 ; Push byte | D/C << 8 | end << 9 per write (D/C 0 = command, 1 = parameter
 ; or pixel data); `end` raises CS after the byte.
 .program lcd_8080
 .clkdiv 1
-.out     uo0 8
-.side    uio0 3                  ; bit0 = WR, bit1 = D/C, bit2 = CS
-.set     uio0 3
+.out     uio0 8
+.side    uo0 3                   ; bit0 = WR, bit1 = D/C, bit2 = CS
+.set     uio0 8
 .shift   out right
 .timing exact loop wrl 4              ; byte and D/C set up 4 cycles before WR falls
 .timing exact wrl wrh 1               ; WR low 1 cycle = 16.7 ns (ILI9341 tWRL >= 15 ns)
 .timing exact cmd cmdh 1
-    set pindirs, 7  side 5       ; WR high, CS high
+    set pindirs, 255 side 5      ; WR high, CS high; drive the data bus
 .wrap_target
 idle:
     pull            side 5       ; CS high

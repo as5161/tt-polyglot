@@ -1,52 +1,106 @@
-; MIL-STD-1553B Remote Terminal (RT) transceiver (1 Mbit/s Manchester II).
-; Uses v3.0 LCU (manchester thomas diff) at 60 MHz: .clkdiv 15 -> 0.25 us/tick.
-; 1 half-bit = 2 ticks (0.5 us), 1 bit = 4 ticks (1.0 us), sync half = 6 ticks (1.5 us).
-;
-; RX: ui0 = Bus+ (gpio 16). Detects 1.5 us H / 1.5 us L Command Sync, decodes
-;     16-bit word (MSB first, autopush) + 1-bit odd parity (pushed as 0/1), sets flag 2.
-; TX: uo4 = Bus+, uo5 = Bus-. If host queues a response (2 TX words: 16-bit Status
-;     + parity in bit 15), transmits 1.5 us H / 1.5 us L Status Sync + 17 bits, sets flag 1.
+; MIL-STD-1553B remote terminal, 1 Mbit/s Manchester II: ui0 = Bus+ from the
+; receiver, uo4 = Bus+ and uo5 = Bus- to the transmitter.
+; It answers by itself.  A command word with this terminal's address and odd
+; parity, and the data words that follow it, go to the host (flag 2 on each);
+; 5.5 us after the last one (the standard allows 4 to 12) the terminal sends
+; the answer the host queued beforehand and sets flag 1.  A word with bad
+; parity sets flag 3 and is not answered.  Commands for other terminals, their
+; status words and their data are ignored.
+; Queue per answer: number of data words, status word, the data words.
 .program mil1553_rt
-.clkdiv 15
-.timing after rx_loop rx_loop 2 2 ; 0.5 us half bit: 1 Mbit/s
-.timing after tx_loop tx_loop 2 2 ; 0.5 us half bit
-.in     ui0
+.define  RT 1                    ; this terminal's address, 0 to 30
+.clkdiv  5                       ; tick = 83.3 ns: half bit 6, half a sync 18
+.timing exact rxl rxl|rxp 6       ; 0.5 us half bit: 1 Mbit/s
+.timing exact dxl dxl|dxp 6
+.timing exact word word|wl 6
+.timing exact sync word 36        ; sync: 3 us
+.timing after wl txd|off 18 18    ; last half bit and parity: 1.5 us, no gap
+.in      ui0
 .jmp_pin ui0
-.out    uo4 2
-.set    uo4 2
-.shift  in left autopush 16
-.shift  out left autopull 16
+.out     uo4 2
+.set     uo4 2
+.shift   in left
+.shift   out left
+.crc     0x8000 in out           ; crc[15] = XOR of the bits: the parity
 .linecode manchester thomas diff
-    set pins, 0                 ; bus idle (0V differential)
+    set pins, 0                  ; bus idle
 .wrap_target
 idle:
-    jmp txne tx_word            ; if host queued a Status/Data word, transmit it
-    jmp pin rx_sync             ; else if Bus+ HIGH, lock onto Command Sync
+    jmp !pin idle                ; Bus+ rises ...
+    set x, 31
+    set crc, 0      [12]
+    jmp !pin idle                ; ... and is high for 1.25 us (data: at most 1 us)
+    wait 0 gpio 16  [7]
+    jmp pin idle    [6]          ; then low for 0.7 us ...
+    jmp pin idle                 ; ... and for 1.25 us: a command sync
+    mov isr, null   [3]          ; re-arm the decoder
+rxl:
+    in pins, 1      [4]          ; the middle of each half bit
+    jmp x-- rxl
+rxp:
+    in pins, 1      [4]          ; parity, first half
+    mov osr, isr                 ; the 16 bits
+    in pins, 1                   ; parity, second half
+    mov x, crc
+    jmp !x bad                   ; even: an error
+    mov isr, osr
+    push noblock
+    flag set 2                   ; word received
+    out x, 5                     ; the address in the command
+    set y, RT
+    jmp x!=y idle
+more:
+    set crc, 0
+    set x, 14
+gap:
+    jmp pin data                 ; the sync of a data word rises 1.5 us after
+    jmp x-- gap                  ; the word before it
+    jmp txne tx
+    jmp idle                     ; no answer queued: silent
+data:
+    mov isr, null
+    set x, 31       [17]
+dxl:
+    in pins, 1      [4]
+    jmp x-- dxl
+dxp:
+    in pins, 1      [4]
+    mov osr, isr
+    in pins, 1
+    mov x, crc
+    jmp !x bad
+    mov isr, osr
+    push noblock
+    flag set 2
+    jmp more
+tx:
+    pull                         ; number of data words
+    mov y, osr
+    pull                         ; status word
+    set x, 30
+sync:
+    set pins, 1     [17]         ; its sync: 1.5 us high ...
+    set pins, 2     [16]         ; ... 1.5 us low
+    jmp word
+txd:
+    set pins, 2                  ; sync of a data word: 1.5 us low ...
+    pull
+    set crc, 0
+    set x, 30       [14]
+    set pins, 1     [17]         ; ... 1.5 us high
+word:
+    out pins, 1     [4]          ; 31 half bits ...
+    jmp x-- word
+wl:
+    out pins, 1     [4]          ; ... the 32nd
+    mov osr, !crc                ; odd parity in bit 15
+    out pins, 1     [5]
+    out pins, 1     [4]
+    jmp y-- txd
+off:
+    set pins, 0                  ; bus idle
+    flag set 1                   ; answer sent
     jmp idle
-rx_sync:
-    wait 0 gpio 16  [4]         ; falling edge -> 5 ticks into 1.5 us LOW half
-    mov isr, null               ; tick 5: clear ISR & re-arm RX LCU (lc_half=0)
-    set x, 31                   ; tick 6: 32 half-bits = 16 data bits
-rx_loop:
-    in pins, 1                  ; center of half-bit
-    jmp x-- rx_loop             ; 2 ticks/half-bit (1 Mbit/s)
-    in pins, 1      [1]         ; parity bit half 0
-    in pins, 1                  ; parity bit half 1
-    push noblock                ; push odd parity bit (0x0000 or 0x0001)
-    flag set 2                  ; word received
-    jmp idle
-
-tx_word:
-    pull                        ; load 16-bit Status/Data word into OSR
-    set x, 31                   ; 32 half-bits = 16 bits
-    set pins, 1     [5]         ; 1.5 us HIGH sync (6 ticks) & re-arm TX LCU
-    set pins, 2     [5]         ; 1.5 us LOW  sync (6 ticks)
-tx_loop:
-    out pins, 1                 ; Manchester II half-bit
-    jmp x-- tx_loop             ; 2 ticks/half-bit (1 Mbit/s)
-    pull                        ; load parity word (bit 15 = odd parity)
-    out pins, 1     [1]         ; parity bit half 0
-    out pins, 1     [1]         ; parity bit half 1
-    set pins, 0                 ; return bus to idle
-    flag set 1                  ; word transmitted
+bad:
+    flag set 3                   ; parity error
 .wrap

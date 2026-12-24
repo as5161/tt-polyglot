@@ -263,11 +263,15 @@ def dcf77_bits(mi, hr, day, dow, mon, yr, cet=True):
 
 @case("dcf77_tx", P + "dcf77_tx.pga", "sigrok:dcf77", "DCF77 time-code generator (pulse width = the bit)")
 def _(patch):
+    # three minutes of signal: on the RTL with the divider / 250 (4 us ticks), the same program and samples
+    k = 250 if Bench.HOST > 100 else 1
     b = Bench()
-    b.load(0, P + "dcf77_tx.pga", patch=patch)
+    b.load(0, P + "dcf77_tx.pga",
+           patch=lambda s: (patch or (lambda q: q))(s).replace(".clkdiv 60000", f".clkdiv {60000 // k}"))
     for m in (44, 45, 46):
         b.push(0, *dcf77_bits(m, 21, 10, 4, 12, 26))
-    b.run(int(181 * 60e6), record=["uo0"], every=60000)
+    b.run(181 * 60_000_000 // k, record=["uo0"], every=60000 // k)
+    b.every = 60000
     a = ann(b, [("D", "uo0")], "dcf77:data=D", "dcf77")
     txt = " | ".join(a)
     v = [x & 1 for x in b.trace]
@@ -475,23 +479,23 @@ def _(patch):
 
     class Bus:
         def __init__(s):
-            s.e = Edges(b, [f"uo{i}" for i in range(8)] + ["uio0", "uio1", "uio2"])
+            s.e = Edges(b, [f"uio{i}" for i in range(8)] + ["uo0", "uo1", "uo2"])
             s.w, s.viol, s.last, s.fall = [], [], 0, 0
             s.tx = []                                # writes per CS-low transaction
 
         def __call__(s, t):
             def edge(p, lvl, t0, cur):
                 wr, dc, cs = cur[8], cur[9], cur[10]
-                if p == pin_n("uio2"):
+                if p == pin_n("uo2"):
                     if not lvl:
                         s.tx.append(0)
                     return
-                if p == pin_n("uio0"):
+                if p == pin_n("uo0"):
                     if not lvl:
                         s.fall = t0
                         if cs:
                             s.viol.append("WR without CS")
-                    else:
+                    elif not cs:                     # a display only latches while it is selected
                         s.w.append((dc, sum(v << i for i, v in enumerate(cur[:8]))))
                         if s.tx:
                             s.tx[-1] += 1
@@ -833,7 +837,7 @@ def _(patch):
     b.stim = fl
     b.load(0, P + "qspi_flash_read.pga", patch=patch)
     addr, n = 0x0123, 32
-    b.push(0, 0x6B00 | addr >> 16, addr & 0xFFFF, n - 1)
+    b.push(0, 0x6B00 | addr >> 16, addr & 0xFFFF, n // 2 - 1)
     b.run(1200)
     got = b"".join((x & 0xFFFF).to_bytes(2, "big") for x in b.rx[0])
     return got == mem[addr:addr + n] and fl.log == [(0x6B, addr)], f"{len(got)} bytes match: {got == mem[addr:addr + n]}, cmd {fl.log}"
@@ -904,23 +908,25 @@ def _(patch):
 
 
 # ------------------------------------------------------------------ MIL-STD-1553 BC --
-@case("mil1553_bc", P + "mil1553_bc.pga", "mil1553_rt loopback", "MIL-STD-1553B bus controller, parity in the CRC unit")
+@case("mil1553_bc", P + "mil1553_bc.pga", "model (MIL-STD-1553B decoder) + mil1553_rt loopback",
+      "MIL-STD-1553B bus controller: messages, parity, response time")
 def _(patch):
-    b = Bench(nets=[("uo2", "ui0"), ("uo4", "ui1")])
-    b.load(0, P + "mil1553_bc.pga", patch=patch)
-    b.load(1, P + "mil1553_rt.pga")
-    cmd, status = 0x0C21, 0x0800
-    b.push(0, 0, cmd, 2, 0)
-    sent = False
-    for _ in range(200):
-        b.run(60)
-        if not sent and len(b.rx[1]) >= 2:
-            odd = (bin(status).count("1") + 1) & 1
-            b.push(1, status, odd << 15)
-            sent = True
-    rt = [w & 0xFFFF for w in b.rx[1]][:2]
-    bc = [w & 0xFFFF for w in b.rx[0]]
-    cmd_par_ok = (bin(cmd).count("1") + rt[1]) & 1 == 1 if len(rt) == 2 else False
-    ok = rt[:1] == [cmd] and cmd_par_ok and bc[:1] == [status] and len(bc) >= 2 and \
-        (bin(status).count("1") + bc[1]) & 1 == 1
-    return ok, f"RT got {hexs(rt)} (odd parity ok {cmd_par_ok}); BC got status {hexs(bc)}"
+    from test_mil1553 import decode, response_us
+    res = []
+    for sent, answer, heard, got in [
+            ((0, 0x0C22), (2, 0x0800, 0xBEEF, 1), [0x0C22], [0x0800, 0xBEEF, 1, 3]),            # terminal 1 transmits
+            ((3, 0x0823, 0, 0xFFFF, 0x5A5A), (0, 0x0800), [0x0823, 0, 0xFFFF, 0x5A5A], [0x0800, 1]),    # and receives
+            ((0, 0x1422), (0, 0x0800), [0x1422], [0])]:                                         # terminal 2: nobody
+        b = Bench(nets=[("uo2", "ui0"), ("uo4", "ui1")])
+        b.load(0, P + "mil1553_bc.pga", patch=patch)
+        b.load(1, P + "mil1553_rt.pga")
+        b.push(1, *answer)
+        b.push(0, *sent)
+        b.run(11000, record=["uo2", "uo3", "uo4", "uo5"])
+        bc, rt = decode([x & 3 for x in b.trace]), decode([x >> 2 & 3 for x in b.trace])
+        ok = isinstance(bc, list) and isinstance(rt, list) and len(bc) == 1 and \
+            bc[0][2] == [(1, sent[1])] + [(0, w) for w in sent[2:]] and \
+            [w & 0xFFFF for w in b.rx[1]] == heard and [w & 0xFFFF for w in b.rx[0]] == got
+        lat = response_us(bc[0][1], rt[0][0]) if ok and rt else None
+        res.append(ok and (lat is None if got == [0] else 4 <= lat <= 12))
+    return all(res), f"transmit command, receive command with 3 words, absent terminal: {res}"

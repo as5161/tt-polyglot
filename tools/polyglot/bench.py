@@ -45,6 +45,9 @@ def pin(name):
 
 
 class Bench:
+    HOST = 20            # clocks the host may take to deliver or fetch a word (test/rtl: the real SPI port)
+    stream = False       # the host may stream TX words in one burst (it knows the program keeps up)
+
     def __init__(self, nets=(), stim=None, loop=0):
         self.m = Cluster(aw=8)
         self.nets = [tuple(pin(p) for p in n) for n in nets]
@@ -137,6 +140,7 @@ class Bench:
         if not self.t or not getattr(self, "_started", False):
             self.start()
             self._started = True
+            self.t0 = self.t                     # bench time of the first recorded sample
         self.chans = [pin(p) for p in record]
         assert len(self.chans) <= 16
         self._w = 1 if len(self.chans) <= 8 else 2       # bytes per sample
