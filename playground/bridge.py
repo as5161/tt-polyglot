@@ -72,6 +72,9 @@ class WasmLib:
     def chip_fed(self, c):
         return int(self.m._w_fed(c))
 
+    def chip_miso_bad(self, c):
+        return int(self.m._w_miso_bad(c))
+
     def chip_trace_n(self, c):
         return int(self.m._w_trace_n(c))
 

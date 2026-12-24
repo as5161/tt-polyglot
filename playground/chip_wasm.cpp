@@ -12,6 +12,7 @@ EMSCRIPTEN_KEEPALIVE void w_record(Chip *c, const int *ch, int n, double every) 
 EMSCRIPTEN_KEEPALIVE double w_time(Chip *c) { return double(chip_time(c)); }
 EMSCRIPTEN_KEEPALIVE double w_clean(Chip *c) { return double(chip_clean(c)); }
 EMSCRIPTEN_KEEPALIVE double w_fed(Chip *c) { return double(chip_fed(c)); }
+EMSCRIPTEN_KEEPALIVE double w_miso_bad(Chip *c) { return double(chip_miso_bad(c)); }
 EMSCRIPTEN_KEEPALIVE double w_trace_n(Chip *c) { return double(chip_trace_n(c)); }
 EMSCRIPTEN_KEEPALIVE const uint8_t *w_trace(Chip *c, double off) { return c->trace.data() + uint64_t(off); }
 }

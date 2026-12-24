@@ -183,7 +183,7 @@ function opening(t) {
 }
 const CODE = I.src.split("\n").filter(s => s.trim() && !s.startsWith(";"));
 function listing(t, from, x, y) {
-  const n = Math.ceil(CODE.length / 3), wide = [506, 306, 300];
+  const n = Math.ceil(CODE.length / 3), wide = [506, 324, 300];
   let shown = Math.max(0, (t - from) * 95);                          // characters typed so far
   CODE.forEach((s, i) => {
     if (shown <= 0) return;
