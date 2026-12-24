@@ -125,7 +125,7 @@ def chain():
     """From a line in a program to the layout: what each step claims and what shows it."""
     svg = Svg(1180, 250)
     boxes = [("the contract", ".timing exact hi one 4", "a line in the program"), ("the program", "every path, in ticks", "4 to 122 instructions"),
-             ("the chip's logic", "2,410 registers", "src/, in Verilog"), ("the tapeout netlist", "34,418 cells", "after place and route"), ("the layout", "76.6 MHz", "slow corner, 60 MHz needed")]
+             ("the chip's logic", "2,410 registers", "src/, in Verilog"), ("the tapeout netlist", "34,417 cells", "after place and route"), ("the layout", "76.6 MHz", "slow corner, 60 MHz needed")]
     links = [("path check", "as you type"), ("SAT proof", "4 cores, 60 s for all"), ("equivalence proof", "7,627 of 7,627 points"), ("timing sign-off", "DRC, LVS clean")]
     bw, gap = 176, 74
     x = 0.5 * (1180 - 5 * bw - 4 * gap)

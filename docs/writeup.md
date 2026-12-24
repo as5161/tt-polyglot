@@ -141,7 +141,7 @@ The design follows from section 1: whatever would make time depend on somebody e
 | pin writes registered beside each core | one register at the pins | the SRAMs sit 1.3 mm apart; 70.4 MHz became 73.4 |
 
 Against the RP2040's PIO, which inspired it: PIO's four machines share 32 instructions and have no CRC, line coding or
-pattern wait, so USB, CAN or Ethernet need a processor beside them. Here each fits in one core. 34,418 cells and 4
+pattern wait, so USB, CAN or Ethernet need a processor beside them. Here each fits in one core. 34,417 cells and 4
 SRAMs on 8x4 tiles, 19.7 mW, DRC, LVS and antenna clean ([how it closed](physical.md)).
 
 ## 5. What went wrong
