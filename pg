@@ -116,6 +116,7 @@ def check(everything):
     some = [] if everything else ["uart_tx", "spi_master", "i2c_master", "ws2812", "can_", "usb_ls", "swd", "sent", "flexray", "iso7816", "bidir"]
     step(("All" if everything else "Some") + " programs on the chip's RTL, through its pins, read by outside decoders and device models",
          script("test/rtl/run.py", rtl(), *some))
+    step("Random SPI frames against the register map", script("test/rtl/host.py", rtl()))
     step("Every contract of every program on the RTL of the whole chip, in all four cores", script("tools/prove/prove.py", aig()))
     step("Invented protocols learned, proved and spoken while three cores work",
          script("test/learn/invent.py", rtl(), "--aig", aig(), "--n", 100 if everything else 20, "--seed", int(t0) % 100000))
