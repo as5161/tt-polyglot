@@ -2,7 +2,10 @@
 
 The protocols in `programs/` are **examples, not features**. Nothing in the
 silicon knows what UART, I2C or USB is. This page walks through adding a
-protocol after the chip has been made, using only the toolchain.
+protocol after the chip has been made, using only the toolchain. Eighteen programs were written from this page and
+[isa.md](isa.md) alone, by authors who saw no RTL and no tests ([held-out round 3](../heldout/round3/README.md)).
+A program is one file for one core, 128 words at most; the [playground](https://as5161.github.io/tt-polyglot/#bench)
+checks and runs one in the browser.
 
 ## 1. Draw the waveform and count ticks
 
@@ -41,20 +44,31 @@ shift register without losing a tick, and when the host stops sending the
 `out` stalls with the line low, which is exactly the WS2812 latch/reset
 condition.
 
-## 3. Simulate without hardware
+## 3. State the timing
 
-```sh
-python -m polyglot.run ws2812.pga --push 0xFF00,0x0F5A --cycles 2000 --vcd ws.vcd
+Say in the program what the wire must do, in ticks:
+
+```
+.timing after bit bit 12 12      ; a bit cell, from the end of `out` to the next one
+.timing exact hi zero 4          ; 0 bit: high for 4 ticks
 ```
 
-The simulator is the same model the RTL is verified against cycle by cycle,
-so what you see in `ws.vcd` is what the chip will do.
+`./pg asm ws2812.pga` checks every contract on every path; `./pg prove ws2812.pga` proves it on the
+RTL of the whole chip, in all four cores ([timing.md](timing.md)). A slip in a delay is found
+here, before any waveform.
 
-`polyglot.bench` runs it with wires, stimuli and sigrok's decoders around it:
+## 4. Simulate
+
+```sh
+./pg run ws2812.pga --push 0xFF00,0x0F5A --cycles 2000 --vcd ws.vcd
+```
+
+The model behind this is the one the RTL is checked against clock by clock. `polyglot.bench` puts wires,
+devices and sigrok's decoders around it (run Python with `PYTHONPATH=tools`):
 
 ```python
-from polyglot.bench import Bench
-b = Bench(nets=[("uo0", "ui0")])          # a jumper from uo0 to ui0
+from polyglot.bench import Bench, on_chip
+b = Bench(nets=[("uo0", "ui0")])           # a wire from uo0 to ui0
 b.load(0, "programs/uart_tx.pga")
 b.load(1, "programs/uart_rx.pga")
 b.push(0, 0x48, 0x69)
@@ -63,19 +77,38 @@ b.decode([("RX", "uo0")], "uart:rx=RX:baudrate=115200", "uart=rx-data")   # ['48
 [w & 0xFFFF for w in b.rx[1]]              # words from core 1 (bit 23 = valid): [0x48, 0x69]
 ```
 
-`stim=f` puts a device on the pins: `f(t)` returns `{pin: level}` for the pins it
-drives and can read what the chip drives in `b.m.pout` and `b.m.poe`.
-`test/rtl` runs the same benches on the chip's RTL through its 24 pins.
+`b.trace` is the recording: one byte per clock, bit `i` for the `i`-th recorded pin.
 
-## 4. Run on the chip
+**A device on the pins** is a function: `Bench(stim=f)`, where `f(t)` returns `{pin: level}` for the pins the device
+drives at clock `t`, and may read what the chip drives in `b.m.pout` and `b.m.poe`. Three things to know:
+
+* The keys are pin numbers: `uio0` is 0, `uo0` is 8, `ui0` is 16 (`bench.pin("ui0")`).
+* On a pin that both sides drive, put the pin in `nets`, even alone: `nets=[("uio0",)]` makes it a wired-AND with
+  a pull-up. Otherwise the device's level simply replaces the chip's.
+* To save time the bench asks ahead while the chip is idle, sometimes twice for the same `t`. A device
+  that counts its own calls needs `PG_BENCH_SLOW=1` in the environment. For stimuli known in advance use
+  `Steps([(clock, {pin: level}), ...])`, which is also much faster.
+
+**The model is kinder than the chip** in two ways. It has no input synchroniser: on the chip an input
+is seen 2 clocks later. And its host moves a word in every clock, where a real one needs about 350 (section 6). Both
+are right in `on_chip()`, the same class on the chip's RTL, with programs and words going
+through the SPI pins:
 
 ```python
-chip.load_json("ws2812.json", core=2)
+Bench = on_chip()                          # needs Verilator; builds the RTL the first time
+```
+
+Develop on the model, and believe the RTL.
+
+## 5. Run on the chip
+
+```python
+chip.load_json("ws2812.json", core=2)      # tools/polyglot/host.py, on the demo board's RP2350
 chip.start(0b0100)
 chip.push(2, 0xFF00, 0x0F5A)
 ```
 
-## 5. Count what the host can deliver
+## 6. Count what the host can deliver
 
 The host port is SPI at clk/8 or slower: a frame is a 16-bit header and 24 bits per
 word. At 60 MHz a word takes 192 clocks (3.2 us) inside a burst and about
@@ -83,7 +116,8 @@ word. At 60 MHz a word takes 192 clocks (3.2 us) inside a burst and about
 words deep, 8 with `.fifo_join`.
 
 * **The wire is slower than that** (a 16-bit word lasts more than 6 us, up to
-  about 2.6 Mbit/s): autopull and autopush, nothing else to do.
+  about 2.6 Mbit/s): autopull and autopush. One care: if a transfer opens with a count word, wait for the first data
+  word as well before the first edge (`pull ifempty`), or that edge waits for the host.
 * **The wire is faster**: collect the message first. `mov osr, status` gives the
   number of words in the TX FIFO in bits 2:0 (7 means 7 or 8); wait for enough of
   them, then send without a gap (`usb_fs_tx`, `eth_10baset_tx`). Pack 16 bits in
@@ -92,15 +126,21 @@ words deep, 8 with `.fifo_join`.
   needs about 1,000 clocks (17 us) to answer it. Queue the answer beforehand and let
   the program decide when to send it (`mil1553_rt`), or use a second core and a flag.
 
-## 6. Traps
+## 7. Traps
 
-Each of these was a bug in the program library, found on the chip's pins.
+Most of these were a bug in the program library or cost somebody an hour.
 
+* **Outputs are low until the first instruction** (and every `uio` is an input). A chip select or a serial line that rests
+  high goes there in the first instruction. Give the other side its idle time before the first `pull`: words may
+  already be waiting.
 * `uo7` is the host's MISO. A window (`.out`, `.set`, `.side`) that covers it is an
   assembler error.
 * An input is seen 2 clocks after the pad, and an output changes 1 clock after its
-  instruction. A device that answers a clock edge is read safely one whole clock period
-  after that edge, as the next one goes out (`qspi_flash_read`).
+  instruction: N clocks after an instruction that makes an edge, you see the pad as it was N - 3 clocks after
+  that edge. A device that answers a clock edge is read safely one whole clock period
+  later, as the next edge goes out (`qspi_flash_read`).
+* `in` with autopush waits when the RX FIFO is full, and samples the pin only when the host has made room. If the
+  samples have to be on time, collect the message in the ISR and `push` at the end, or `push noblock`.
 * A stuffed bit of the line-coding unit does not shift the OSR. If it falls between two
   words the OSR is still empty after it, so a loop that counts words with `jmp x--`
   counts one too many. Load the next word with `pull` before the `out`
@@ -115,8 +155,11 @@ Each of these was a bug in the program library, found on the chip's pins.
 
 | need | idiom |
 |---|---|
-| a message faster than the host port | `mov osr, status` / `out x, 3`: wait until it is in the FIFO |
+| a message faster than the host port | `mov osr, status` / `out x, 3`: wait until it is in the FIFO (shifting left, `out null, 13` comes first) |
 | exact bit timing | delays on every instruction; make every branch path the same length |
+| a byte loop without a counter | `.shift out right 8` and `jmp !osre bit` |
+| wait, but not for ever | `poll: jmp !pin got` / `jmp x-- poll` |
+| XOR of all bytes sent | `.crc 0x0100 out`, MSB first: the top byte of the CRC |
 | clock + data in one instruction | `out pins, 1 side 0 [1]` |
 | sample in the middle of a bit | `wait 0 pin 0` on the start edge, then `set x, 7 [10]` |
 | open-drain bus (I2C, 1-Wire, SMBus) | `.opendrain`: `set pins, 0` pulls low, `1` releases |

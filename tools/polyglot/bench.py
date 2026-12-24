@@ -22,6 +22,7 @@ import hashlib
 import os
 import re
 import subprocess
+import sys
 import tempfile
 
 from .asm import assemble
@@ -308,6 +309,22 @@ class Steps:
     def next_change(self, t):
         i = self._bisect(self.ts, t)
         return self.ts[i] if i < len(self.ts) else 1 << 62
+
+
+def on_chip():
+    """`Bench` on the chip itself: the same interface, but the program runs on the
+    RTL of the whole chip behind its 24 pins.  Programs and words go through the SPI
+    port at clk/8 from a host that polls, and inputs pass the synchronisers.
+    Builds test/rtl with Verilator the first time."""
+    root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    sys.path.insert(0, os.path.join(root, "test", "rtl"))
+    import rtl_bench
+    build = os.path.join(root, "build", "rtl")
+    if not os.path.exists(os.path.join(build, "libchip.so")):
+        subprocess.run([os.path.join(root, "test", "rtl", "build.sh"), build], check=True)
+    if rtl_bench.LIB is None:
+        rtl_bench.open_lib(build)
+    return rtl_bench.ChipBench
 
 
 class _Shim:
