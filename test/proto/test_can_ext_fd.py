@@ -37,9 +37,10 @@ def crc15_can(bits):
     return crc
 
 
-def crc17_canfd(stuffed_bits):
-    crc = 0
-    for b in stuffed_bits:
+def crc17_canfd(bits):
+    """CRC-17 of ISO 11898-1:2015: the register starts with its top bit set."""
+    crc = 1 << 16
+    for b in bits:
         fb = ((crc >> 16) & 1) ^ b
         crc = ((crc << 1) & 0x1FFFF) ^ (0x1685B if fb else 0)
     return crc
@@ -161,31 +162,33 @@ def run_can20b_arb(prog, id_win, id_lose):
 
 
 def build_canfd_frame(std_id, payload):
-    """Build ISO 11898-1:2015 CAN FD frame (12 bytes -> DLC=9, BRS=1, CRC-17)."""
+    """Bits of an ISO 11898-1:2015 CAN FD frame (DLC=9, BRS=1): the ones sent at
+    the nominal rate, the ones sent at the data rate, and the CRC-17.
+
+    ISO rules that the pre-ISO "Bosch" format does not have: the CRC register
+    starts at 1 << 16, and the CRC field opens with the number of dynamic stuff
+    bits (modulo 8, Gray coded, with even parity), which the CRC also covers.
+    The dynamic stuff bits are covered, the fixed ones are not. A run of five
+    that ends on the last data bit gets the fixed stuff bit only."""
     assert len(payload) == 12
-    arb_raw = [0] + [(std_id >> i) & 1 for i in range(10, -1, -1)] + [0, 0, 1, 0, 1]  # SOF, ID, r1, IDE=0, FDF=1, res=0, BRS=1
-    arb_stuffed, sc_arb = can_stuff(arb_raw)
-    data_raw = [0, 1, 0, 0, 1]  # ESI=0, DLC=9 (12 bytes)
-    for byte in payload:
-        for i in range(7, -1, -1):
-            data_raw.append((byte >> i) & 1)
-    data_stuffed, sc_data = can_stuff(data_raw)
-    total_stuffed = arb_stuffed + data_stuffed
-    # 4-bit gray-coded stuff count + parity + fixed stuff bit
-    sc_mod = (sc_arb + sc_data) & 7
-    gray = sc_mod ^ (sc_mod >> 1)
-    sc_bits = [(gray >> 2) & 1, (gray >> 1) & 1, gray & 1, bin(gray).count("1") & 1]
-    crc17 = crc17_canfd(total_stuffed)
-    crc_bits = [(crc17 >> i) & 1 for i in range(16, -1, -1)]
-    # Fixed stuff bits every 4 bits in CRC field (starting with complement of last data bit)
-    crc_field = []
-    prev = total_stuffed[-1]
-    for idx, b in enumerate(sc_bits + crc_bits):
-        if idx % 4 == 0:
-            crc_field.append(1 - prev)
-        crc_field.append(b)
+    head = [0] + [(std_id >> i) & 1 for i in range(10, -1, -1)] + [0, 0, 1, 0, 1]  # SOF, ID, RRS, IDE, FDF=1, res, BRS=1
+    data = [0, 1, 0, 0, 1]                                                         # ESI, DLC=9 (12 bytes)
+    data += [(byte >> i) & 1 for byte in payload for i in range(7, -1, -1)]
+    arb, n_arb = can_stuff(head)                 # BRS=1 and ESI=0 differ, so no run crosses the rate switch
+    fast, n_data = can_stuff(data)
+    if len(can_stuff(data[:-1])[0]) + 2 == len(fast):   # a stuff bit was added after the last data bit
+        fast, n_data = fast[:-1], n_data - 1
+    count = (n_arb + n_data) & 7
+    gray = count ^ (count >> 1)
+    sbc = [(gray >> 2) & 1, (gray >> 1) & 1, gray & 1, bin(gray).count("1") & 1]
+    crc17 = crc17_canfd(arb + fast + sbc)
+    field, prev = [], fast[-1]
+    for idx, b in enumerate(sbc + [(crc17 >> i) & 1 for i in range(16, -1, -1)]):
+        if idx % 4 == 0:                         # fixed stuff bit: the opposite of the bit before it
+            field.append(1 - prev)
+        field.append(b)
         prev = b
-    return arb_stuffed, data_stuffed + crc_field, crc17
+    return arb, fast + field, crc17
 
 
 def run_canfd_tx(prog, std_id, payload):

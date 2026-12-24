@@ -1,0 +1,55 @@
+; One-wire logic analyser for the learner (learn.py): one word for every edge,
+; so eight edges fit the FIFO.  Each word is a run of the line that has just
+; ended: bit 0 = its level, bits 15:1 = 32767 - n, and the run lasted
+; 2 n + 8 ticks (within 2).  n = 32767 means longer than that: the line went
+; idle, and the next word starts with the next edge.  At .clkdiv 15 a tick is
+; 0.25 us: runs from 2 us to 16 ms, 0.5 us resolution.
+.program run_capture
+.define  LINE ui3
+.clkdiv  15
+.in      LINE
+.jmp_pin LINE
+.shift   in left
+.fifo_join rx
+.timing exact l1 l1 2 !le|ls
+.timing exact h1 h1 2 !he|hs
+.timing exact le h1 7                  ; 8 ticks from an edge seen to the next look, ...
+.timing exact he l1 7                  ; ... the same for both levels
+    set y, 1
+.wrap_target
+low:
+    set x, 0xFF
+    set xh, 0x7F
+l1:
+    jmp pin le
+    jmp x-- l1
+ls:
+    set x, 0                     ; idle low
+    in x, 15
+    in null, 1
+    push noblock
+    wait 1 pin 0
+    jmp high
+le:
+    in x, 15
+    in null, 1
+    push noblock
+    nop             [1]
+high:
+    set x, 0xFF
+    set xh, 0x7F
+h1:
+    jmp !pin he
+    jmp x-- h1
+hs:
+    set x, 0                     ; idle high
+    in x, 15
+    in y, 1
+    push noblock
+    wait 0 pin 0
+    jmp low
+he:
+    in x, 15
+    in y, 1
+    push noblock    [2]
+.wrap

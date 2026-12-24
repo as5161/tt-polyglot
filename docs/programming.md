@@ -60,7 +60,7 @@ b.load(1, "programs/uart_rx.pga")
 b.push(0, 0x48, 0x69)
 b.run(12000, record=["uo0"])
 b.decode([("RX", "uo0")], "uart:rx=RX:baudrate=115200", "uart=rx-data")   # ['48', '69']
-b.rx[1]                                    # words from core 1: [0x48, 0x69]
+[w & 0xFFFF for w in b.rx[1]]              # words from core 1 (bit 23 = valid): [0x48, 0x69]
 ```
 
 `stim=f` puts a device on the pins: `f(t)` returns `{pin: level}` for the pins it
