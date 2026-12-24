@@ -1,0 +1,54 @@
+name: mutation
+
+# Every operator, constant, condition and register assignment of the RTL
+# changed, one at a time (test/cosim/campaign.py): proved to make no
+# difference, or noticed by the co-simulation or by a program on the chip.
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'test/cosim/**'
+      - '.github/workflows/mutation.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  change:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y yosys verilator iverilog sigrok-cli && pip install --break-system-packages python-sat==1.9.dev27
+      - run: python3 test/cosim/campaign.py --n 100000 --shard ${{ matrix.shard }}/20 --json m${{ matrix.shard }}.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mutation-${{ matrix.shard }}
+          path: m${{ matrix.shard }}.json
+
+  sum:
+    needs: change
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: mutation-*
+          merge-multiple: true
+          path: m
+      - run: python3 test/cosim/campaign.py --sum m/*.json --json mutation.json | tee -a $GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mutation
+          path: mutation.json
