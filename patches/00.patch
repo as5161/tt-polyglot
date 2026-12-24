@@ -1,0 +1,425 @@
+diff --git a/docs/isa.md b/docs/isa.md
+index 3a1fffd1861b7e362cd5fcb24a96ae8add9bb8df..231076842fa4e9455afe5fe43d133a03c35f4649 100644
+--- a/docs/isa.md
++++ b/docs/isa.md
+@@ -6,8 +6,8 @@ FIFOs at exactly the right clock cycle.
+ 
+ ## Execution model (the timing contract)
+ 
+-- Each core advances on a **tick**, produced by its own 16-bit integer clock
+-  divider (`CLKDIV`; 0 or 1 = every system clock).
++- Each core advances on a **tick**, produced by its own clock divider: 16 bits
++  of whole clocks and 8 bits of fraction (`CLKDIV`; 0 or 1 = every system clock).
+ - **Every instruction takes exactly `1 + delay` ticks**, where `delay` (0..31)
+   is encoded in the instruction, unless it **stalls**.
+ - Only five things can stall, and while stalled nothing changes except the
+@@ -18,7 +18,8 @@ FIFOs at exactly the right clock cycle.
+   including while it stalls. Side-set wins over a main-op write to the same pin.
+ - The fetch is pipelined but invisible: a taken jump costs nothing extra.
+ - Inputs pass a 2-flop synchroniser (2 cycles of fixed latency). Pin writes
+-  appear on the pads one cycle after the instruction executes.
++  appear on the pads one cycle after the instruction executes. So an instruction
++  N clocks after one that makes an edge sees the pads as they were N - 3 clocks after it.
+ 
+ These rules are formally proven on the RTL (see [verification.md](verification.md)).
+ 
+@@ -54,6 +55,15 @@ Each core has independent bases for `OUT` (`OUT_BASE`, `OUT_COUNT` 0..16),
+ (`SIDE_BASE`, 1..3 pins), plus a `JMP_PIN`. When several cores write the same
+ pin in one cycle, the highest-numbered core wins.
+ 
++Bit `i` of a value drives pin `BASE + i`. `OUT` and `MOV` to `pins` or `pindirs` use the
++`OUT` window, `SET` uses the `SET` window. A write covers the whole window: `out pins, 1`
++with `OUT_COUNT` 3 also writes 0 to the other two.
++
++**After reset** every `uo` pin is 0 and every `uio` pin is an input, until a program
++changes that: an output that idles high (a chip select, a UART line) is low before the
++first instruction. Set the idle levels there and wait the protocol's idle time before the first
++transfer. For a push-pull `uio` that idles high write `set pins, 1` before `set pindirs, 1`.
++
+ **Open-drain mode** (`OD` config bit): every value write to a pin becomes a
+ direction write. 0 drives low, 1 releases. This is how I2C, SMBus and 1-Wire
+ work, with no extra instructions.
+@@ -128,11 +138,15 @@ parallel-bus strobe with a specific address.
+ 
+ `IN`: shift `n` bits into ISR (direction from `IN_DIR`). With autopush, when
+ the count reaches `PUSH_THRESH` the ISR is pushed in the same instruction
+-(stall if RX is full). Pushed data is **right-justified**, so an 8-bit UART
+-byte arrives as `0x00XX` whichever way you shift.
++(stall if RX is full: the pin is sampled only when the host has made room).
++What the host gets is right-justified: an 8-bit UART byte arrives as `0x00XX` whichever way
++it was shifted in. Shifting left, bits left over from before are pushed too: start with
++`mov isr, null` if the count is not a full word. Shifting right, only the `n` bits counted since the last
++push are there, so to send a register use `in x, 16` and `push`, not `mov isr, x`.
+ 
+ `OUT`: shift `n` bits out of OSR. With autopull, an empty OSR is refilled from
+-the TX FIFO *in the same instruction*, so streams never lose a bit time.
++the TX FIFO *in the same instruction*, so streams never lose a bit time. Without autopull
++an empty OSR never stalls: it gives zeros.
+ 
+ ### PUSH / PULL
+ 
+@@ -140,6 +154,11 @@ the TX FIFO *in the same instruction*, so streams never lose a bit time.
+ `block`). Non-blocking pull from an empty FIFO copies `X` into OSR.
+ Non-blocking push into a full FIFO drops the data.
+ 
++`pull` takes the next word and drops whatever was left in the OSR, with autopull on too: that is how
++to skip the unused bits of a last word. `pull ifempty` does nothing unless the OSR has
++been shifted out (count at the `.shift` threshold), and `push iffull` nothing unless the ISR
++is full; both work without autopull and autopush.
++
+ ### MOV
+ 
+ Destinations: `pins` (0), `x` (1), `y` (2), `crc` (3), `pindirs` (4), `pc` (5), `isr` (6), `osr` (7).
+@@ -147,14 +166,15 @@ Sources (`a[3:0]`): `pins` (0), `x` (1), `y` (2), `null` (3), `crc` (`crc[15:0]`
+ Operations (`a[7:6]`, prefix on the source): `!`/`~` invert, `::` bit-reverse, `><` byte-swap.
+ 
+ - `mov crc, src`: when `CRC_WIDE = 1`, replicates the 16-bit result into both halves (`{v, v}`, so `mov crc, !null` initializes `0xFFFFFFFF` in one tick); when `CRC_WIDE = 0`, zero-extends (`{16'h0, v}`).
++- `mov osr, src`: the OSR is full afterwards (count 0, 16 bits to go), so `jmp !osre` can count 16 shifts.
+ - `mov isr, src`: clears `isr_cnt` to 0 and **re-arms the RX LCU** (`lc_prev <= rin[0]`, `lc_half <= 0`, `lc_err <= 0`, `lc_run <= 0`).
+ - `mov pins, !pins` with `IN_BASE = OUT_BASE` toggles a set of pins in one instruction.
+ 
+ ### SET
+ 
+ Destinations: `pins` (0), `x` (1), `y` (2), `crc` (3, zero-extended to 32 bits `{24'h0, imm8}`), `pindirs` (4),
+-`xh` (5) / `yh` (6) (load the high byte, keep the low byte). This gives 16-bit
+-constants in two instructions.
++`xh` (5) / `yh` (6) (load the high byte, keep the low byte). `set x` and `set y` clear the
++high byte, so a 16-bit constant is `set x, low` and then `set xh, high`.
+ 
+ - `set pins, imm8` also **re-arms the TX LCU** (`lc_prev <= imm8[0]`, `lc_half <= 0`, `lc_run <= 0`; `lc_err` is untouched).
+ 
+@@ -166,42 +186,53 @@ Each core has a 32-bit CRC register (`crc[31:0]`) controlled by `SHIFTCTRL`:
+ - `CRC_WIDE = 1`: 32-bit mode using `{POLY_HI, POLY}`; taps `c[0]` (reflected) or `c[31]` (MSB-first).
+ - Fed automatically by every **1-bit** `OUT` (`CRC_SRC[0]`) and/or `IN` (`CRC_SRC[1]`) shift. When the LCU is active, CRC taps the **raw unencoded TX bit** (only when not emitting a stuff bit or first biphase half) or the **decoded RX bit** (only when not suppressing a stuff bit or first biphase half).
+ - Computes CRC-32 (Ethernet 10BASE-T, USB-PD), CRC-16/MODBUS, CRC-16/USB, CRC-CCITT, CRC-8 (SMBus PEC, 1-Wire), and CRC-5/USB at line rate for free.
++- An MSB-first CRC of fewer than 16 bits is written shifted to the top, and is found in the top bits:
++  a CRC of `n` bits uses `poly << (16 - n)` (x^6 + x + 1 is `.crc 0x0C00`). Polynomial 1 reflected, or `0x8000` MSB-first, is a parity bit.
+ - Read `crc[15:0]` via `IN crc` / `MOV` src `4` / host `0xB4+c`, and `crc[31:16]` via `MOV` src `9` / host `0xBC+c`.
+ 
+ ### Universal PHY Line Coding Unit (LCU)
+ 
+ Enabled whenever `LC_MODE != 0`, `LC_STUFF != 0`, or `LC_DIFF != 0` (`SHIFTCTRL[23:20]` and `PINCTRL2[14:12]`).
+-The LCU intercepts **only** 1-bit pin shifts (`IN pins, 1` and `OUT pins, 1`, i.e. `f3 == 0` and `a[3:0] == 1`). All multi-bit or non-pin `IN`/`OUT` instructions bypass it.
++The LCU intercepts **only** 1-bit pin shifts (`IN pins, 1` and `OUT pins, 1`, i.e. `f3 == 0` and `a[3:0] == 1`). All multi-bit or non-pin `IN`/`OUT` instructions bypass it. In the two biphase modes a bit takes **two** such
++shifts, one for each half, each as long as you make it. Thomas: a 1 is high, then low. IEEE 802.3: a 1 is low, then high.
+ 
+ | `LC_MODE` | mode | TX (`OUT pins, 1`) | RX (`IN pins, 1`) |
+ |---|---|---|---|
+ | `0` | NRZ (+ optional stuff) | If `LC_STUFF != 0` and `lc_run >= LC_STUFF`, drives stuff bit `~lc_prev` (`lc_run <= 1`) without shifting OSR or feeding CRC; else drives raw bit and tracks same-level run (`1..7`). | If `lc_run >= LC_STUFF`, suppresses shift/CRC, sets `lc_err |= (wire == lc_prev)`, resets `lc_run <= 1`; else shifts raw wire bit and tracks run. |
+ | `1` | NRZI (+ optional stuff) | `raw == LC_POL` toggles `~lc_prev` (`lc_run <= 0`); `raw != LC_POL` holds `lc_prev` (`lc_run++`). If `LC_STUFF != 0` and `lc_run >= LC_STUFF`, forces toggle `~lc_prev` (`lc_run <= 0`) without shifting OSR or feeding CRC. (`LC_POL=0`, `LC_STUFF=6` = USB NRZI.) | If `lc_run >= LC_STUFF`, suppresses shift/CRC, sets `lc_err |= (wire == lc_prev)`, resets `lc_run <= 0`; else decodes `(wire == lc_prev) ^ LC_POL` and updates `lc_run`. |
+-| `2` | Manchester (2 ticks/bit) | Half 0 drives `raw ^ LC_POL` (holds OSR/CRC); half 1 drives `~(raw ^ LC_POL)` (shifts OSR, feeds CRC). `LC_POL=0`: Thomas; `LC_POL=1`: IEEE 802.3. | Half 0 latches `lc_prev <= wire` (no shift); half 1 decodes `lc_prev ^ LC_POL` and sets `lc_err |= (wire == lc_prev)` if mid-bit transition is missing. |
+-| `3` | BMC (2 ticks/bit) | Half 0 toggles `~lc_prev` (holds OSR/CRC); half 1 toggles again if `raw != LC_POL`, else holds `lc_prev` (shifts OSR, feeds CRC). (`LC_POL=0`: USB-PD / S/PDIF.) | Half 0 checks boundary toggle (`lc_err |= (wire == lc_prev)`, no shift); half 1 decodes `(wire != lc_prev) ^ LC_POL`. |
++| `2` | Manchester (two shifts a bit) | Half 0 drives `raw ^ LC_POL` (holds OSR/CRC); half 1 drives `~(raw ^ LC_POL)` (shifts OSR, feeds CRC). `LC_POL=0`: Thomas; `LC_POL=1`: IEEE 802.3. | Half 0 latches `lc_prev <= wire` (no shift); half 1 decodes `lc_prev ^ LC_POL` and sets `lc_err |= (wire == lc_prev)` if mid-bit transition is missing. |
++| `3` | BMC (two shifts a bit) | Half 0 toggles `~lc_prev` (holds OSR/CRC); half 1 toggles again if `raw != LC_POL`, else holds `lc_prev` (shifts OSR, feeds CRC). (`LC_POL=0`: USB-PD / S/PDIF.) | Half 0 checks boundary toggle (`lc_err |= (wire == lc_prev)`, no shift); half 1 decodes `(wire != lc_prev) ^ LC_POL`. |
+ 
+ - **Differential drive (`LC_DIFF = 1`)**: `OUT pins, 1` drives `{!tw, tw}` on `OUT_BASE` and `OUT_BASE + 1` (masked by `OUT_COUNT`).
+ - **Stall behavior**: during a TX stuff bit (`lc_stf_due`), autopull empty-FIFO stalls are suppressed so the stuff bit still emits on schedule; if an RX autopush stalls on a full FIFO, all LCU state is held unchanged.
+ - **Error flag**: `lc_err` is sticky and visible to the host at `STAT[6]`; clear it via `MOV isr, ...`, `CTRL.RESTART`, or reset.
+ 
+-## Assembler syntax (`pgasm`)
++## Assembler syntax
++
++One file is one program for one core, 128 words at most: `JMP` and wrap stay in a 128-word page
++(two programs fit a core's bank). `;` starts a comment.
+ 
+ ```
+ .program name
+ .define  NAME value
+-.clkdiv  N                    ; divider
+-.out     base count           ; OUT pins    (base may be a pin name: uo0, uio3, ui1)
+-.set     base count           ; SET pins
+-.in      base                 ; IN pins
+-.side    base count [pindirs] ; side-set pins
+-.jmp_pin pin
+-.opendrain
+-.shift   out|in left|right [autopull|autopush] [threshold]
+-.crc     poly [reflect] [in] [out]
+-.wrap_target / .wrap          ; free loop
+-label:   instr [args] [side v] [delay]
++.clkdiv  N                    ; clocks per tick; 4.5 or 390.625 use the fraction (1/256)
++.out     base count           ; OUT and MOV to pins, 0..16 pins (base: a number or uo0, uio3, ui1)
++.set     base count           ; SET pins, 0..8
++.side    base count [pindirs] ; side-set, 1..3 pins (or their directions)
++.in      base                 ; IN pins, WAIT PIN, WAIT MATCH, MOV from pins
++.jmp_pin pin                  ; JMP PIN and .dpll
++.opendrain                    ; a written 0 drives low, 1 releases
++.shift   out|in left|right [autopull|autopush] [threshold]    ; threshold: bits per word, default 16
++.fifo_join none|tx|rx         ; 4 + 4 words, or 8 in one direction
++.crc     poly [reflect] [in] [out] [wide]    ; which 1-bit shifts feed it
++.linecode nrz|nrzi|manchester|bmc [thomas|ieee | pol 0|1] [stuff N] [diff]
++.dpll    off|falling|rising|both    ; an edge on .jmp_pin restarts the divider
++.timing  ...                  ; a timing contract: see timing.md
++.origin  N                    ; where in the bank (default 0)
++.wrap_target / .wrap          ; the loop that costs nothing
++label:   instr [args] [side v] [[delay]]
+ ```
+ 
+-`python -m polyglot.asm prog.pga` prints the listing.
+-`python -m polyglot.run prog.pga --push ... --vcd out.vcd` runs it on the
+-cycle-accurate model.
+\ No newline at end of file
++`./pg asm prog.pga` prints the listing and checks the contracts; `./pg run prog.pga --push 0x48,0x69 --cycles 3000 --vcd
++out.vcd` runs the program on the cycle-accurate model. (`pgasm` in the comments and in CI is the assembler itself,
++`python3 -m polyglot.asm` with `tools/` on the path.)
+diff --git a/docs/programming.md b/docs/programming.md
+index e1c71d6c2dc38258553b770f318ca197e15048ad..dbca79b5de2cc28f92c3dab5de59af82d1ad829c 100644
+--- a/docs/programming.md
++++ b/docs/programming.md
+@@ -2,7 +2,10 @@
+ 
+ The protocols in `programs/` are **examples, not features**. Nothing in the
+ silicon knows what UART, I2C or USB is. This page walks through adding a
+-protocol after the chip has been made, using only the toolchain.
++protocol after the chip has been made, using only the toolchain. Eighteen programs were written from this page and
++[isa.md](isa.md) alone, by authors who saw no RTL and no tests ([held-out round 3](../heldout/round3/README.md)).
++A program is one file for one core, 128 words at most; the [playground](https://as5161.github.io/tt-polyglot/#bench)
++checks and runs one in the browser.
+ 
+ ## 1. Draw the waveform and count ticks
+ 
+@@ -41,20 +44,31 @@ shift register without losing a tick, and when the host stops sending the
+ `out` stalls with the line low, which is exactly the WS2812 latch/reset
+ condition.
+ 
+-## 3. Simulate without hardware
++## 3. State the timing
++
++Say in the program what the wire must do, in ticks:
+ 
+-```sh
+-python -m polyglot.run ws2812.pga --push 0xFF00,0x0F5A --cycles 2000 --vcd ws.vcd
+ ```
++.timing after bit bit 12 12      ; a bit cell, from the end of `out` to the next one
++.timing exact hi zero 4          ; 0 bit: high for 4 ticks
++```
++
++`./pg asm ws2812.pga` checks every contract on every path; `./pg prove ws2812.pga` proves it on the
++RTL of the whole chip, in all four cores ([timing.md](timing.md)). A slip in a delay is found
++here, before any waveform.
+ 
+-The simulator is the same model the RTL is verified against cycle by cycle,
+-so what you see in `ws.vcd` is what the chip will do.
++## 4. Simulate
++
++```sh
++./pg run ws2812.pga --push 0xFF00,0x0F5A --cycles 2000 --vcd ws.vcd
++```
+ 
+-`polyglot.bench` runs it with wires, stimuli and sigrok's decoders around it:
++The model behind this is the one the RTL is checked against clock by clock. `polyglot.bench` puts wires,
++devices and sigrok's decoders around it (run Python with `PYTHONPATH=tools`):
+ 
+ ```python
+-from polyglot.bench import Bench
+-b = Bench(nets=[("uo0", "ui0")])          # a jumper from uo0 to ui0
++from polyglot.bench import Bench, on_chip
++b = Bench(nets=[("uo0", "ui0")])           # a wire from uo0 to ui0
+ b.load(0, "programs/uart_tx.pga")
+ b.load(1, "programs/uart_rx.pga")
+ b.push(0, 0x48, 0x69)
+@@ -63,19 +77,38 @@ b.decode([("RX", "uo0")], "uart:rx=RX:baudrate=115200", "uart=rx-data")   # ['48
+ [w & 0xFFFF for w in b.rx[1]]              # words from core 1 (bit 23 = valid): [0x48, 0x69]
+ ```
+ 
+-`stim=f` puts a device on the pins: `f(t)` returns `{pin: level}` for the pins it
+-drives and can read what the chip drives in `b.m.pout` and `b.m.poe`.
+-`test/rtl` runs the same benches on the chip's RTL through its 24 pins.
++`b.trace` is the recording: one byte per clock, bit `i` for the `i`-th recorded pin.
++
++**A device on the pins** is a function: `Bench(stim=f)`, where `f(t)` returns `{pin: level}` for the pins the device
++drives at clock `t`, and may read what the chip drives in `b.m.pout` and `b.m.poe`. Three things to know:
++
++* The keys are pin numbers: `uio0` is 0, `uo0` is 8, `ui0` is 16 (`bench.pin("ui0")`).
++* On a pin that both sides drive, put the pin in `nets`, even alone: `nets=[("uio0",)]` makes it a wired-AND with
++  a pull-up. Otherwise the device's level simply replaces the chip's.
++* To save time the bench asks ahead while the chip is idle, sometimes twice for the same `t`. A device
++  that counts its own calls needs `PG_BENCH_SLOW=1` in the environment. For stimuli known in advance use
++  `Steps([(clock, {pin: level}), ...])`, which is also much faster.
++
++**The model is kinder than the chip** in two ways. It has no input synchroniser: on the chip an input
++is seen 2 clocks later. And its host moves a word in every clock, where a real one needs about 350 (section 6). Both
++are right in `on_chip()`, the same class on the chip's RTL, with programs and words going
++through the SPI pins:
++
++```python
++Bench = on_chip()                          # needs Verilator; builds the RTL the first time
++```
++
++Develop on the model, and believe the RTL.
+ 
+-## 4. Run on the chip
++## 5. Run on the chip
+ 
+ ```python
+-chip.load_json("ws2812.json", core=2)
++chip.load_json("ws2812.json", core=2)      # tools/polyglot/host.py, on the demo board's RP2350
+ chip.start(0b0100)
+ chip.push(2, 0xFF00, 0x0F5A)
+ ```
+ 
+-## 5. Count what the host can deliver
++## 6. Count what the host can deliver
+ 
+ The host port is SPI at clk/8 or slower: a frame is a 16-bit header and 24 bits per
+ word. At 60 MHz a word takes 192 clocks (3.2 us) inside a burst and about
+@@ -83,7 +116,8 @@ word. At 60 MHz a word takes 192 clocks (3.2 us) inside a burst and about
+ words deep, 8 with `.fifo_join`.
+ 
+ * **The wire is slower than that** (a 16-bit word lasts more than 6 us, up to
+-  about 2.6 Mbit/s): autopull and autopush, nothing else to do.
++  about 2.6 Mbit/s): autopull and autopush. One care: if a transfer opens with a count word, wait for the first data
++  word as well before the first edge (`pull ifempty`), or that edge waits for the host.
+ * **The wire is faster**: collect the message first. `mov osr, status` gives the
+   number of words in the TX FIFO in bits 2:0 (7 means 7 or 8); wait for enough of
+   them, then send without a gap (`usb_fs_tx`, `eth_10baset_tx`). Pack 16 bits in
+@@ -92,15 +126,21 @@ words deep, 8 with `.fifo_join`.
+   needs about 1,000 clocks (17 us) to answer it. Queue the answer beforehand and let
+   the program decide when to send it (`mil1553_rt`), or use a second core and a flag.
+ 
+-## 6. Traps
++## 7. Traps
+ 
+-Each of these was a bug in the program library, found on the chip's pins.
++Most of these were a bug in the program library or cost somebody an hour.
+ 
++* **Outputs are low until the first instruction** (and every `uio` is an input). A chip select or a serial line that rests
++  high goes there in the first instruction. Give the other side its idle time before the first `pull`: words may
++  already be waiting.
+ * `uo7` is the host's MISO. A window (`.out`, `.set`, `.side`) that covers it is an
+   assembler error.
+ * An input is seen 2 clocks after the pad, and an output changes 1 clock after its
+-  instruction. A device that answers a clock edge is read safely one whole clock period
+-  after that edge, as the next one goes out (`qspi_flash_read`).
++  instruction: N clocks after an instruction that makes an edge, you see the pad as it was N - 3 clocks after
++  that edge. A device that answers a clock edge is read safely one whole clock period
++  later, as the next edge goes out (`qspi_flash_read`).
++* `in` with autopush waits when the RX FIFO is full, and samples the pin only when the host has made room. If the
++  samples have to be on time, collect the message in the ISR and `push` at the end, or `push noblock`.
+ * A stuffed bit of the line-coding unit does not shift the OSR. If it falls between two
+   words the OSR is still empty after it, so a loop that counts words with `jmp x--`
+   counts one too many. Load the next word with `pull` before the `out`
+@@ -115,8 +155,11 @@ Each of these was a bug in the program library, found on the chip's pins.
+ 
+ | need | idiom |
+ |---|---|
+-| a message faster than the host port | `mov osr, status` / `out x, 3`: wait until it is in the FIFO |
++| a message faster than the host port | `mov osr, status` / `out x, 3`: wait until it is in the FIFO (shifting left, `out null, 13` comes first) |
+ | exact bit timing | delays on every instruction; make every branch path the same length |
++| a byte loop without a counter | `.shift out right 8` and `jmp !osre bit` |
++| wait, but not for ever | `poll: jmp !pin got` / `jmp x-- poll` |
++| XOR of all bytes sent | `.crc 0x0100 out`, MSB first: the top byte of the CRC |
+ | clock + data in one instruction | `out pins, 1 side 0 [1]` |
+ | sample in the middle of a bit | `wait 0 pin 0` on the start edge, then `set x, 7 [10]` |
+ | open-drain bus (I2C, 1-Wire, SMBus) | `.opendrain`: `set pins, 0` pulls low, `1` releases |
+diff --git a/docs/timing.md b/docs/timing.md
+index b8a0e1004d4409c3bb3155e7561f35eaa2af720e..23c544930c72a0f3d6e3bf82156fe1fe95188b10 100644
+--- a/docs/timing.md
++++ b/docs/timing.md
+@@ -1,21 +1,24 @@
+ # Timing contracts (`.timing`)
+ 
+-A program can state the timing it promises, and `pgasm --check-timing` proves it
+-on the control-flow graph. The model (`tools/polyglot/sim.py`) is then run against
+-the same program to make sure the proof and the model agree
+-(`tools/polyglot/timing_xcheck.py`, `test/proto/test_timing_proof.py`).
++A program states the timing it promises, and the assembler checks it on every
++path of the program (`./pg asm prog.pga`). What that check takes for granted
++about the chip, that an instruction takes `1 + delay` ticks and goes nowhere but where
++the graph says, is then proved for this program on the RTL of the whole chip, in each of the
++four cores, with the pins, the host and the other cores left free (`./pg prove prog.pga`,
++[verification.md](verification.md#programs-on-the-rtl)).
+ 
+ ```
+ .timing period bit 8            ; every pass round the loop at `bit` takes 8 ticks
+ .timing exact start bit 8       ; start -> bit is always 8 ticks
+ .timing range a b 5 7           ; a -> b takes 5..7 ticks
+-.timing after getb start 8 8    ; from the completion of blocking `getb` to `start`
++.timing after getb start 8 8    ; from the moment a blocking `getb` gets through, to `start`
+ .timing react w 3               ; pin write at most 3 ticks after blocking `w` completes
+ ```
+ 
+ The end label of `exact`, `range` and `after` may be several, `b1|b2|...`: the
+ first one reached ends the measurement (`exact hl0 hl0|hl1|dl0|dl1 12`). Trailing
+-`!lbl|lbl` names error exits (`!serr|ferr`) whose paths are not measured.
++`!lbl|lbl` names exits whose paths are not measured: error exits (`!serr|ferr`), or a normal way
++out into a loop that waits for something.
+ 
+ Labels name instructions. Times are in **ticks** (`1 + delay` per instruction);
+ the report also gives system clocks (ticks x `clkdiv`).
+@@ -24,8 +27,12 @@ the report also gives system clocks (ticks x `clkdiv`).
+ 
+ An instruction is *presented* when the previous one's `1 + delay` ticks are over.
+ Its side-set (and its main-op pin write, if it does not stall) happens on that
+-tick. `exact`, `range` and `period` measure presentation to presentation.
+-`after` and `react` start when a blocking instruction *completes*.
++tick. `exact`, `range` and `period` measure presentation to presentation. They may end at a
++blocking instruction, but not start at one: use `after`.
++
++`after A B` starts on the tick on which the blocking instruction `A` gets through, so `A`'s own
++`1 + delay` ticks count: `out pins, 1` followed by `jmp bit` is 2. `react` starts there too.
++`pull ifempty` and `push iffull` count as blocking.
+ 
+ Only **stall-free paths** are measured. A path that reaches another blocking
+ instruction (`wait`, blocking `push`/`pull`, `out` with autopull, `in` with
+@@ -37,19 +44,21 @@ world. The report says how many such paths there were.
+ | verdict | meaning |
+ |---|---|
+ | PASS | every measured path meets the contract. Sound: every branch outcome is treated as possible |
+-| FAIL | some path does not; the witness path is printed. It may be infeasible if the branch conditions exclude it |
+-| UNKNOWN | a data-dependent loop between the end points, a dynamic `mov pc` / `out pc`, more than 4096 paths, or no stall-free path |
++| FAIL | some path does not; the witness path is printed. It may be infeasible if the branch conditions exclude it. A contract across a loop counted with `jmp x--` fails like this, on the path that goes round once: state the period and the entry, or unroll the loop |
++| UNKNOWN | a data-dependent loop between the end points, a dynamic `mov pc` / `out pc`, more than 4096 paths, or no stall-free path. One branch into such a loop is enough: exclude it with `!label` |
+ | ERROR | the directive itself is wrong (unknown label, wrong argument count) |
+ 
+-FAIL and ERROR make `pgasm --check-timing` exit 1; UNKNOWN is a warning
+-(an error with `--strict`, and with `--require-pass`, which CI uses).
++CI accepts nothing but PASS (`pgasm --check-timing --require-pass --require-contract`).
++
++With a fractional `.clkdiv` a contract is about ticks: where it lands in clocks moves by one from tick to tick.
+ 
+ ## Reaction latency
+ 
+ `react` bounds ticks from the completion of a blocking `wait` to the first
+ instruction that writes a pin. For `wait ... gpio` the report also gives the
+ input-edge-to-`pout` latency in clocks: with `T` ticks and divider `d`,
+-**`T*d + 1 .. T*d + d`** (plus one clock to the pad, per `isa.md`). That formula is
++**`T*d + 1 .. T*d + d`**. From pad to pad add 3 clocks: 2 for the input synchroniser and 1 for
++the output register (`isa.md`). That formula is
+ checked against the model for every input phase (`test_timing_proof.py`).
+ It is not claimed for `wait ... pin/flag/match` or for fractional dividers.
+ 
+diff --git a/tools/polyglot/bench.py b/tools/polyglot/bench.py
+index 3778d54252e59f5fb34e00d17c3b58cd214f641a..2ea13bd561cd586259ac73b64a894f5c3246370b 100644
+--- a/tools/polyglot/bench.py
++++ b/tools/polyglot/bench.py
+@@ -22,6 +22,7 @@ import hashlib
+ import os
+ import re
+ import subprocess
++import sys
+ import tempfile
+ 
+ from .asm import assemble
+@@ -310,6 +311,22 @@ class Steps:
+         return self.ts[i] if i < len(self.ts) else 1 << 62
+ 
+ 
++def on_chip():
++    """`Bench` on the chip itself: the same interface, but the program runs on the
++    RTL of the whole chip behind its 24 pins.  Programs and words go through the SPI
++    port at clk/8 from a host that polls, and inputs pass the synchronisers.
++    Builds test/rtl with Verilator the first time."""
++    root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
++    sys.path.insert(0, os.path.join(root, "test", "rtl"))
++    import rtl_bench
++    build = os.path.join(root, "build", "rtl")
++    if not os.path.exists(os.path.join(build, "libchip.so")):
++        subprocess.run([os.path.join(root, "test", "rtl", "build.sh"), build], check=True)
++    if rtl_bench.LIB is None:
++        rtl_bench.open_lib(build)
++    return rtl_bench.ChipBench
++
++
+ class _Shim:
+     """Lets pgrun's register loader drive a Bench."""
+     def __init__(self, b):
