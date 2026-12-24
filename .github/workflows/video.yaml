@@ -1,0 +1,42 @@
+name: video
+
+# The film (video/): from a run of the RTL, the captures of the board and the
+# layout of the latest gds run to polyglot.mp4.
+on:
+  push:
+    paths:
+      - 'video/**'
+      - '.github/workflows/video.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: video-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  film:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          sudo apt-get update && sudo apt-get install -y verilator yosys ffmpeg sigrok-cli
+          pip install --break-system-packages python-sat==1.9.dev27 playwright klayout fonttools brotli opencv-python-headless numpy
+      - name: The submission of the latest gds run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list -R ${{ github.repository }} -w gds.yaml -b main -s success -L 1 --json databaseId -q '.[0].databaseId')
+          gh run download $id -R ${{ github.repository }} -n tt_submission -D sub
+      - run: video/build.sh build/film sub/tt_submission
+      - uses: actions/upload-artifact@v7
+        with:
+          name: film
+          path: |
+            build/film/polyglot.mp4
+            build/film/film.jpg
+            build/film/layout_small.jpg
