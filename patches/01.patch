@@ -1,0 +1,1246 @@
+diff --git a/fpga/parts/README.md b/fpga/parts/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..70d93cb76a65754ac96170411e5aea6b8340ac87
+--- /dev/null
++++ b/fpga/parts/README.md
+@@ -0,0 +1,63 @@
++# Real parts at the other end
++
++On the other benches the chip talks to itself or to a logic analyser. Here it talks to parts that somebody else has made, and all of them are on
++the desk already: those that sit on the Basys 3, and the ESP32 that serves as the bridge.
++
++| part | what the chip does with it | program |
++|---|---|---|
++| ESP32, JTAG port | reads the IDCODE of both processors; no software on the ESP32 takes part | `jtag_master` |
++| ESP32, UART | random bytes both ways, 115,200 to 3,000,000 baud, with and without parity | `uart_tx`, `uart_rx`, `uart_tx_parity`, `uart_rx_parity` |
++| ESP32, I²C controller | is its master, then its target | `i2c_master`, `i2c_target` |
++| ESP32, CAN controller | sends it frames that it acknowledges, and acknowledges its frames | `can_tx`, `can_rx` |
++| ESP32, a pin | hears recordings of 17 remote controls, learns each one and says it back; the ESP32 measures every pulse | `run_capture`, and what the learner writes |
++| SPI flash (Basys 3) | reads its name, writes a page, reads it over one wire and over four, erases it | `flash.pga`, `qspi_flash_read` |
++| FT2232HQ USB serial port (Basys 3) | random bytes both ways, 115,200 to 3,000,000 baud | `uart_tx`, `uart_rx` |
++| USB keyboard, through the board's PS/2 lines | reads what is typed, asks it for an echo | `ps2_host` |
++| four digits, VGA monitor | shows a number and a word that you read | `digits.pga`, `vga_sync`, [`screen.py`](screen.py) |
++
++Neither has been run on the board yet; both run in CI against models of the parts.
++
++## The ESP32: ten wires
++
++The board has the bitstream of [`fpga/basys3`](../basys3), and the bridge stays where it is (D5, D23, D19, D18 and GND on JA1 to JA5). Flash the sketch
++[`esp32_bridge.ino`](../esp32_bridge/esp32_bridge.ino) again: it has learned a few things. Then wire what you want to test:
++
++| test | ESP32 | Basys 3 |
++|---|---|---|
++| `jtag` | D13, D14, D15 | JB1, JB2, JB4 |
++| `serial` | D25, D26 | JA7, JC1 |
++| `i2c` | D22, D21 | JB7, JB8 |
++| `can` | D4 | JB10 |
++| `remotes` | D27, D33 | JA10, JC3 |
++
++```sh
++pip install pyserial
++python fpga/parts/esp32.py --port COM5            # everything, about three minutes
++python fpga/parts/esp32.py --port COM5 jtag can   # some of it
++```
++
++No resistors are needed: I²C runs at 50 kHz and CAN at 50 kbit/s on the ESP32's own pull-ups. With 2.2k to 4.7k from JB7, JB8 and JB10 to 3.3 V, add
++`--pullups` for 100 kHz and 500 kbit/s. When a test fails the script says which wires it needs.
++
++## The parts on the board: no wires
++
++This needs a bitstream of its own ([`onboard_top.v`](onboard_top.v), which has only wires between the chip and the parts). The ESP32 stays the bridge.
++
++```sh
++vivado -mode batch -source fpga/parts/build.tcl -tclargs program
++python fpga/parts/onboard.py --port COM5          # everything; it asks you to type and to read
++python fpga/parts/onboard.py --port COM5 demo     # type: the text appears on the digits (F1) or the monitor (F2), and on the serial port
++```
++
++Plug a USB keyboard into the board's USB socket, and a monitor into VGA if there is one. In the demo F1 and F2 give one core another
++program while the keyboard and the serial port go on. The flash test uses the last 64 KB, only if they are empty, and leaves them empty.
++
++## Without a board
++
++```sh
++fpga/parts/sim.sh build/parts
++python3 fpga/parts/esp32.py --sim build/parts     # the sketch itself, compiled for the PC, wired to the RTL
++python3 fpga/parts/onboard.py --sim build/parts   # onboard_top.v with two makes of flash, a keyboard, a monitor
++```
++
++CI also compiles the sketch with three versions of the Arduino core, and takes away each of the ten wires in turn: the test that needs it has to fail.
+diff --git a/fpga/parts/common.py b/fpga/parts/common.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..46a6948e192267c3ddc21ccbb4fb6882557e3f88
+--- /dev/null
++++ b/fpga/parts/common.py
+@@ -0,0 +1,128 @@
++"""What onboard.py and esp32.py share: the chip behind the bridge, and how a test ends.
++
++SPDX-License-Identifier: Apache-2.0
++"""
++import json
++import os
++import re
++import sys
++import time
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
++if os.path.join(ROOT, "tools") not in sys.path:
++    sys.path.insert(0, os.path.join(ROOT, "tools"))
++from polyglot import host, timing  # noqa: E402
++from polyglot.asm import assemble  # noqa: E402
++
++F_CLK = 60_000_000
++
++
++class Failed(Exception):
++    pass
++
++
++class Skipped(Exception):
++    pass
++
++
++def need(ok, what):
++    if not ok:
++        raise Failed(what)
++
++
++def source(path, *changes):
++    """A program of the repository, with other pins or another clock: (pattern, replacement), each of them once."""
++    with open(os.path.join(ROOT, path)) as f:
++        s = f.read()
++    for a, b in changes:
++        s, n = re.subn(a, b, s, count=1, flags=re.M)
++        assert n == 1, f"{path}: {a}"
++    return s
++
++
++class Chip(host.Host):
++    def __init__(self, link):
++        super().__init__(link.xfer)
++        self.link, self.on = link, 0
++        need(self.chip_id() == host.CHIP_ID, "no chip there: is the board programmed, and the bridge on JA1..JA4?")
++        self.stop()
++        self.write(host.R_CTRL, 0xF000)
++        self.write(host.R_LOOP, 0)
++        self.write(host.R_FLAGS, 0)
++
++    def run(self, core, src):
++        """Give a core another program while the others work."""
++        prog = assemble(src, f"core{core}")
++        assert all(c["status"] == "PASS" for c in timing.check_directives(prog)), "a timing contract does not hold"
++        self.on &= ~(1 << core)
++        self.write(host.R_CTRL, self.on)
++        self.load(prog, core)
++        self.on |= 1 << core
++        self.write(host.R_CTRL, self.on | 0x1110 << core)
++
++    def halt(self, core):
++        self.on &= ~(1 << core)
++        self.write(host.R_CTRL, self.on)
++
++    def push_all(self, core, words):
++        """Words that the program must not have to wait for: it stands still until they are all in the FIFO."""
++        self.write(host.R_CTRL, self.on & ~(1 << core))
++        self.push(core, *words)
++        self.write(host.R_CTRL, self.on)
++
++    def rest(self):
++        self.on = 0
++        self.stop()
++        self.write(host.R_CTRL, 0xF000)
++
++    def fetch(self, core, n, patience=2.0):
++        """n words out of an RX FIFO, which is filled faster than the bridge empties it."""
++        out, tries = [], 0
++        while len(out) < n:
++            k = min(128, n - len(out))
++            got = [w & 0xFFFF for w in host.parse_read(self.xfer(host.read_frame(host.creg(core, host.R_FIFO), k)), k) if w >> 23]
++            out += got
++            tries = 0 if got else tries + 1
++            need(tries * 0.004 < patience, f"{len(out)} of {n} words came")
++        return out
++
++    def talk(self, core, words, n, patience=2.0):
++        """Words into the TX FIFO as it has room, and n words out of the RX FIFO."""
++        words, out, tries = list(words), [], 0
++        while words or len(out) < n:
++            moved = False
++            if words and not self.tx_full(core):
++                self.push(core, words.pop(0))
++                moved = True
++            w = self.pop(core)
++            if w is not None:
++                out.append(w)
++                moved = True
++            tries = 0 if moved else tries + 1
++            need(tries * 0.008 < patience, f"{len(out)} of {n} words came")
++        return out
++
++
++def run_tests(chip, tests, names, tail=lambda: None):
++    """Run some of the tests ({name: function(chip, log)}).  Returns [dict(test=, result=, what= ...)]."""
++    results = []
++    for name in names:
++        log = {}
++        try:
++            how, what = "PASS", tests[name](chip, log)
++        except (Failed, Skipped) as e:
++            how, what = type(e).__name__.upper()[:4], str(e)
++        chip.rest()
++        tail()
++        print(f"{how:4}  {name}: {what}", flush=True)
++        results.append(dict(test=name, result=how, what=what, time=time.strftime("%Y-%m-%d %H:%M:%S"), **log))
++    return results
++
++
++def finish(results, path):
++    if path:
++        with open(path, "w") as f:
++            json.dump(results, f, indent=1)
++        print(f"written to {path}")
++    return 0 if all(r["result"] != "FAIL" for r in results) and any(r["result"] == "PASS" for r in results) else 1
+diff --git a/fpga/parts/esp32.py b/fpga/parts/esp32.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3a2b8fe475b5f773691370242b2ec7a53ded0259
+--- /dev/null
++++ b/fpga/parts/esp32.py
+@@ -0,0 +1,355 @@
++"""The chip and an ESP32: the bridge is a microcontroller with a UART, an I2C
++controller, a CAN controller and a JTAG port of its own, so it can be the other end.
++
++    python fpga/parts/esp32.py --port COM5 --list        # the wires, ten at most
++    python fpga/parts/esp32.py --port COM5               # all tests, about three minutes
++    python fpga/parts/esp32.py --port COM5 jtag can      # some of them
++    python3 fpga/parts/esp32.py --sim build/parts        # the same without a board (fpga/parts/sim.sh)
++
++The board has the bitstream of fpga/basys3 and the ESP32 the sketch of
++fpga/esp32_bridge from 24 Dec 2026 or later.
++
++    jtag       the ESP32's JTAG port, which works without any software: the chip asks
++               the two processors for their identification
++    serial     the ESP32's UART: random bytes both ways at three speeds, and with parity
++    i2c        the chip is the master of the ESP32, and then the other way round
++    can        frames both ways; each has to be acknowledged by the other side
++    remotes    the ESP32 plays recordings of 17 real remote controls on a wire.  The chip
++               has never heard of them; it learns each one and says it back, and the ESP32
++               measures what it says
++
++SPDX-License-Identifier: Apache-2.0
++"""
++import argparse
++import json
++import os
++import random
++import sys
++import time
++
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++from common import F_CLK, ROOT, Chip, Failed, finish, host, need, run_tests, source  # noqa: E402
++from polyglot import learn  # noqa: E402
++
++WIRES = [("jtag", "D13", "JB1", "TCK"), ("jtag", "D14", "JB2", "TMS"), ("jtag", "D15", "JB4", "TDO"),
++         ("serial", "D25", "JA7", "ESP32 to chip"), ("serial", "D26", "JC1", "chip to ESP32"),
++         ("i2c", "D22", "JB7", "SCL"), ("i2c", "D21", "JB8", "SDA"), ("can", "D4", "JB10", "the CAN line"),
++         ("remotes", "D27", "JA10", "ESP32 to chip"), ("remotes", "D33", "JC3", "chip to ESP32")]
++
++
++class Esp32:
++    """The ESP32 behind a serial port: the bridge to the chip, and its own controllers."""
++
++    def __init__(self, ser):
++        self.ser = ser
++
++    def _answer(self, n, patience):
++        self.ser.timeout = patience
++        got = self.ser.read(n)
++        if len(got) != n:
++            raise SystemExit("the ESP32 does not answer.  Has it the sketch fpga/esp32_bridge/esp32_bridge.ino as it is now?")
++        return got
++
++    def xfer(self, data):
++        self.ser.write(len(data).to_bytes(2, "big") + data)
++        return self._answer(len(data), 2)
++
++    def part(self, op, data=b"", patience=5):
++        """Ask one of its controllers for something: see the letters in the sketch."""
++        self.ser.write(b"\xff\xfe" + op.encode() + len(data).to_bytes(2, "big") + bytes(data))
++        return self._answer(int.from_bytes(self._answer(2, patience), "big"), patience)
++
++    def record(self, fifo, wait, quiet, play=False):
++        """The words that come out of a FIFO until none has come for `quiet` ms; `play` starts the pattern of 'P'."""
++        self.ser.write(b"\xff\xff" + b"".join(x.to_bytes(2, "big") for x in (fifo, wait, quiet, 0x8000 * play)))
++        n = int.from_bytes(self._answer(2, (wait + quiet) / 1000 + 10), "big")
++        w = self._answer(3 * n, 5)
++        return [int.from_bytes(w[i:i + 3], "big") & 0xFFFF for i in range(0, len(w), 3)]
++
++
++def u16(*v):
++    return b"".join(x.to_bytes(2, "big") for x in v)
++
++
++# ---------------------------------------------------------------- JTAG
++
++def jtag(chip, log):
++    chip.run(0, source("programs/jtag_master.pga"))
++    chip.push(0, 0x0000, 0x8000 | 63, 0, 0, 0, 0)          # reset, then 64 bits through the data registers
++    w = chip.fetch(0, 5)
++    ids = [w[0] | w[1] << 16, w[2] | w[3] << 16]
++    log["ids"] = [f"{x:08X}" for x in ids]
++    need(ids == [0x120034E5] * 2, f"the ESP32's two processors should say 120034E5 twice; this came: {' '.join(log['ids'])}")
++    return "both processors of the ESP32 give their IDCODE, 120034E5"
++
++
++# ---------------------------------------------------------------- the UART
++
++def serial(chip, log):
++    log["bytes"] = {}
++    for baud, parity in ((115_200, "N"), (115_200, "E"), (1_000_000, "N"), (3_000_000, "N")):
++        kind = "_parity" if parity == "E" else ""
++        div = (r"^\.clkdiv 65", f".clkdiv {F_CLK / 8 / baud:.4f}")
++        chip.link.part("U", baud.to_bytes(4, "big") + parity.encode())
++        chip.run(2, source(f"programs/uart_tx{kind}.pga", div, (r"^\.shift", ".fifo_join tx\n.shift")))
++        chip.run(3, source(f"programs/uart_rx{kind}.pga", div, (r"^\.shift", ".fifo_join rx\n.shift")))
++        chip.link.part("u", u16(0))
++        chip.write(host.R_FLAGS, 0)
++        for _ in range(8):
++            a, b = random.randbytes(8), random.randbytes(8)
++            chip.link.part("u", u16(0) + a)
++            got = bytes(chip.fetch(3, 8))
++            need(got == a, f"{baud} baud: the ESP32 sent {a.hex()} and the chip read {got.hex()}")
++            chip.push(2, *b)
++            got = chip.link.part("u", u16(8))
++            need(got == b, f"{baud} baud: the chip sent {b.hex()} and the ESP32 read {got.hex()}")
++        need(not chip.read(host.R_FLAGS) & 3, f"{baud} baud: a stop bit or a parity bit was wrong")
++        log["bytes"][f"{baud} 8{parity}1"] = 128
++    return "64 random bytes each way at 115,200 (8N1 and 8E1), 1,000,000 and 3,000,000 baud"
++
++
++# ---------------------------------------------------------------- I2C
++
++def i2c(chip, log):
++    log["kHz"] = khz = 100 if chip.link.pullups else 50
++    word = lambda b, start=0, stop=0, ack=1: start << 15 | stop << 14 | (b << 1 | ack) << 5  # noqa: E731
++
++    # the chip is the master, the ESP32 a device with address 0x55
++    chip.run(0, source("programs/i2c_master.pga", (r"^\.clkdiv 43", f".clkdiv {43 * 100 // khz}")))
++    for i in range(8):
++        a, b = random.randbytes(6), random.randbytes(6)
++        need(chip.link.part("I", bytes([0x55]) + b)[0], "the ESP32 cannot start its I2C controller")
++        got = chip.talk(0, [word(0xAA, 1), *(word(x) for x in a[:-1]), word(a[-1], 0, 1)], 7)
++        need(not any(w & 1 for w in got), f"the ESP32 did not acknowledge: {' '.join(f'{w:03X}' for w in got)}" + chip.link.lines())
++        got = chip.talk(0, [word(0xAB, 1), *[word(0xFF, ack=0)] * 5, word(0xFF, 0, 1)], 7)
++        need(not got[0] & 1 and bytes(w >> 1 & 0xFF for w in got[1:]) == b, f"the ESP32 had {b.hex()} to say; the chip read {' '.join(f'{w:03X}' for w in got)}")
++        need((got := chip.link.part("i")) == a, f"the chip wrote {a.hex()} and the ESP32 heard {got.hex()}")
++    need(chip.talk(0, [word(0x2A << 1, 1, 1)], 1)[0] & 1, "somebody answers at an address that nobody has")
++    chip.halt(0)
++
++    # the ESP32 is the master, the chip a device with address 0x42
++    chip.run(1, source("programs/i2c_target.pga"))
++    for i in range(8):
++        a, b = random.randbytes(4), random.randbytes(4)
++        got = chip.link.part("M", u16(khz) + bytes([0x42, 0]) + a)
++        need(got[0] == 0, f"the ESP32 as master: error {got[0]} when it wrote" + chip.link.lines())
++        need((got := bytes(chip.fetch(1, 4))) == a, f"the ESP32 wrote {a.hex()} and the chip heard {got.hex()}")
++        chip.push(1, *b)
++        got = chip.link.part("M", u16(khz) + bytes([0x42, 4]))
++        need(got[1:] == b, f"the chip had {b.hex()} to say and the ESP32 read {got[1:].hex()}")
++    need(chip.link.part("M", u16(khz) + bytes([0x43, 0]) + b"x")[0] == 2, "the chip answers at an address that is not its own")
++    return f"{khz} kHz: 48 random bytes each way as master, 32 each way as target"
++
++
++# ---------------------------------------------------------------- CAN
++
++def can_words(ident, rtr, dlc, data):
++    """A frame for programs/can_tx.pga."""
++    bits = f"{ident:011b}{rtr}00{dlc:04b}" + "".join(f"{b:08b}" for b in data)
++    return [len(bits) - 1] + [int(bits[i:i + 16].ljust(16, "0"), 2) for i in range(0, len(bits), 16)]
++
++
++def can(chip, log):
++    log["frames"] = {}
++    for kbit in (50, 500) if chip.link.pullups else (50,):
++        ok = chip.link.part("C", u16(kbit) + b"\0")[0]
++        need(ok != 2, "the CAN line is low although nobody talks: is D4 on JB10?")
++        need(ok, "the ESP32 cannot start its CAN controller")
++
++        def frame(i):
++            rtr, dlc = int(i % 8 == 7), random.randrange(9) if i > 8 else i % 9
++            return random.randrange(0x7F0), rtr, dlc, b"" if rtr else random.randbytes(dlc)
++
++        def trouble():
++            s = chip.link.part("s")
++            v = dict(zip(("state", "tx errors", "rx errors", "failed", "lost", "bus errors", "line"), (int.from_bytes(s[i:i + 2], "big") for i in range(0, len(s), 2))))
++            chip.rest()
++            chip.link.part("C", u16(kbit) + b"\1")          # does the ESP32 hear itself on that wire?
++            alone = chip.link.part("c", bytes([1, 0x55, 2, 1, 0xA5]))[0] == 1 and chip.link.part("r", u16(100)) == bytes([1, 0x55, 0, 1, 0xA5])
++            return f"  [{', '.join(f'{k} {x}' for k, x in v.items())}; the ESP32 {'hears' if alone else 'does not hear'} itself on D4]"
++
++        # the chip sends, the ESP32's controller has to acknowledge each frame
++        chip.run(2, source("programs/can_tx.pga", (r"^\.clkdiv 5$", f".clkdiv {5 * 500 // kbit}\n.fifo_join tx")))
++        for i in range(24):
++            f = frame(i)
++            chip.write(host.R_FLAGS, 0)
++            chip.push_all(2, can_words(*f))
++            r = chip.link.part("r", u16(200))
++            got = r and (int.from_bytes(r[:2], "big"), r[2], r[3], r[4:])
++            flags = chip.read(host.R_FLAGS) & 0xE
++            if got != f or flags != 2:
++                raise Failed(f"{kbit} kbit/s: the chip sent {f} and the ESP32 got {got}; flags {flags:X}{trouble()}")
++        chip.halt(2)
++
++        # the ESP32 sends, the chip has to acknowledge
++        chip.run(3, source("programs/can_rx.pga", (r"^\.define TXD uio6", ".define TXD uio7"), (r"^\.define RXD uio6", ".define RXD uio7"),
++                           (r"^\.clkdiv 10\.07", f".clkdiv {10.07 * 500 / kbit:.2f}")))
++        chip.link.sleep(0.01)
++        for i in range(24):
++            ident, rtr, dlc, data = f = frame(i)
++            chip.write(host.R_FLAGS, 0)
++            ack = chip.link.part("c", u16(ident) + bytes([rtr, dlc]) + data.ljust(8, b"\0"))[0]
++            left = 19 + 8 * len(data)
++            w = chip.fetch(3, 1 + (left + 13) // 14) if ack else []
++            bits = "".join(f"{x:0{min(14, left - 14 * k)}b}" for k, x in enumerate(w[1:]))
++            got = w and (w[0] >> 3, w[0] >> 2 & 1, int(bits[:4], 2), bytes(int(bits[4 + 8 * k:12 + 8 * k], 2) for k in range(len(data))))
++            flags = chip.read(host.R_FLAGS) & 0x70
++            if not ack or got != f or flags != 0x10:
++                raise Failed(f"{kbit} kbit/s: the ESP32 sent {f}, {'acknowledged' if ack else 'not acknowledged'}, and the chip got {got}; flags {flags:X}{trouble()}")
++        chip.halt(3)
++        s = chip.link.part("s")
++        need(not any(s[2:12]), f"{kbit} kbit/s: the ESP32 counted errors: {s.hex(' ', 2)}")
++        log["frames"][f"{kbit} kbit/s"] = 48
++    return f"24 random frames each way at {' and '.join(log['frames'])}, all acknowledged, no error counted by the ESP32"
++
++
++# ---------------------------------------------------------------- remote controls, on a wire
++
++def remotes(chip, log):
++    with open(os.path.join(ROOT, "playground", "remotes.json")) as f:
++        examples = json.load(f)
++    chip.run(1, source("tools/polyglot/run_capture.pga", (r"^\.clkdiv  15", ".clkdiv  60")))      # 1 us: runs up to 65 ms
++    log["remotes"], farthest, times = [], 0, 0
++    for x in examples[:chip.link.few]:
++        name = x["name"]
++        runs = [min(d, 65_000) for d in x["raw"]]
++        chip.link.part("P", u16(*(runs if len(runs) & 1 else runs[:-1])))
++        while chip.pop(1) is not None:
++            pass
++        words = chip.link.record(host.creg(1, host.R_FIFO), 1000, 100, play=True)
++        need(len(words) > 2, f"{name}: the chip heard nothing")
++        try:
++            p, said = learn.hear([(1, None)] + learn.capture_runs([0, *words], 60))
++            src = learn.write_program(p)
++        except ValueError as e:
++            raise Failed(f"{name}: {e}") from None
++        chip.run(3, src)
++        chip.link.sleep(0.002)
++        say = [(f, h, b) for f, _, h, b in said if b is not None]
++        words = [w for _, h, b in say for w in learn.host_words(p, b, h)]
++        got = chip.link.part("A", u16(host.creg(3, host.R_FIFO), round(p.gap / 60_000) + 40) + u16(*words), 30)
++        need(len(got) > 1, f"{name}: the ESP32 heard nothing from the chip")
++        level, back = got[0], []
++        for i in range(1, len(got), 4):
++            level = 1 - level
++            back.append((level, int.from_bytes(got[i:i + 4], "big") / 10))
++        k = 0
++        for frame, _, _ in say:                             # every pulse and every space of every frame
++            mine = back[k:k + len(frame)]
++            need([lv for lv, _ in mine] == [lv for lv, _ in frame], f"{name}: the chip said something else, {len(back)} runs for {sum(len(f) + 1 for f, *_ in say) - 1}")
++            for (_, a), (_, b) in zip(mine, frame):
++                off = abs(a - b / 60)
++                farthest, times = max(farthest, off), times + 1
++                need(off <= max(100, b / 240), f"{name}: {a} us for {b / 60:.0f}")
++            k += len(frame) + 1
++        need(k == len(back) + 1, f"{name}: the chip said more than that")
++        again = p.read([(1, None)] + [(lv, d * 60) for lv, d in back])
++        need(again and [b for *_, b in again if b is not None] == [b for *_, b in say], f"{name}: the message has changed")
++        chip.halt(3)
++        log["remotes"].append(dict(name=name, protocol=repr(p), frames=len(say)))
++        chip.link.say(f"{name}: {len(say)} frame{'s' * (len(say) != 1)}, {p.kind}")
++    return f"{len(log['remotes'])} remote controls heard, learned and said back; the ESP32 measured {times:,} times, the farthest {farthest:.0f} us from the recording"
++
++
++TESTS = dict(jtag=jtag, serial=serial, i2c=i2c, can=can, remotes=remotes)
++
++
++# ---------------------------------------------------------------- the two benches
++
++class Board(Esp32):
++    sleep = staticmethod(time.sleep)
++    few = None
++
++    def __init__(self, port, pullups):
++        import serial
++        try:
++            super().__init__(serial.Serial(port, 115200, timeout=2))
++        except serial.SerialException as e:
++            raise SystemExit(f"{e}.  Is it open in another program?") from None
++        self.pullups = pullups
++        time.sleep(2.0)                                   # opening the port resets the ESP32
++        self.ser.reset_input_buffer()
++
++    def say(self, s):
++        print(f"      {s}", flush=True)
++
++    def lines(self):
++        """What the chip sees on the I2C lines while nobody talks."""
++        v = host.parse_read(self.xfer(host.read_frame(host.R_PINS, 1)), 1)[0]
++        return f"  [the chip sees SCL {v >> 4 & 1}, SDA {v >> 5 & 1}; both should be 1]"
++
++
++class Sim(Board):
++    """The sketch itself on a simulated ESP32, wired to the simulated Basys 3 (sim_esp32.cpp)."""
++
++    def __init__(self, lib, pullups, few, cut):
++        import ctypes as C
++        self.C, self.lib = C, C.CDLL(os.path.join(os.path.abspath(lib), "libesp32.so"))
++        self.lib.esp_new.argtypes = [C.c_int, C.c_int]
++        self.lib.esp_write.argtypes = [C.c_char_p, C.c_int]
++        self.lib.esp_read.argtypes = [C.c_char_p, C.c_int, C.c_uint64]
++        self.lib.esp_run.argtypes, self.lib.esp_run.restype = [C.c_uint64], None
++        self.lib.esp_time.restype = C.c_uint64
++        self.lib.esp_stats.argtypes = [C.POINTER(C.c_uint32)]
++        self.lib.esp_cut.argtypes = [C.c_uint64]
++        self.lib.esp_cut(sum(1 << int(w[1:]) for w in cut))
++        self.lib.esp_new(20 if pullups else 180, 5)       # the lines rise in 3 us with the ESP32's own pull-ups, in 0.3 with real ones
++        self.pullups, self.few, self.timeout = pullups, few, 2
++        Esp32.__init__(self, self)
++
++    def write(self, b):
++        self.lib.esp_write(bytes(b), len(b))
++
++    def read(self, n):
++        r = self.C.create_string_buffer(n + 1)
++        k = self.lib.esp_read(r, n, round(self.timeout * F_CLK))
++        return r.raw[:k]
++
++    def sleep(self, s):
++        self.lib.esp_run(round(s * F_CLK))
++
++    def say(self, s):
++        pass
++
++
++def main():
++    ap = argparse.ArgumentParser(description="The chip and an ESP32")
++    ap.add_argument("tests", nargs="*", help=f"{', '.join(TESTS)}; none: all")
++    ap.add_argument("--port", default=os.environ.get("POLYGLOT_PORT", "COM5"), help="the ESP32's serial port")
++    ap.add_argument("--pullups", action="store_true", help="there are 2.2k to 4.7k from JB7, JB8 and JB10 to 3.3 V: I2C at 100 kHz, CAN at 500 kbit/s too")
++    ap.add_argument("--list", action="store_true", help="print the wires")
++    ap.add_argument("--log", default="esp32.json", help="where the results go")
++    ap.add_argument("--sim", metavar="DIR", help="the simulated bench of fpga/parts/sim.sh")
++    ap.add_argument("--few", type=int, help="with --sim: only so many remote controls")
++    ap.add_argument("--cut", nargs="*", default=[], metavar="D13", help="with --sim: without these wires")
++    ap.add_argument("--seed", type=int)
++    a = ap.parse_args()
++    if unknown := set(a.tests) - set(TESTS):
++        ap.error(f"no test {', '.join(unknown)}")
++    names = a.tests or list(TESTS)
++    if a.list:
++        print("test      ESP32   Basys 3   what")
++        for test, esp, pmod, what in WIRES:
++            if test in names:
++                print(f"{test:9} {esp:7} {pmod:9} {what}")
++        print("and the bridge as always: D5 JA1, D23 JA2, D19 JA3, D18 JA4, GND JA5")
++        return 0
++    if a.seed is not None:
++        random.seed(a.seed)
++    link = Sim(a.sim, a.pullups, a.few, a.cut) if a.sim else Board(a.port, a.pullups)
++    try:
++        chip = Chip(link)
++    except Failed as e:
++        raise SystemExit(str(e)) from None
++    results = run_tests(chip, TESTS, names, lambda: link.part("X"))
++    if bad := [r["test"] for r in results if r["result"] == "FAIL"]:
++        print("to check:", ", ".join(f"{esp}-{pmod} ({what})" for test, esp, pmod, what in WIRES if test in bad))
++    if a.sim and not a.cut:
++        s = (link.C.c_uint32 * 3)()
++        link.lib.esp_stats(s)
++        assert not any(s[:2]), f"{s[0]} clocks with two drivers on one line, {s[1]} bad bytes on the UART"
++    return finish(results, None if a.sim else a.log)
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/fpga/parts/onboard.xdc b/fpga/parts/onboard.xdc
+new file mode 100644
+index 0000000000000000000000000000000000000000..5bea8a62ae71859d7dd919335c89e03eab1b64e1
+--- /dev/null
++++ b/fpga/parts/onboard.xdc
+@@ -0,0 +1,88 @@
++## The parts on a Basys 3 (xc7a35tcpg236-1), for onboard_top.v.  Pins from Digilent's Basys-3-Master.xdc.
++set_property -dict { PACKAGE_PIN W5 IOSTANDARD LVCMOS33 } [get_ports clk100]
++create_clock -add -name sys_clk_pin -period 10.00 -waveform {0 5} [get_ports clk100]
++set_property -dict { PACKAGE_PIN U18 IOSTANDARD LVCMOS33 } [get_ports btnC]
++
++## Pmod JA: the host port, and ui1..ui3 on JA8..JA10
++set_property -dict { PACKAGE_PIN J1 IOSTANDARD LVCMOS33 PULLUP true } [get_ports ja_cs_n]
++set_property -dict { PACKAGE_PIN L2 IOSTANDARD LVCMOS33 }             [get_ports ja_mosi]
++set_property -dict { PACKAGE_PIN J2 IOSTANDARD LVCMOS33 }             [get_ports ja_miso]
++set_property -dict { PACKAGE_PIN G2 IOSTANDARD LVCMOS33 }             [get_ports ja_sck]
++set_property -dict { PACKAGE_PIN K2 IOSTANDARD LVCMOS33 }             [get_ports {ja_ui[1]}]
++set_property -dict { PACKAGE_PIN H2 IOSTANDARD LVCMOS33 }             [get_ports {ja_ui[2]}]
++set_property -dict { PACKAGE_PIN G3 IOSTANDARD LVCMOS33 PULLUP true } [get_ports {ja_ui[3]}]
++
++## Pmod JC: uo0..uo6
++set_property -dict { PACKAGE_PIN K17 IOSTANDARD LVCMOS33 } [get_ports {jc_uo[0]}]
++set_property -dict { PACKAGE_PIN M18 IOSTANDARD LVCMOS33 } [get_ports {jc_uo[1]}]
++set_property -dict { PACKAGE_PIN N17 IOSTANDARD LVCMOS33 } [get_ports {jc_uo[2]}]
++set_property -dict { PACKAGE_PIN P18 IOSTANDARD LVCMOS33 } [get_ports {jc_uo[3]}]
++set_property -dict { PACKAGE_PIN L17 IOSTANDARD LVCMOS33 } [get_ports {jc_uo[4]}]
++set_property -dict { PACKAGE_PIN M19 IOSTANDARD LVCMOS33 } [get_ports {jc_uo[5]}]
++set_property -dict { PACKAGE_PIN P17 IOSTANDARD LVCMOS33 } [get_ports {jc_uo[6]}]
++
++## The USB keyboard, seen through the PS/2 lines of the board's USB controller
++set_property -dict { PACKAGE_PIN C17 IOSTANDARD LVCMOS33 PULLUP true } [get_ports ps2_clk]
++set_property -dict { PACKAGE_PIN B17 IOSTANDARD LVCMOS33 PULLUP true } [get_ports ps2_data]
++
++## The USB serial port
++set_property -dict { PACKAGE_PIN B18 IOSTANDARD LVCMOS33 PULLUP true } [get_ports uart_rxd]
++set_property -dict { PACKAGE_PIN A18 IOSTANDARD LVCMOS33 }             [get_ports uart_txd]
++
++## The SPI flash
++set_property -dict { PACKAGE_PIN K19 IOSTANDARD LVCMOS33 PULLUP true } [get_ports flash_cs_n]
++set_property -dict { PACKAGE_PIN D18 IOSTANDARD LVCMOS33 PULLUP true } [get_ports {flash_dq[0]}]
++set_property -dict { PACKAGE_PIN D19 IOSTANDARD LVCMOS33 PULLUP true } [get_ports {flash_dq[1]}]
++set_property -dict { PACKAGE_PIN G18 IOSTANDARD LVCMOS33 PULLUP true } [get_ports {flash_dq[2]}]
++set_property -dict { PACKAGE_PIN F18 IOSTANDARD LVCMOS33 PULLUP true } [get_ports {flash_dq[3]}]
++
++## Four digits
++set_property -dict { PACKAGE_PIN W7 IOSTANDARD LVCMOS33 } [get_ports {seg[0]}]
++set_property -dict { PACKAGE_PIN W6 IOSTANDARD LVCMOS33 } [get_ports {seg[1]}]
++set_property -dict { PACKAGE_PIN U8 IOSTANDARD LVCMOS33 } [get_ports {seg[2]}]
++set_property -dict { PACKAGE_PIN V8 IOSTANDARD LVCMOS33 } [get_ports {seg[3]}]
++set_property -dict { PACKAGE_PIN U5 IOSTANDARD LVCMOS33 } [get_ports {seg[4]}]
++set_property -dict { PACKAGE_PIN V5 IOSTANDARD LVCMOS33 } [get_ports {seg[5]}]
++set_property -dict { PACKAGE_PIN U7 IOSTANDARD LVCMOS33 } [get_ports {seg[6]}]
++set_property -dict { PACKAGE_PIN V7 IOSTANDARD LVCMOS33 } [get_ports dp]
++set_property -dict { PACKAGE_PIN U2 IOSTANDARD LVCMOS33 } [get_ports {an[0]}]
++set_property -dict { PACKAGE_PIN U4 IOSTANDARD LVCMOS33 } [get_ports {an[1]}]
++set_property -dict { PACKAGE_PIN V4 IOSTANDARD LVCMOS33 } [get_ports {an[2]}]
++set_property -dict { PACKAGE_PIN W4 IOSTANDARD LVCMOS33 } [get_ports {an[3]}]
++
++## VGA
++set_property -dict { PACKAGE_PIN G19 IOSTANDARD LVCMOS33 } [get_ports {vga_r[0]}]
++set_property -dict { PACKAGE_PIN H19 IOSTANDARD LVCMOS33 } [get_ports {vga_r[1]}]
++set_property -dict { PACKAGE_PIN J19 IOSTANDARD LVCMOS33 } [get_ports {vga_r[2]}]
++set_property -dict { PACKAGE_PIN N19 IOSTANDARD LVCMOS33 } [get_ports {vga_r[3]}]
++set_property -dict { PACKAGE_PIN J17 IOSTANDARD LVCMOS33 } [get_ports {vga_g[0]}]
++set_property -dict { PACKAGE_PIN H17 IOSTANDARD LVCMOS33 } [get_ports {vga_g[1]}]
++set_property -dict { PACKAGE_PIN G17 IOSTANDARD LVCMOS33 } [get_ports {vga_g[2]}]
++set_property -dict { PACKAGE_PIN D17 IOSTANDARD LVCMOS33 } [get_ports {vga_g[3]}]
++set_property -dict { PACKAGE_PIN N18 IOSTANDARD LVCMOS33 } [get_ports {vga_b[0]}]
++set_property -dict { PACKAGE_PIN L18 IOSTANDARD LVCMOS33 } [get_ports {vga_b[1]}]
++set_property -dict { PACKAGE_PIN K18 IOSTANDARD LVCMOS33 } [get_ports {vga_b[2]}]
++set_property -dict { PACKAGE_PIN J18 IOSTANDARD LVCMOS33 } [get_ports {vga_b[3]}]
++set_property -dict { PACKAGE_PIN P19 IOSTANDARD LVCMOS33 } [get_ports vga_hs]
++set_property -dict { PACKAGE_PIN R19 IOSTANDARD LVCMOS33 } [get_ports vga_vs]
++
++## LEDs
++set_property -dict { PACKAGE_PIN U16 IOSTANDARD LVCMOS33 } [get_ports {led[0]}]
++set_property -dict { PACKAGE_PIN E19 IOSTANDARD LVCMOS33 } [get_ports {led[1]}]
++set_property -dict { PACKAGE_PIN U19 IOSTANDARD LVCMOS33 } [get_ports {led[2]}]
++set_property -dict { PACKAGE_PIN V19 IOSTANDARD LVCMOS33 } [get_ports {led[3]}]
++set_property -dict { PACKAGE_PIN W18 IOSTANDARD LVCMOS33 } [get_ports {led[4]}]
++set_property -dict { PACKAGE_PIN U15 IOSTANDARD LVCMOS33 } [get_ports {led[5]}]
++set_property -dict { PACKAGE_PIN U14 IOSTANDARD LVCMOS33 } [get_ports {led[6]}]
++set_property -dict { PACKAGE_PIN V14 IOSTANDARD LVCMOS33 } [get_ports {led[7]}]
++set_property -dict { PACKAGE_PIN V13 IOSTANDARD LVCMOS33 } [get_ports {led[8]}]
++set_property -dict { PACKAGE_PIN V3  IOSTANDARD LVCMOS33 } [get_ports {led[9]}]
++set_property -dict { PACKAGE_PIN W3  IOSTANDARD LVCMOS33 } [get_ports {led[10]}]
++set_property -dict { PACKAGE_PIN U3  IOSTANDARD LVCMOS33 } [get_ports {led[11]}]
++set_property -dict { PACKAGE_PIN P3  IOSTANDARD LVCMOS33 } [get_ports {led[12]}]
++set_property -dict { PACKAGE_PIN N3  IOSTANDARD LVCMOS33 } [get_ports {led[13]}]
++set_property -dict { PACKAGE_PIN P1  IOSTANDARD LVCMOS33 } [get_ports {led[14]}]
++set_property -dict { PACKAGE_PIN L1  IOSTANDARD LVCMOS33 } [get_ports {led[15]}]
++
++set_property CONFIG_VOLTAGE 3.3 [current_design]
++set_property CFGBVS VCCO [current_design]
+diff --git a/fpga/parts/onboard_top.v b/fpga/parts/onboard_top.v
+new file mode 100644
+index 0000000000000000000000000000000000000000..1fa910d2e3cf8fed5b1e087903ed7abfbb25147b
+--- /dev/null
++++ b/fpga/parts/onboard_top.v
+@@ -0,0 +1,88 @@
++// Polyglot on a Digilent Basys 3, connected to the parts that sit on the board:
++// the USB keyboard (its controller speaks PS/2), the USB serial port (an
++// FT2232HQ), the SPI flash, the four digits and the VGA socket.  Nothing but
++// wires between the chip and them, and no jumpers:
++//
++//   uio0 uio1        PS/2 clock and data
++//   uio2 .. uio5     flash SCK, CS#, DQ0, DQ1; and the anodes AN0 .. AN3
++//   uio6             serial port, to the PC; and flash DQ2
++//   uio7             flash DQ3
++//   uo0 .. uo6       segments A .. G; and VGA: HS, VS, the background, the letters
++//   ui0              serial port, from the PC
++//
++// The host port is the ESP32 bridge on JA1..JA4, and ui1..ui3 and uo0..uo6 are
++// on JA and JC as well, all as in basys3_top.v.
++// SPDX-License-Identifier: Apache-2.0
++`default_nettype none
++module onboard_top (
++    input  wire        clk100,
++    input  wire        btnC,             // reset
++    input  wire        ja_cs_n,
++    input  wire        ja_mosi,
++    output wire        ja_miso,
++    input  wire        ja_sck,
++    input  wire [3:1]  ja_ui,
++    output wire [6:0]  jc_uo,
++    inout  wire        ps2_clk,
++    inout  wire        ps2_data,
++    input  wire        uart_rxd,         // from the PC
++    output wire        uart_txd,         // to the PC
++    output wire        flash_cs_n,       // SCK goes through the configuration clock pin
++    inout  wire [3:0]  flash_dq,
++    output wire [6:0]  seg,
++    output wire        dp,
++    output wire [3:0]  an,
++    output wire        vga_hs,
++    output wire        vga_vs,
++    output wire [3:0]  vga_r,
++    output wire [3:0]  vga_g,
++    output wire [3:0]  vga_b,
++    output wire [15:0] led
++);
++  // 100 MHz to 60 MHz, and a reset that ends with the clock running
++  wire fb, clk_raw, clk, locked;
++  MMCME2_BASE #(.BANDWIDTH("OPTIMIZED"), .CLKFBOUT_MULT_F(9.0), .CLKIN1_PERIOD(10.0), .CLKOUT0_DIVIDE_F(15.0), .DIVCLK_DIVIDE(1)) u_mmcm (
++      .CLKIN1(clk100), .CLKFBIN(fb), .CLKFBOUT(fb), .CLKOUT0(clk_raw), .LOCKED(locked), .PWRDWN(1'b0), .RST(1'b0));
++  BUFG u_bufg (.I(clk_raw), .O(clk));
++  reg [2:0] rst_sync = 3'b000;
++  wire go = locked & ~btnC;
++  always @(posedge clk or negedge go)
++    if (!go) rst_sync <= 3'b000;
++    else     rst_sync <= {rst_sync[1:0], 1'b1};
++
++  wire [7:0] uio_in, uio_out, uio_oe, uo;
++  tt_um_polyglot u_chip (
++      .ui_in({ja_cs_n, ja_sck, ja_mosi, 1'b0, ja_ui, uart_rxd}), .uo_out(uo),
++      .uio_in(uio_in), .uio_out(uio_out), .uio_oe(uio_oe), .ena(1'b1), .clk(clk), .rst_n(rst_sync[2]));
++  wire [7:0] level = uio_out | ~uio_oe;                      // a pin that the chip lets go of is high
++
++  assign ja_miso = uo[7];
++  assign jc_uo   = uo[6:0];
++
++  IOBUF u_ps2c (.I(uio_out[0]), .O(uio_in[0]), .T(~uio_oe[0]), .IO(ps2_clk));
++  IOBUF u_ps2d (.I(uio_out[1]), .O(uio_in[1]), .T(~uio_oe[1]), .IO(ps2_data));
++
++  assign uio_in[3:2] = level[3:2];
++  assign flash_cs_n  = level[3];
++  genvar k;
++  generate
++    for (k = 0; k < 4; k = k + 1) begin : g_dq
++      IOBUF u_dq (.I(uio_out[4 + k]), .O(uio_in[4 + k]), .T(~uio_oe[4 + k]), .IO(flash_dq[k]));
++    end
++  endgenerate
++  STARTUPE2 u_startup (.USRCCLKO(uio_out[2] & uio_oe[2]), .USRCCLKTS(1'b0), .USRDONEO(1'b1), .USRDONETS(1'b1),
++      .CLK(1'b0), .GSR(1'b0), .GTS(1'b0), .KEYCLEARB(1'b1), .PACK(1'b0),
++      .CFGCLK(), .CFGMCLK(), .EOS(), .PREQ());
++
++  assign uart_txd = level[6];
++  assign an       = level[5:2];
++  assign seg      = uo[6:0];                                 // 0 lights a segment
++  assign dp       = 1'b1;
++  assign vga_hs   = uo[0];
++  assign vga_vs   = uo[1];
++  assign vga_r    = {uo[3], uo[3], uo[3], 1'b0};            // yellow on dark blue
++  assign vga_g    = {uo[3], uo[3], uo[2], 1'b0};
++  assign vga_b    = {1'b0,  uo[2], 1'b0,  1'b0};
++  assign led      = {uio_oe, locked, uo[6:0]};
++endmodule
++`default_nettype wire
+diff --git a/fpga/parts/screen.py b/fpga/parts/screen.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0d224532b19d9f017b8c578c94b9e5d536228460
+--- /dev/null
++++ b/fpga/parts/screen.py
+@@ -0,0 +1,139 @@
++"""Eight big letters on a VGA monitor: the program that draws them, for one core.
++
++Another core runs programs/vga_sync.pga, which makes the sync pulses and, on
++uo2, a signal that is high while the 640 x 480 picture is on.  screen(text) is
++the source of a program that waits for that signal and puts the letters on uo3,
++7 ticks for each of their points, on the same 15 MHz ticks.  The letters are in
++the program itself, as 21 words of 16 points: a table that it jumps into.
++
++SPDX-License-Identifier: Apache-2.0
++"""
++import re
++
++FONT = {                                                  # 5 x 7
++    "A": "01110 10001 10001 11111 10001 10001 10001", "B": "11110 10001 10001 11110 10001 10001 11110",
++    "C": "01110 10001 10000 10000 10000 10001 01110", "D": "11110 10001 10001 10001 10001 10001 11110",
++    "E": "11111 10000 10000 11110 10000 10000 11111", "F": "11111 10000 10000 11110 10000 10000 10000",
++    "G": "01110 10001 10000 10111 10001 10001 01110", "H": "10001 10001 10001 11111 10001 10001 10001",
++    "I": "01110 00100 00100 00100 00100 00100 01110", "J": "00111 00010 00010 00010 00010 10010 01100",
++    "K": "10001 10010 10100 11000 10100 10010 10001", "L": "10000 10000 10000 10000 10000 10000 11111",
++    "M": "10001 11011 10101 10101 10001 10001 10001", "N": "10001 11001 10101 10011 10001 10001 10001",
++    "O": "01110 10001 10001 10001 10001 10001 01110", "P": "11110 10001 10001 11110 10000 10000 10000",
++    "Q": "01110 10001 10001 10001 10101 10010 01101", "R": "11110 10001 10001 11110 10100 10010 10001",
++    "S": "01111 10000 10000 01110 00001 00001 11110", "T": "11111 00100 00100 00100 00100 00100 00100",
++    "U": "10001 10001 10001 10001 10001 10001 01110", "V": "10001 10001 10001 10001 10001 01010 00100",
++    "W": "10001 10001 10001 10101 10101 11011 10001", "X": "10001 10001 01010 00100 01010 10001 10001",
++    "Y": "10001 10001 01010 00100 00100 00100 00100", "Z": "11111 00001 00010 00100 01000 10000 11111",
++    "0": "01110 10001 10011 10101 11001 10001 01110", "1": "00100 01100 00100 00100 00100 00100 01110",
++    "2": "01110 10001 00001 00110 01000 10000 11111", "3": "11111 00010 00100 00010 00001 10001 01110",
++    "4": "00010 00110 01010 10010 11111 00010 00010", "5": "11111 10000 11110 00001 00001 10001 01110",
++    "6": "00110 01000 10000 11110 10001 10001 01110", "7": "11111 00001 00010 00100 01000 01000 01000",
++    "8": "01110 10001 10001 01110 10001 10001 01110", "9": "01110 10001 10001 01111 00001 00010 01100",
++    "-": "00000 00000 00000 11111 00000 00000 00000", "_": "00000 00000 00000 00000 00000 00000 11111",
++}
++
++
++def points(text):
++    """Seven rows of 48 points."""
++    rows = ["".join((FONT[c].split()[r] if c in FONT else "00000") + "0" for c in f"{text.upper():8.8}") for r in range(7)]
++    return [r.ljust(48, "0") for r in rows]
++
++
++def addresses(src):
++    """`set y, label` means the address of the label: write the number."""
++    at, n = {}, 0
++    for line in (x.split(";")[0].strip() for x in src.split("\n")):
++        if line.endswith(":"):
++            at[line[:-1]] = n
++        elif line and not line.startswith("."):
++            n += 1
++    return re.sub(r"(set [xy], )([a-z]\w*)", lambda m: f"{m[1]}{at[m[2]]:<18}; {m[2]}", src)
++
++
++def screen(text, lines=14):
++    table = "".join(f"    set x, 0x{int(r[i + 8:i + 16], 2):02x}\n    set xh, 0x{int(r[i:i + 8], 2):02x}\n    mov pc, y\n"
++                    for r in points(text) for i in (0, 16, 32))
++    return addresses(f"""; {text}: written by fpga/parts/screen.py
++.program screen
++.clkdiv 4                        ; the ticks of vga_sync.pga: 7 for a point
++.out     uo3 1
++.shift   out left
++.timing after p1 p1 7 7 !q1
++.timing after p2 p2b 7 7
++.timing after p2b p2b 7 7 !q2
++.timing after p3 p3b 7 7
++.timing after p3b p3b 7 7 !dark
++.wrap_target
++frame:
++    wait 0 gpio 9                ; VSYNC
++    wait 1 gpio 9
++    set y, {(480 - 7 * lines) // 2 - 1}
++above:
++    wait 1 gpio 10               ; the picture is on
++    wait 0 gpio 10
++    jmp y-- above
++    set x, table
++    mov isr, x                   ; ISR: where the next 16 points are
++row:
++    set x, {lines - 1}
++    mov crc, x                   ; CRC: how many more lines of this row
++line:
++    wait 0 gpio 10
++    wait 1 gpio 10
++    set y, r1
++    mov pc, isr                  ; X = the first 16 points, and back
++r1:
++    mov osr, x
++    mov x, isr
++    add x, 3
++    mov isr, x
++    set y, 14       [10]         ; 22 ticks of margin
++p1:
++    out pins, 1     [5]
++    jmp y-- p1
++q1:
++    out pins, 1                  ; the 16th point; meanwhile the next word
++    set y, r2
++    mov pc, isr
++r2:
++    mov osr, x
++p2:
++    out pins, 1
++    mov x, isr
++    add x, 3
++    mov isr, x
++    set y, 13       [2]
++p2b:
++    out pins, 1     [5]
++    jmp y-- p2b
++q2:
++    out pins, 1
++    set y, r3
++    mov pc, isr
++r3:
++    mov osr, x
++p3:
++    out pins, 1
++    set y, 14       [5]
++p3b:
++    out pins, 1     [5]
++    jmp y-- p3b
++dark:
++    mov pins, null
++    mov x, crc
++    jmp x-- again
++    mov x, isr                   ; the next row
++    add x, 3
++    mov isr, x
++    set y, end
++    jmp x!=y row
++.wrap
++again:
++    mov crc, x
++    mov x, isr
++    add x, -6
++    mov isr, x
++    jmp line
++table:
++{table}end:
++""")
+diff --git a/fpga/parts/sim.sh b/fpga/parts/sim.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..fb9c42338b964931a86b39487627f4cd426b3fd9
+--- /dev/null
++++ b/fpga/parts/sim.sh
+@@ -0,0 +1,27 @@
++#!/bin/sh
++# Build the simulated benches: libparts.so for onboard.py --sim, libesp32.so for esp32.py --sim.
++#   fpga/parts/sim.sh OUTDIR
++# SPDX-License-Identifier: Apache-2.0
++set -e
++here=$(cd "$(dirname "$0")" && pwd)
++src=$here/../../src
++out=${1:?usage: sim.sh OUTDIR}
++mkdir -p "$out"
++out=$(cd "$out" && pwd)
++VROOT=${VERILATOR_ROOT:-$(verilator --getenv VERILATOR_ROOT)}
++# the headers that the sketch includes: what they declare is in sim_esp32.cpp
++mkdir -p "$out/inc/driver" "$out/inc/soc"
++for h in Arduino.h Wire.h driver/gpio.h driver/twai.h esp_rom_gpio.h esp_timer.h soc/gpio_sig_map.h; do
++  echo "// see sim_esp32.cpp" > "$out/inc/$h"
++done
++build() {                                       # library, C++ file, Verilog top, its files
++  lib=$1; cpp=$2; top=$3; shift 3
++  verilator --cc --build -j 0 -O3 --x-assign fast --x-initial fast --no-timing -Wno-fatal -Wno-lint -Wno-style -Wno-MULTITOP \
++    -CFLAGS "-fPIC -O2" --top-module "$top" --prefix "V$top" --Mdir "$out/$top" "$@" "$here/sim_xilinx.v" "$src/project.v" \
++    "$src/pg_host_spi.v" "$src/pg_cluster.v" "$src/pg_core.v" "$src/pg_fifo.v" "$src/pg_bank.v" > "$out/log" 2>&1 || { cat "$out/log"; exit 1; }
++  ${CXX:-g++} -std=c++17 -O2 -fPIC -shared -I"$out/inc" -I"$out/$top" -I"$VROOT/include" -I"$VROOT/include/vltstd" -o "$out/$lib" \
++    "$here/$cpp" "$out/$top/V${top}__ALL.a" "$VROOT/include/verilated.cpp" "$VROOT/include/verilated_threads.cpp" -lpthread
++  echo "built $out/$lib"
++}
++build libparts.so sim_board.cpp sim_board "$here/sim_board.v" "$here/onboard_top.v"
++build libesp32.so sim_esp32.cpp sim_bench "$here/sim_bench.v" "$here/../basys3/basys3_top.v"
+diff --git a/fpga/parts/sim_board.cpp b/fpga/parts/sim_board.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..2da5a5ed9559025577204f04d19f37c21011c9aa
+--- /dev/null
++++ b/fpga/parts/sim_board.cpp
+@@ -0,0 +1,265 @@
++// The parts of a Basys 3 around onboard_top, for onboard.py --sim: a keyboard
++// behind its PS/2 lines, the PC's end of the serial port, an SPI flash of either
++// make, the four digits and a monitor.  Called from Python.
++// SPDX-License-Identifier: Apache-2.0
++#include <cstdint>
++#include <cstring>
++#include <deque>
++#include <vector>
++
++#include "Vsim_board.h"
++#include "verilated.h"
++
++double sc_time_stamp() { return 0; }
++static const int US = 60;                                  // clocks
++
++struct Keyboard {                                          // makes the clock in both directions
++  std::deque<int> out;                                     // scan codes to send; 256 + n: n ms of rest
++  std::deque<uint8_t> in;                                  // what the host said
++  bool clk_low = false, data_low = false;
++  int wait = 500 * US, step = 0, held = 0;
++  enum { IDLE, SEND, TAKE } st = IDLE;
++  uint16_t sh = 0;
++  bool was_low = false;
++  static uint16_t frame(uint8_t b) { return uint16_t(1 << 10 | (!__builtin_parity(b)) << 9 | b << 1); }
++  void clock(bool c, bool d) {
++    if (!clk_low && !c) { held++; if (st == SEND) { st = IDLE; data_low = false; wait = 60 * US; } if (held > 60 * US) was_low = true; return; }
++    held = 0;
++    if (wait && --wait) return;
++    switch (st) {
++      case IDLE:
++        if (was_low && !d) { st = TAKE; step = 0; sh = 0; wait = 40 * US; }
++        else if (was_low) { was_low = false; wait = 100 * US; }
++        else if (!out.empty() && out.front() > 255) { wait = (out.front() - 256) * 1000 * US; out.pop_front(); }
++        else if (!out.empty() && d) { st = SEND; sh = frame(uint8_t(out.front())); step = 0; wait = 1; }
++        else wait = 10 * US;
++        return;
++      case SEND:                                           // data changes 15 us before the clock falls
++        if (step == 33) { out.pop_front(); st = IDLE; data_low = false; wait = 200 * US; return; }
++        if (step % 3 == 0) { data_low = !(sh >> step / 3 & 1); wait = 15 * US; }
++        else if (step % 3 == 1) { clk_low = true; wait = 40 * US; }
++        else { clk_low = false; wait = 25 * US; }
++        step++;
++        return;
++      case TAKE:                                           // ten clocks: eight bits, parity, stop; then the acknowledge
++        if (step < 20) {
++          if (step % 2 == 0) clk_low = true;
++          else { clk_low = false; }
++          if (step % 2 == 1) take = true;
++          wait = 40 * US;
++          step++;
++        } else if (step == 20) { data_low = true; wait = 15 * US; step++; }
++        else if (step == 21) { clk_low = true; wait = 40 * US; step++; }
++        else if (step == 22) { clk_low = false; wait = 10 * US; step++; }
++        else { data_low = false; was_low = false; st = IDLE; wait = 300 * US; got(uint8_t(sh), __builtin_parity(sh & 0x1FF) && sh >> 9 & 1); }
++        return;
++    }
++  }
++  bool take = false;
++  int bad = 0;
++  void level(bool d) { if (take) { sh = uint16_t(sh | d << (step / 2 - 1)); take = false; } }      // read while the clock is high
++  void got(uint8_t b, bool good) {
++    in.push_back(b);
++    if (!good) { bad++; out.push_back(0xFE); return; }
++    if (b == 0xEE) out.push_back(0xEE);                    // echo
++    else { out.push_back(0xFA); if (b == 0xFF) out.push_back(0xAA); }
++  }
++};
++
++struct Flash {                                             // 4 MB; make 0: Spansion S25FL032P, 1: Macronix MX25L3233F
++  int make, delay = 1;
++  std::vector<uint8_t> mem = std::vector<uint8_t>(1 << 22, 0xFF);
++  uint8_t sr = 0, cr = 0, cmd = 0;
++  bool wel = false, cs = true, ck = false;
++  uint64_t t = 0, busy = 0;
++  int bits = 0, dummy = 0, left = 0;                       // bits of this command; dummy clocks to go
++  uint32_t addr = 0, sh = 0;
++  std::vector<uint8_t> data;
++  uint8_t oe = 0, o = 0, nxt_oe = 0, nxt = 0, cur = 0;
++  int due = 0, obit = 0;
++  uint32_t n_erase = 0, n_program = 0, ignored = 0;
++  explicit Flash(int m) : make(m) {}
++  bool quad() const { return make ? sr >> 6 & 1 : cr >> 1 & 1; }
++  uint8_t status() const { return uint8_t(sr | (busy > t ? 1 : 0) | (wel ? 2 : 0)); }
++  uint8_t next_byte() {
++    static const uint8_t id[2][5] = {{0x01, 0x02, 0x15, 0x4D, 0x00}, {0xC2, 0x20, 0x16, 0xC2, 0x20}};
++    switch (cmd) {
++      case 0x9F: return id[make][left < 5 ? left++ : 4];
++      case 0x05: return status();
++      case 0x35: return make ? 0xFF : cr;
++      case 0x03: case 0x0B: case 0x6B: { uint8_t b = mem[addr]; addr = (addr + 1) & 0x3FFFFF; return b; }
++    }
++    return 0xFF;
++  }
++  void clock(bool ncs, bool sck, uint8_t dq) {
++    t++;
++    if (due && --due == 0) { oe = nxt_oe; o = nxt; }
++    if (ncs) {
++      if (!cs) finish();
++      cs = true; oe = nxt_oe = 0; due = 0; ck = sck;
++      return;
++    }
++    if (cs) { cs = false; bits = 0; cmd = 0; addr = 0; data.clear(); left = 0; obit = 0; dummy = 0; ck = sck; }
++    if (!quad() && !(dq & 8)) return;                      // DQ3 is HOLD# then
++    if (sck && !ck) rise(dq);
++    if (!sck && ck) fall();
++    ck = sck;
++  }
++  bool reads() const { return cmd == 0x9F || cmd == 0x05 || cmd == 0x35 || cmd == 0x03 || cmd == 0x0B || (cmd == 0x6B && quad()); }
++  int head() const { return cmd == 0x03 ? 32 : cmd == 0x0B || cmd == 0x6B ? 40 : cmd == 0x02 || cmd == 0xD8 || cmd == 0x20 ? 32 : 8; }
++  void rise(uint8_t dq) {
++    if (bits < 8) { cmd = uint8_t(cmd << 1 | (dq & 1)); bits++; if (bits == 8 && busy > t && cmd != 0x05) { ignored++; cmd = 0; } return; }
++    if (bits < 32 && head() >= 32) addr = (addr << 1 | (dq & 1)) & 0x3FFFFF;
++    if (bits >= head() && !reads()) {
++      sh = sh << 1 | (dq & 1);
++      if ((bits - head()) % 8 == 7) data.push_back(uint8_t(sh));
++    }
++    bits++;
++  }
++  void fall() {
++    if (bits < head() || !reads()) return;
++    if (cmd == 0x6B) {
++      if (obit % 2 == 0) cur = next_byte();
++      nxt = obit % 2 ? cur & 15 : cur >> 4; nxt_oe = 15;
++    } else {
++      if (obit % 8 == 0) cur = next_byte();
++      nxt = uint8_t((cur >> (7 - obit % 8) & 1) << 1); nxt_oe = 2;
++    }
++    obit++;
++    due = delay;
++  }
++  void finish() {
++    if (bits % 8 && !reads()) return;
++    if (cmd == 0x06) wel = true;
++    else if (cmd == 0x04) wel = false;
++    else if (cmd == 0x01 && wel && !data.empty()) {
++      sr = data[0] & 0xFC;
++      if (!make) cr = data.size() > 1 ? data[1] : 0;       // one byte clears the quad bit, says the data sheet
++      wel = false; busy = t + 3000 * US;
++    } else if (cmd == 0x02 && wel && bits > 32) {
++      for (size_t i = 0; i < data.size(); i++) mem[(addr & ~255u) | ((addr + i) & 255)] &= data[i];
++      wel = false; n_program++; busy = t + 700 * US;
++    } else if ((cmd == 0xD8 || (cmd == 0x20 && make)) && wel && bits == 32) {
++      uint32_t n = cmd == 0xD8 ? 65536 : 4096;
++      memset(&mem[addr & ~(n - 1)], 0xFF, n);
++      wel = false; n_erase++; busy = t + 8000 * US;
++    }
++  }
++};
++
++struct Monitor {                                           // what is on the wires, in ticks of 4 clocks from the falling edge of HS
++  std::vector<uint16_t> now = std::vector<uint16_t>(525 * 477), pic = now;
++  int line = 0, col = 0, frames = 0, lines = 0, vlow = 0, hlow = 0, hlow_was = 0;
++  int least = 1 << 30, most = 0, least_was = 0, most_was = 0;       // clocks in a line
++  bool hs = true, vs = true, lit = false, lit_was = false;          // lit: a colour outside the 640 x 480
++  void clock(bool h, bool v, uint16_t rgb) {
++    if (!h) hlow++;
++    if (hs && !h) {
++      least = col < least ? col : least; most = col > most ? col : most;
++      hlow_was = hlow; hlow = 0; col = 0; line++;
++      if (vs && !v) {
++        lines = line; pic = now; least_was = least; most_was = most; lit_was = lit;
++        frames++; line = 0; vlow = 0; least = 1 << 30; most = 0; lit = false; std::fill(now.begin(), now.end(), 0);
++      }
++      if (!v) vlow++;
++      vs = v;
++    }
++    hs = h;
++    if (col % 4 == 3 && line < 525 && col / 4 < 477) {
++      now[size_t(line * 477 + col / 4)] = rgb;
++      if (rgb && (line < 35 || line >= 515 || col / 4 < 57 + 29 - 1 || col / 4 >= 57 + 29 + 381 + 1)) lit = true;
++    }
++    col++;
++  }
++};
++
++struct Board {
++  VerilatedContext ctx;
++  Vsim_board m{&ctx};
++  Keyboard key;
++  Flash flash;
++  Monitor mon;
++  uint64_t t = 0, clashes = 0;
++  // the PC's serial port
++  double bit = 520.8333, tin = 0, tout = 0;
++  std::deque<uint8_t> in, out;
++  int ibits = 0, obits = -1, framing = 0;
++  uint16_t ish = 0;
++  uint8_t osh = 0;
++  uint32_t on[4][8] = {}, lit[4] = {};                     // the digits
++  explicit Board(int make) : flash(make) {
++    m.cs_n = 1; m.ui = 7; m.rxd = 1;
++    for (int i = 0; i < 100; i++) tick();
++  }
++  void tick() {
++    m.clk = 0; m.eval(); m.clk = 1; m.eval();
++    t++;
++    key.level(m.ps2_data);
++    key.clock(m.ps2_clk, m.ps2_data);
++    m.key_clk_low = key.clk_low; m.key_data_low = key.data_low;
++    flash.clock(m.fcs_n, m.fsck, m.fdq);
++    m.fdq_oe = flash.oe; m.fdq_o = flash.o; m.eval();
++    clashes += m.clash;
++    mon.clock(m.hs, m.vs, uint16_t(m.r << 8 | m.g << 4 | m.b));
++    for (int i = 0; i < 4; i++) if (!(m.an >> i & 1)) { lit[i]++; for (int k = 0; k < 7; k++) on[i][k] += !(m.seg >> k & 1); }
++    if (!ibits && !in.empty()) { ish = uint16_t(0x200 | in.front() << 1); in.pop_front(); ibits = 10; tin = double(t); m.rxd = 0; }
++    else if (ibits && double(t) >= tin + bit) { tin += bit; if (--ibits) { ish >>= 1; m.rxd = ish & 1; } }
++    if (obits < 0) { if (!m.txd) { obits = 0; tout = double(t) + 1.5 * bit; } }
++    else if (double(t) >= tout) {
++      tout += bit;
++      if (obits == 8) { if (m.txd) out.push_back(osh); else framing++; obits = -2; }
++      else { osh = uint8_t(osh >> 1 | m.txd << 7); obits++; }
++    }
++    if (obits == -2 && m.txd) obits = -1;
++  }
++  void xfer(const uint8_t *tx, uint8_t *rx, int n, int half) {
++    m.cs_n = 0;
++    for (int i = 0; i < half; i++) tick();
++    for (int k = 0; k < n; k++) {
++      int v = 0;
++      for (int i = 7; i >= 0; i--) {
++        m.mosi = tx[k] >> i & 1;
++        for (int j = 0; j < half; j++) tick();
++        v = v << 1 | m.miso;
++        m.sck = 1;
++        for (int j = 0; j < half; j++) tick();
++        m.sck = 0;
++      }
++      rx[k] = uint8_t(v);
++    }
++    for (int i = 0; i < half; i++) tick();
++    m.cs_n = 1;
++    for (int i = 0; i < 2 * half; i++) tick();
++  }
++};
++
++extern "C" {
++Board *board_new(int make) { return new Board(make); }
++void board_free(Board *b) { delete b; }
++void board_run(Board *b, uint64_t n) { while (n--) b->tick(); }
++void board_xfer(Board *b, const uint8_t *tx, uint8_t *rx, int n, int half) { b->xfer(tx, rx, n, half); }
++void board_key(Board *b, int c) { b->key.out.push_back(c); }
++int board_keys_left(Board *b) { return int(b->key.out.size()); }
++int board_told(Board *b, uint8_t *o, int n) { int k = 0; while (k < n && !b->key.in.empty()) { o[k++] = b->key.in.front(); b->key.in.pop_front(); } return k; }
++int board_told_bad(Board *b) { return b->key.bad; }
++void board_baud(Board *b, double clocks) { b->bit = clocks; }
++void board_pc_write(Board *b, const uint8_t *d, int n) { b->in.insert(b->in.end(), d, d + n); }
++int board_pc_read(Board *b, uint8_t *o, int n) { int k = 0; while (k < n && !b->out.empty()) { o[k++] = b->out.front(); b->out.pop_front(); } return k; }
++int board_framing(Board *b) { return b->framing; }
++void board_digits(Board *b, uint32_t *o) {                  // clocks lit: four digits, seven segments each; then the time of each digit
++  for (int i = 0; i < 4; i++) for (int k = 0; k < 7; k++) *o++ = b->on[i][k];
++  for (int i = 0; i < 4; i++) *o++ = b->lit[i];
++  memset(b->on, 0, sizeof b->on); memset(b->lit, 0, sizeof b->lit);
++}
++void board_picture(Board *b, uint16_t *o) { memcpy(o, b->mon.pic.data(), 525 * 477 * 2); }
++void board_monitor(Board *b, int *o) {
++  Monitor &m = b->mon;
++  int v[] = {m.frames, m.lines, m.least_was, m.most_was, m.hlow_was, m.lit_was};
++  memcpy(o, v, sizeof v);
++}
++uint8_t *board_flash(Board *b) { return b->flash.mem.data(); }
++void board_flash_stats(Board *b, uint32_t *o) { o[0] = b->flash.n_erase; o[1] = b->flash.n_program; o[2] = b->flash.ignored; o[3] = b->flash.sr; o[4] = b->flash.cr; o[5] = uint32_t(b->clashes); }
++void board_flash_quad(Board *b, int on) { if (b->flash.make) b->flash.sr = on ? 0x40 : 0; else b->flash.cr = on ? 2 : 0; }
++void board_flash_delay(Board *b, int clocks) { b->flash.delay = clocks; }
++uint64_t board_time(Board *b) { return b->t; }
++}
+diff --git a/video/film.js b/video/film.js
+index 5b890a7973641cc42bac763246ebd373a9e198da..2cc58683471f3f5e3ce7b66b2c81985a41e897ea 100644
+--- a/video/film.js
++++ b/video/film.js
+@@ -201,7 +201,10 @@ const spokenOne = (() => {                                           // a long p
+   const e = lanes.out.edges;
+   for (let i = 3; i < e.length; i++) if ((lanes.out.start ^ (i & 1)) === 0 && e[i + 1] - e[i] > 1200 && e[i + 1] - e[i] < 1500) return [e[i], e[i + 1]];
+ })();
+-const STEPS = [["out y, 1", 2], ["jmp !y mark0", 1], ["nop [31]", 32], ["nop [31]", 32], ["nop [31]", 32], ["nop [23]", 24]];
++const CONTRACT = CODE.find(s => s.startsWith(".timing after bit space1"));
++const STEPS = CODE.slice(CODE.findIndex(s => s.startsWith("bit:")), CODE.findIndex(s => s.startsWith("space1:")))   // the way of a 1 through the program
++  .filter(s => !s.trim().endsWith(":")).map(s => [s.trim().replace(/ side \d/, "").replace(/^(?!nop)(.*) \[\d+\]$/, "$1"), 1 + +(s.match(/\[(\d+)\]/) || [0, 0])[1]]);
++const TICKS = STEPS.reduce((a, s) => a + s[1], 0);
+ const VERILOG = ["if (go && !stall) begin", "  dly <= idly;", "end else if (tick &&", "    !exec_valid &&", "    dly != 5'd0) begin", "  dly <= dly - 5'd1;", "end"];
+ function contract(t) {
+   const up = ease(t, C1 + 8.4, C1 + 9.6);
+@@ -212,15 +215,15 @@ function contract(t) {
+   title(t, C1 + 0.2, C1 + 8.3, ["Each program states its own timing."], { y: 160, size: 66 });
+   const v = ease(t, C1 + 1.4, C1 + 1.8);
+   if (up < 1) {
+-    const off = 1 - ease(t, C1 + 8.1, C1 + 8.4), m = tag(".timing after bit space1 123 123", 116, 262, 40, v * off);
+-    text("a 1 is high for exactly 123 ticks", 116 + m + 36, 262, 40, { a: ease(t, C1 + 2.2, C1 + 2.7) * off });
++    const off = 1 - ease(t, C1 + 8.1, C1 + 8.4), m = tag(CONTRACT, 116, 262, 40, v * off);
++    text(`a 1 is high for exactly ${TICKS} ticks`, 116 + m + 36, 262, 40, { a: ease(t, C1 + 2.2, C1 + 2.7) * off });
+   }
+   // the path through the program, tick for tick under the pulse
+   let x = x0;
+   STEPS.forEach(([s, n], i) => {
+-    const w = pw * n / 123, a = ease(t, C1 + 3.4 + i * 0.42, C1 + 3.7 + i * 0.42), yy = y + h + 24;
++    const w = pw * n / TICKS, a = ease(t, C1 + 3.4 + i * 0.42, C1 + 3.7 + i * 0.42), yy = y + h + 24;
+     g.globalAlpha = a; g.fillStyle = i % 2 ? "#dbe7f5" : "#c4d8ef"; g.fillRect(x, yy, w, 50); g.strokeStyle = LEAD.out; g.lineWidth = 2; g.strokeRect(x, yy, w, 50); g.globalAlpha = 1;
+-    if (n > 20) { text(s, x + w / 2, yy + 33, 25, { mono: true, al: "center", a }); text(`${n}`, x + w / 2, yy + 84, 27, { al: "center", w: 700, a: a * (1 - up) }); }
++    if (w > 120) { text(s, x + w / 2, yy + 33, 25, { mono: true, al: "center", a }); text(`${n}`, x + w / 2, yy + 84, 27, { al: "center", w: 700, a: a * (1 - up) }); }
+     else {
+       const lx = i ? x + w / 2 : x + w / 2 - 30;
+       text(s, i ? lx - 4 : lx - 70, yy + (i ? 128 : 92), 23, { mono: true, a: a * (1 - up) }); text(`${n}`, i ? lx - 34 : lx - 104, yy + (i ? 128 : 92), 27, { w: 700, a: a * (1 - up) });
+@@ -228,7 +231,7 @@ function contract(t) {
+     }
+     x += w;
+   });
+-  title(t, C1 + 6.1, C1 + 8.4, ["2 + 1 + 32 + 32 + 32 + 24 = 123"], { x: x0, y: 900, size: 58, w: 780 });
++  title(t, C1 + 6.1, C1 + 8.4, [`${STEPS.map(s => s[1]).join(" + ")} = ${TICKS}`], { x: x0, y: 900, size: 58, w: 780 });
+   title(t, C1 + 6.5, C1 + 8.4, ["The assembler checks every path through the program."], { x: x0, y: 958, size: 36, w: 450 });
+   title(t, C1 + 9, D1 - 0.1, ["That it keeps this timing is proved, down to the layout."], { y: 140, size: 62 });
+   // the four levels, each with a piece of itself
