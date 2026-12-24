@@ -1,0 +1,568 @@
+diff --git a/fpga/replay/make.py b/fpga/replay/make.py
+index 8ab34f8b0610dbe521c57f552840549f389b00cf..71549bde2482c03643666353053d63264620d698 100644
+--- a/fpga/replay/make.py
++++ b/fpga/replay/make.py
+@@ -1,20 +1,21 @@
+ """Record what goes into the chip in every test, for replay on a Basys 3.
+ 
+     ./pg test uart_tx                                  # builds build/rtl
+-    python3 fpga/replay/make.py build/replay.bin [--invented 100] [names]
++    python3 fpga/replay/make.py build/replay.bin [--invented 100] [--rtl build/rtl] [names]
+ 
+ Runs the library, the blind rounds and invented protocols on the RTL, and keeps
+ for each bench the SPI frames and the levels of the other inputs, clock for clock, and a
+ 32-bit digest of all 24 outputs on every clock.  Each recording is played back into
+-the RTL twice, into a new chip and into one that has been through all the
+-recordings before it: the same digest both times means that nothing a program leaves behind reaches the
+-next one's pins.
++the RTL twice: into a new chip, and into one that was reset in the middle of
++another recording, at any clock, SPI frame or not.  The same digest both times
++means that the reset clears everything that could reach a pin.
+ 
+ SPDX-License-Identifier: Apache-2.0
+ """
+ import ctypes as C
+ import json
+ import os
++import random
+ import struct
+ import sys
+ import time
+@@ -34,7 +35,7 @@ def opened(path):
+     L, p, i, u = rb.LIB, C.c_void_p, C.c_int, C.c_uint32
+     for name, res, args in [("chip_tap", None, [i]), ("chip_tap_end", i, [p]), ("chip_tap_n", i, [p, i]), ("chip_tap_words", None, [p, i, C.c_char_p]),
+                             ("chip_tap_digest", u, [p]), ("chip_tap_clocks", C.c_uint64, [p]), ("play_new", p, []),
+-                            ("play_run", u, [p, C.c_char_p, i, C.c_char_p, i])]:
++                            ("play_run", C.c_uint64, [p, C.c_char_p, i, C.c_char_p, i, C.c_uint64])]:
+         f = getattr(L, name)
+         f.restype, f.argtypes = res, args
+     return L
+@@ -48,13 +49,16 @@ def words(L, c, which):
+ 
+ 
+ def main(argv):
+-    n = 100
+-    if "--invented" in argv:
+-        i = argv.index("--invented")
+-        n = int(argv[i + 1])
++    def opt(name, default):
++        if name not in argv:
++            return default
++        i = argv.index(name)
++        v = argv[i + 1]
+         del argv[i:i + 2]
++        return v
++    n, rtl = int(opt("--invented", 100)), opt("--rtl", os.path.join(ROOT, "build", "rtl"))
+     out, names = argv[0], argv[1:]
+-    L = opened(os.path.join(ROOT, "build", "rtl"))
++    L = opened(rtl)
+     bench.Bench = rb.ChipBench
+     L.chip_tap(1)
+     taken = []
+@@ -73,7 +77,7 @@ def main(argv):
+     todo += [(f.__name__, lambda f=f: f()[0]) for f in module("heldout_run", "heldout/run.py").CASES]
+     todo += [(k, lambda f=f: f()[0]) for k, _, f in module("round3_run", "heldout/round3/run.py").cases()]
+     todo += [(f"invented {s}", lambda s=s: invent.round_trip(s)["ok"]) for s in range(1000, 1000 + n)]
+-    used = L.play_new()
++    used, before, r = L.play_new(), None, random.Random(1)
+     index, blob, bad, t0 = [], bytearray(), 0, time.time()
+     for name, test in todo:
+         if names and not any(x in name for x in names):
+@@ -84,14 +88,17 @@ def main(argv):
+             b.close()
+         rb.LIVE.clear()
+         for k, (a, b, digest, clocks) in enumerate(taken):
+-            fresh = L.play_run(L.play_new(), a, len(a) // 4, b, len(b) // 4)
+-            again = L.play_run(used, a, len(a) // 4, b, len(b) // 4)
+-            same = fresh == again == digest
++            fresh = L.play_run(L.play_new(), a, len(a) // 4, b, len(b) // 4, 0)
++            a0, b0, n0 = before or (a, b, clocks)
++            L.play_run(used, a0, len(a0) // 4, b0, len(b0) // 4, r.randrange(12, n0))
++            again = L.play_run(used, a, len(a) // 4, b, len(b) // 4, 0)
++            before = a, b, clocks
++            same = fresh == again and fresh & 0xFFFFFFFF == digest
+             bad += not (ok and same)
+             index.append(dict(name=name + (f" ({k + 1} of {len(taken)})" if len(taken) > 1 else ""), a=len(a) // 4, b=len(b) // 4, digest=digest, clocks=clocks))
+             blob += a + b
+             if not same or not ok:
+-                print(f"PROBLEM {name}: test {'passes' if ok else 'FAILS'}, digests {digest:08x} {fresh:08x} {again:08x}", flush=True)
++                print(f"PROBLEM {name}: test {'passes' if ok else 'FAILS'}, digests {digest:08x} {fresh:016x} {again:016x}", flush=True)
+     head = json.dumps(index).encode()
+     body = zlib.compress(bytes(blob), 9)
+     with open(out, "wb") as f:
+diff --git a/test/cosim/campaign.py b/test/cosim/campaign.py
+index 066ad6bb27702ea5c608858dedd6ed6d09e8eab5..91eb6c0c7ed4f7fa9c3770c2aa90e5b5e17c1231 100644
+--- a/test/cosim/campaign.py
++++ b/test/cosim/campaign.py
+@@ -9,9 +9,11 @@ formal properties left out), and N of them are drawn at random.  For each one:
+ 
+   1. Is it a bug at all?  Both designs are turned into gates and a SAT solver
+      compares every register's next value, every output and every SRAM pin.  If all are
+-     equal for every state and input, the change makes no difference and is not counted.
++     equal for every state and input, and every register has the same value in reset, the
++     change makes no difference and is not counted.
+   2. The lock-step co-simulation against the golden model (run_cosim.py).
+-  3. If that sees nothing: programs on the whole chip, read from outside (test/rtl).
++  3. If that sees nothing: programs on the whole chip, read from outside (test/rtl),
++     then the same after a reset in the middle of another program (fpga/replay/make.py).
+ 
+ A survivor is a real change of behaviour that no test saw: the list to work on.
+ 
+@@ -21,7 +23,9 @@ import json
+ import os
+ import random
+ import re
++import resource
+ import shutil
++import signal
+ import subprocess
+ import sys
+ import tempfile
+@@ -34,6 +38,7 @@ sys.path[:0] = [os.path.join(ROOT, "tools", "prove")]
+ FILES = ["pg_core.v", "pg_cluster.v", "pg_fifo.v", "pg_host_spi.v", "pg_bank.v", "project.v"]
+ LIBRARY = ["uart", "spi_", "i2c", "can_", "usb_", "modbus", "ps2", "mil1553", "swd", "manchester", "usb_pd", "ax25", "mdio", "sdcard", "servo",
+            "stepper", "ws2812", "edge_capture", "wiegand", "quadrature", "tdm", "spdif", "dshot", "lin_", "eth", "jtag", "morse", "seven", "round3"]
++RESET = ["uart_", "spi_", "i2c_", "manchester", "usb_", "can_"]          # programs whose recordings are cut short by a reset
+ 
+ 
+ def blank(text):
+@@ -101,10 +106,23 @@ def candidates(name, text):
+ 
+ 
+ # ------------------------------------------------------- is it the same chip? --
++def gates(out, src=None):
++    """A design as Gates, or None if it does not elaborate."""
++    env = dict(os.environ, RESETS=out + ".il", **({"SRC": src} if src else {}))
++    return None if run([os.path.join(ROOT, "tools", "prove", "chip_aig.sh"), out], env=env) else Gates(out)
++
++
+ class Gates:
+-    """An ASCII AIGER file with names."""
++    """An ASCII AIGER file with names, and the reset value of every register."""
+ 
+     def __init__(self, path):
++        with open(path + ".il") as f:
++            self.resets = {}
++            for cell in f.read().split("\n  end\n"):
++                kind, q = re.search(r"cell (\$\w+)", cell), re.search(r"connect \\Q (.*)", cell)
++                if q:
++                    v = re.search(r"\\ARST_VALUE (\S+)", cell)
++                    self.resets[q.group(1)] = (kind.group(1), v and v.group(1))
+         self.ands = {}
+         with open(path) as f:
+             _, _, ni, nl, no, na = f.readline().split()
+@@ -114,36 +132,62 @@ class Gates:
+             for _ in range(int(na)):
+                 a, b, c = f.readline().split()
+                 self.ands[int(a) >> 1] = (int(b), int(c))
+-            name = {}
++            self.names = {"i": {}, "l": {}, "o": {}}                     # every alias -> index
+             for line in f:
+                 m = re.match(r"([ilo])(\d+) (.*)$", line)
+                 if m:
+-                    name[m.group(1), int(m.group(2))] = min(m.group(3).split(), key=lambda s: (len(s), s))
+-        self.free = {x >> 1: ("i", name.get(("i", k), k)) for k, x in enumerate(ins)}
+-        self.free.update({x[0] >> 1: ("l", name.get(("l", k), k)) for k, x in enumerate(lat)})
+-        self.points = {("l", name.get(("l", k), k)): x[1] for k, x in enumerate(lat)}
+-        self.points.update({("o", name.get(("o", k), k)): x for k, x in enumerate(outs)})
++                    for alias in m.group(3).split():
++                        if m.group(1) != "o" or re.match(r"(uo_out|uio_out|uio_oe)\[|.*\.u_bank\.", alias):       # the others are wires inside
++                            self.names[m.group(1)][alias] = int(m.group(2))
++        self.var = {"i": [x >> 1 for x in ins], "l": [x[0] >> 1 for x in lat]}
++        self.points = {"l": [x[1] for x in lat], "o": outs}
++
++    def pairs(self, other, kind):
++        """This design's points of a kind and the other's, joined by any name they share; None if one is left over.
++        Only the temporaries of Verilog functions have no name."""
++        mine, theirs = self.names[kind], other.names[kind]
++        out = {k: theirs[alias] for alias, k in mine.items() if alias in theirs}
++        return out if set(out) == set(mine.values()) and sorted(out.values()) == sorted(set(theirs.values())) else None
+ 
+ 
+ def same(a, b):
+     """True if every register, output and SRAM pin of two designs is the same function."""
+     from aig import Ctx
+-    if a.points.keys() != b.points.keys():
++    if a.resets != b.resets:
+         return False
+     x = Ctx(a)
+-    var = {}
+-    envs = []
+-    for g in (a, b):
+-        envs.append({v: var.setdefault(k, None) or var.__setitem__(k, x.var(k)) or var[k] for v, k in g.free.items()})
+-    keys = sorted(a.points, key=str)
+-    x.chip = a
+-    la = x.load([a.points[k] for k in keys], envs[0])
++    ea, eb = ({v: x.var((side, v)) for k, v in enumerate(g.var["i"]) if k not in set(g.names["i"].values())} for side, g in (("a", a), ("b", b)))
++    pts = []
++    for kind in "ilo":
++        ab = a.pairs(b, kind)
++        if ab is None:
++            return False                                       # a register or a pin has gone: certainly not the same
++        for i, j in ab.items():
++            if kind in a.var:
++                ea[a.var[kind][i]] = eb[b.var[kind][j]] = x.var((kind, i))
++            if kind in a.points:
++                pts.append((a.points[kind][i], b.points[kind][j]))
++    la = x.load([p for p, _ in pts], ea)
+     x.chip = b
+-    lb = x.load([b.points[k] for k in keys], envs[1])
++    lb = x.load([q for _, q in pts], eb)
+     return all(p == q or x.sat([x.XOR(p, q)]) is None for p, q in zip(la, lb))
+ 
+ 
+-def judge(m, ref, log):
++def run(cmd, seconds=900, **kw):
++    """A return code; a changed design that runs for ever or eats the memory counts as a failure."""
++    def limits():
++        resource.setrlimit(resource.RLIMIT_AS, (6 << 30, 6 << 30))
++        os.setsid()
++    p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=limits, **kw)
++    try:
++        return p.wait(seconds)
++    except subprocess.TimeoutExpired:
++        os.killpg(p.pid, signal.SIGKILL)
++        p.wait()
++        return -1
++
++
++def judge(m, ref):
+     """'same', 'broken' (does not elaborate) or the layer that noticed, or 'survived'."""
+     name, _, _, a, b, new = m
+     tmp = tempfile.mkdtemp()
+@@ -155,28 +199,22 @@ def judge(m, ref, log):
+             s = f.read()
+         with open(p, "w") as f:
+             f.write(s[:a] + new + s[b:])
+-        env = dict(os.environ, SRC=src)
+-        aag = os.path.join(tmp, "m.aag")
+-        r = subprocess.run([os.path.join(ROOT, "tools", "prove", "chip_aig.sh"), aag], env=env, capture_output=True, text=True)
+-        if r.returncode:
++        changed = gates(os.path.join(tmp, "m.aag"), src)
++        if changed is None:
+             return "broken"
+-        if same(ref, Gates(aag)):
++        if same(ref, changed):
+             return "same"
+         if name in ("pg_core.v", "pg_cluster.v", "pg_fifo.v", "pg_bank.v"):
+-            for start, seeds in ((0, 6), (6, 54)):
+-                r = subprocess.run([sys.executable, os.path.join(HERE, "run_cosim.py"), "--seeds", str(seeds), "--start", str(start), "--cycles", "2000",
+-                                    "--src", src, "--work", os.path.join(tmp, "work")], capture_output=True, text=True)
+-                if r.returncode:
++            for start, seeds in ((0, 6), (6, 54), (60, 140)):
++                if run([sys.executable, os.path.join(HERE, "run_cosim.py"), "--seeds", str(seeds), "--start", str(start), "--cycles", "3000",
++                        "--src", src, "--work", os.path.join(tmp, "work")], 600):
+                     return "co-simulation"
+-        r = subprocess.run([os.path.join(ROOT, "test", "rtl", "build.sh"), os.path.join(tmp, "rtl")], env=env, capture_output=True, text=True)
+-        if r.returncode:
++        if run([os.path.join(ROOT, "test", "rtl", "build.sh"), os.path.join(tmp, "rtl")], env=dict(os.environ, SRC=src)):
+             return "broken"
+-        for step in ([["test/rtl/run.py", LIBRARY[k:k + 10]] for k in range(0, len(LIBRARY), 10)] + [["test/rtl/fuzz.py", ["40"]]]):
+-            try:
+-                r = subprocess.run([sys.executable, os.path.join(ROOT, step[0]), os.path.join(tmp, "rtl"), *step[1]], capture_output=True, text=True, timeout=900)
+-            except subprocess.TimeoutExpired:
+-                return "programs on the chip"
+-            if r.returncode:
++        lib = os.path.join(tmp, "rtl")
++        for step in ([["test/rtl/run.py", lib, *LIBRARY[k:k + 10]] for k in range(0, len(LIBRARY), 10)] + [["test/rtl/fuzz.py", lib, "40"]]
++                     + [["fpga/replay/make.py", os.path.join(tmp, "replay.bin"), "--rtl", lib, "--invented", "0", *RESET]]):
++            if run([sys.executable, os.path.join(ROOT, step[0]), *step[1:]]):
+                 return "programs on the chip"
+         return "survived"
+     finally:
+@@ -229,12 +267,11 @@ def main(argv):
+             print(f"{m[0]}:{m[1]}: {m[2]}")
+         return 0
+     tmp = tempfile.mkdtemp()
+-    subprocess.run([os.path.join(ROOT, "tools", "prove", "chip_aig.sh"), os.path.join(tmp, "ref.aag")], check=True, capture_output=True)
+-    ref = Gates(os.path.join(tmp, "ref.aag"))
++    ref = gates(os.path.join(tmp, "ref.aag"))
+     rows, t0 = [], time.time()
+     for m in mine:
+         t = time.time()
+-        v = judge(m, ref, print)
++        v = judge(m, ref)
+         rows.append(dict(file=m[0], line=m[1], change=m[2], verdict=v))
+         print(f"{v:<22} {m[0]}:{m[1]}: {m[2]}  ({time.time() - t:.0f} s)", flush=True)
+     total(rows)
+diff --git a/test/cosim/run_cosim.py b/test/cosim/run_cosim.py
+index 13d84674d96849110bbe16cefd119f4cd7857d95..7eee50f5bea016ff2a52da91243635f2ad1c5124 100644
+--- a/test/cosim/run_cosim.py
++++ b/test/cosim/run_cosim.py
+@@ -2,8 +2,9 @@
+ """Constrained-random lock-step co-simulation: RTL (iverilog) vs golden ISS.
+ 
+ For every seed: generate a random program image + random configuration +
+-random host traffic + random pin activity, run both models for N cycles and
+-compare ~50 architectural state fields every single cycle.
++random host traffic + random pin activity + a reset in the middle of it, run
++both models for N cycles and compare 65 architectural state fields every
++single cycle.
+ 
+     python3 run_cosim.py --seeds 200 --cycles 4000
+ 
+@@ -27,7 +28,7 @@ BANK = 0x400  # IMEM of core c: BANK + 0x100 * c + word
+ SRC = ["pg_cluster.v", "pg_core.v", "pg_fifo.v", "pg_bank.v"]
+ FIELDS = ["hrdata", "pout", "poe", "flags", "en"] + [
+     f"c{i}.{n}" for i in range(NC) for n in
+-    ("pc", "x", "y", "isr", "osr", "crc", "isr_cnt", "osr_cnt", "dly", "tx_cnt", "rx_cnt", "exec_pend", "rx_head", "ir")]
++    ("pc", "x", "y", "isr", "osr", "crc", "isr_cnt", "osr_cnt", "dly", "tx_cnt", "rx_cnt", "exec_pend", "rx_head", "ir", "line")]
+ 
+ 
+ WEIGHTS = [14, 6, 12, 12, 8, 12, 5, 12, 8, 2]
+@@ -37,6 +38,8 @@ def rand_instr(r, mode, weights=None):
+     """Random instruction, biased towards meaningful encodings."""
+     if r.random() < 0.03:
+         return r.getrandbits(24)                     # anything, incl. reserved ops
++    if mode == "line" and r.random() < 0.6:          # single bits in and out through the line-coding unit
++        return (r.choice([2, 2, 3, 3, 3]) << 20) | r.choice([0, 0, 0, 1, 2]) << 11 | (r.getrandbits(11) & ~0xF) | 1
+     op = r.choices(range(10), weights=weights or WEIGHTS)[0]
+     if op == 9:
+         op = r.randrange(9, 16)
+@@ -59,10 +62,10 @@ def gen(seed, cycles):
+     r = random.Random(seed)
+     stim = []
+ 
+-    def op(hw=0, hr=0, addr=0, data=0, pk=0):
+-        stim.append([hw, hr, addr, data, pk])
++    def op(hw=0, hr=0, addr=0, data=0, pk=0, rst=0):
++        stim.append([hw, hr, addr, data, pk, rst])
+ 
+-    mode = r.choice(["fast", "normal", "normal", "side"])
++    mode = r.choice(["fast", "normal", "normal", "side", "line", "line"])
+     # per-seed opcode mix: half the seeds focus on a random subset of opcodes
+     wts = WEIGHTS if r.random() < 0.5 else [w * r.choice([0, 1, 4, 8]) + (8 if i == 0 else 0)
+                                              for i, w in enumerate(WEIGHTS)]
+@@ -72,25 +75,41 @@ def gen(seed, cycles):
+     for c in range(4):
+         for i in range(plen):
+             op(1, 0, BANK + 0x100 * c + i, rand_instr(r, mode, wts))
+-    for c in range(4):
+-        b = 0x80 + 8 * c
+-        op(1, 0, b + 0, r.choice([0, 0, 1, 2, 3, r.randrange(8)]) | (r.choice([0, 0, 64, 128, 192, r.randrange(256)]) << 16))
+-        wb, wt = sorted([r.randrange(min(plen, 128)), r.randrange(min(plen, 128))])   # 7-bit in-page fields
+-        op(1, 0, b + 1, wb | wt << 7 | r.randrange(32) << 14 | r.getrandbits(2) << 19 | r.choice([0, 0, 1, 2, 3]) << 21)
+-        op(1, 0, b + 2, r.getrandbits(17) | (r.choice([0, 0, 1, 2]) << 17))
+-        pb = lambda: r.choice([r.randrange(32), r.randrange(4), r.randrange(8, 12)])  # noqa: E731
+-        ob, sb = pb(), pb()
+-        if mode == "side":
+-            ob = sb = r.randrange(8)       # force side-set / main-op pin overlap
+-        op(1, 0, b + 3, ob | r.randrange(1, 17) << 5 | sb << 10 | r.randrange(1, 9) << 15)
+-        op(1, 0, b + 4, pb() | sb << 5 | r.randrange(1, 4) << 10)
+-        op(1, 0, b + 6, r.randrange(plen))
+-        op(1, 0, 0xA8 + c, r.getrandbits(16))
+-    op(1, 0, 0xA7, r.choice([0, 0, r.getrandbits(8)]))
+-    op(1, 0, 0xA0, r.randrange(1, 16) | 0xFF0)
++
++    def configure():
++        for c in range(4):
++            b = 0x80 + 8 * c
++            op(1, 0, b + 0, r.choice([0, 0, 1, 2, 3, r.randrange(8)]) | (r.choice([0, 0, 64, 128, 192, r.randrange(256)]) << 16))
++            wb, wt = sorted([r.randrange(min(plen, 128)), r.randrange(min(plen, 128))])   # 7-bit in-page fields
++            op(1, 0, b + 1, wb | wt << 7 | r.randrange(32) << 14 | r.getrandbits(2) << 19 | r.choice([0, 0, 1, 2, 3]) << 21)
++            # some cores use the line-coding unit or the 32-bit CRC
++            lcu = r.getrandbits(5) << 19 if mode == "line" or r.random() < 0.3 else 0
++            op(1, 0, b + 2, r.getrandbits(17) | (r.choice([0, 0, 1, 2]) << 17) | lcu)
++            pb = lambda: r.choice([r.randrange(32), r.randrange(4), r.randrange(8, 12)])  # noqa: E731
++            ob, sb = pb(), pb()
++            if mode == "side":
++                ob = sb = r.randrange(8)       # force side-set / main-op pin overlap
++            op(1, 0, b + 3, ob | r.randrange(1, 17) << 5 | sb << 10 | r.randrange(1, 9) << 15)
++            op(1, 0, b + 4, pb() | sb << 5 | r.randrange(1, 4) << 10 | (r.randrange(8) << 12 if lcu else 0))
++            op(1, 0, b + 6, r.randrange(plen))
++            op(1, 0, 0xA8 + c, r.getrandbits(16))
++            op(1, 0, 0xB8 + c, r.getrandbits(16))
++        op(1, 0, 0xA7, r.choice([0, 0, r.getrandbits(8)]))
++        op(1, 0, 0xA0, r.randrange(1, 16) | 0xFF0)
++    configure()
+     rate = r.choice([0.02, 0.05, 0.2])
++    reset = r.randrange(cycles // 3, cycles * 2 // 3)         # then every register holds its reset value again
+     while len(stim) < cycles:
+-        if r.random() < rate:
++        if reset and len(stim) >= reset:
++            op(rst=1)
++            for a in r.sample(range(0x80, 0xC0), 12):          # read some of them, run on them for a while
++                op(0, 1, a)
++            op(1, 0, 0xA0, 0xF)
++            for _ in range(r.randrange(200)):
++                op()
++            configure()
++            reset = 0
++        elif r.random() < rate:
+             k = r.random()
+             c = r.randrange(4)
+             b = 0x80 + 8 * c
+@@ -128,7 +147,7 @@ def gen(seed, cycles):
+         else:
+             op(0, 0, r.choice([r.randrange(256), r.getrandbits(15)]), r.getrandbits(24),
+                int(r.random() < 0.02))
+-    del stim[cycles:]      # a two-cycle operation can overshoot by one
++    del stim[cycles:]      # an operation of several cycles can overshoot
+     # pin activity: random walk with per-seed toggle rate
+     pins = r.getrandbits(32)
+     tog = r.choice([0.01, 0.05, 0.3])
+@@ -146,8 +165,8 @@ COV = {}
+ def run(seed, cycles, workdir, verbose=False):
+     stim = gen(seed, cycles)
+     with open(os.path.join(workdir, "stim.hex"), "w") as f:
+-        for hw, hr, addr, data, pk, pins in stim:
+-            v = (pk << 73) | (hw << 72) | (hr << 71) | (addr << 56) | (data << 32) | pins
++        for hw, hr, addr, data, pk, rst, pins in stim:
++            v = (rst << 74) | (pk << 73) | (hw << 72) | (hr << 71) | (addr << 56) | (data << 32) | pins
+             f.write(f"{v:019x}\n")
+     subprocess.run(["vvp", "-n", os.path.join(workdir, "sim.vvp"), f"+N={cycles}"],
+                    cwd=workdir, check=True, stdout=subprocess.DEVNULL)
+@@ -159,10 +178,16 @@ def run(seed, cycles, workdir, verbose=False):
+     m = Cluster(aw=8)
+     for c in m.cores:
+         c.cov = COV
+-    for cyc, (hw, hr, addr, data, pk, pins) in enumerate(stim):
++    for cyc, (hw, hr, addr, data, pk, rst, pins) in enumerate(stim):
+         pcs = [c.pc for c in m.cores]
+         irs = list(m.dout)
++        if rst:
++            m.reset()
+         rd = m.cycle(hw, hr, addr, data, pins, pk)
++        if rst:                                            # only the SRAM saw this clock
++            m.reset()
++            for c in m.cores:
++                c.cov = COV
+         exp = [rd] + m.snapshot()
+         got = rtl[cyc]
+         for i, (e, g) in enumerate(zip(exp, got)):
+diff --git a/test/cosim/tb_cosim.v b/test/cosim/tb_cosim.v
+index 7ddc09662048d78325e42c5bb3a87dd2eeca7af8..7377fa84ed31fcdfc2be7a79c47530e095eaa480 100644
+--- a/test/cosim/tb_cosim.v
++++ b/test/cosim/tb_cosim.v
+@@ -26,7 +26,8 @@ module tb_cosim;
+   u.g_core[i].u_core.isr, u.g_core[i].u_core.osr, u.g_core[i].u_core.crc, \
+   u.g_core[i].u_core.isr_cnt, u.g_core[i].u_core.osr_cnt, u.g_core[i].u_core.dly, \
+   u.g_core[i].u_fifos.tx_cnt, u.g_core[i].u_fifos.rx_cnt, u.g_core[i].exec_pend, \
+-  (u.g_core[i].u_fifos.rx_empty ? 16'h0 : u.g_core[i].u_fifos.rx_rdata), u.g_core[i].bank_q[23:0]
++  (u.g_core[i].u_fifos.rx_empty ? 16'h0 : u.g_core[i].u_fifos.rx_rdata), u.g_core[i].bank_q[23:0], \
++  {u.g_core[i].u_core.lc_run, u.g_core[i].u_core.lc_err, u.g_core[i].u_core.lc_half, u.g_core[i].u_core.lc_prev}
+ 
+   initial begin
+     if (!$value$plusargs("N=%d", n)) n = 1000;
+@@ -35,14 +36,15 @@ module tb_cosim;
+     #5 rst_n = 1;
+     for (k = 0; k < n; k = k + 1) begin
+       {hr_peek, hw_en, hr_en, haddr, hwdata, pins} = stim[k][73:0];
++      rst_n = ~stim[k][74];
+       #4 rd = hrdata;
+       #1 clk = 1;
+       #1;
+       $fwrite(f, "%h %h %h %h %h", rd, pout, poe, u.flags, u.en);
+-      $fwrite(f, " %h %h %h %h %h %h %h %h %h %h %h %h %h %h", `CORE(0));
+-      $fwrite(f, " %h %h %h %h %h %h %h %h %h %h %h %h %h %h", `CORE(1));
+-      $fwrite(f, " %h %h %h %h %h %h %h %h %h %h %h %h %h %h", `CORE(2));
+-      $fwrite(f, " %h %h %h %h %h %h %h %h %h %h %h %h %h %h\n", `CORE(3));
++      $fwrite(f, " %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h", `CORE(0));
++      $fwrite(f, " %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h", `CORE(1));
++      $fwrite(f, " %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h", `CORE(2));
++      $fwrite(f, " %h %h %h %h %h %h %h %h %h %h %h %h %h %h %h\n", `CORE(3));
+       #4 clk = 0;
+     end
+     $fclose(f);
+diff --git a/test/rtl/chip.cpp b/test/rtl/chip.cpp
+index 18b39af2261023bd299dd0a0d4a60ac6b1c5a7bc..231fbf0837c5362ba0e899aca8fa2b5aba02fb25 100644
+--- a/test/rtl/chip.cpp
++++ b/test/rtl/chip.cpp
+@@ -32,6 +32,7 @@ struct Tap {
+   std::vector<uint32_t> a, b;          // SPI frames; levels of ui[4:0] and uio[7:0]
+   uint64_t n = 0;                      // clocks
+   uint32_t digest = 0xFFFFFFFF;
++  uint32_t early = 0xFFFFFFFF;         // of the first 16 clocks, the reset; not known to the FPGA
+   uint32_t level = 0, held = 0;
+   uint64_t idle_from = 12;             // where the last frame ended
+   std::vector<uint8_t> last;
+@@ -127,7 +128,10 @@ struct Chip {
+ 
+   template <class M> static void edge(M &m, uint8_t ui, uint8_t uio, bool rst_n, Tap *tap = nullptr) {
+     m.clk = 0; m.ena = 1; m.rst_n = rst_n; m.ui_in = ui; m.uio_in = uio; m.eval();
+-    if (tap && tap->n++ >= 16) tap->digest = Tap::mix(tap->digest, uint32_t(m.uo_out) << 16 | uint32_t(m.uio_out) << 8 | m.uio_oe);
++    if (tap) {
++      uint32_t &d = tap->n++ >= 16 ? tap->digest : tap->early;
++      d = Tap::mix(d, uint32_t(m.uo_out) << 16 | uint32_t(m.uio_out) << 8 | m.uio_oe);
++    }
+     m.clk = 1; m.eval();
+   }
+ 
+@@ -299,8 +303,8 @@ struct Chip {
+ 
+ bool Chip::tapped = false;
+ 
+-// Play a tap back into a chip, as the FPGA does, and return the digest.
+-uint32_t play(Vrtl &m, const uint32_t *a, size_t na, const uint32_t *b, size_t nb) {
++// Play a tap back into a chip, as the FPGA does, and return both digests; stop dead after `stop` clocks, if given.
++uint64_t play(Vrtl &m, const uint32_t *a, size_t na, const uint32_t *b, size_t nb, uint64_t stop) {
+   Tap t;
+   size_t i = 0;
+   std::vector<uint8_t> tx;
+@@ -330,8 +334,9 @@ uint32_t play(Vrtl &m, const uint32_t *a, size_t na, const uint32_t *b, size_t n
+         }
+       }
+       Chip::edge(m, uint8_t(cs << 7 | sck << 6 | mosi << 5 | (b[j] >> 8 & 31)), uint8_t(b[j]), t.n >= 6, &t);
++      if (t.n == stop) return uint64_t(t.early) << 32 | t.digest;
+     }
+-  return t.digest;
++  return uint64_t(t.early) << 32 | t.digest;
+ }
+ 
+ double sc_time_stamp() { return 0; }
+@@ -397,8 +402,8 @@ void chip_tap_words(Chip *c, int which, char *b) {
+ uint32_t chip_tap_digest(Chip *c) { return c->tap.digest; }
+ uint64_t chip_tap_clocks(Chip *c) { return c->tap.n; }
+ Vrtl *play_new() { static VerilatedContext ctx; return new Vrtl(&ctx); }
+-uint32_t play_run(Vrtl *m, const char *a, int na, const char *b, int nb) {
+-  return play(*m, reinterpret_cast<const uint32_t *>(a), na, reinterpret_cast<const uint32_t *>(b), nb);
++uint64_t play_run(Vrtl *m, const char *a, int na, const char *b, int nb, uint64_t stop) {
++  return play(*m, reinterpret_cast<const uint32_t *>(a), na, reinterpret_cast<const uint32_t *>(b), nb, stop);
+ }
+ uint64_t chip_gate_bad(Chip *c) { return c->gate_bad; }
+ uint64_t chip_gate_first(Chip *c) { return c->gate_first; }
+diff --git a/tools/polyglot/sim.py b/tools/polyglot/sim.py
+index 8f6d27ffccdfe26722818f6f9ceba35c83a08060..0402ead93608eb1ffd497e5ad4f27c7dccca4720 100644
+--- a/tools/polyglot/sim.py
++++ b/tools/polyglot/sim.py
+@@ -630,7 +630,11 @@ class Cluster:
+         # which is the core's fetch register (it holds bank[pc])
+         self.banks = [[0] * 256 for _ in range(4)]
+         self.dout = [0] * 4
+-        self.cores = [Core(aw) for _ in range(nc)]
++        self.reset()
++
++    def reset(self):
++        """rst_n low: every register but the SRAM and its output."""
++        self.cores = [Core(self.aw) for _ in range(self.nc)]
+         self.en = 0
+         self.flags = 0
+         self.timer = 0
+@@ -853,5 +857,6 @@ class Cluster:
+         s = [self.pout, self.poe, self.flags, self.en]
+         for i, c in enumerate(self.cores):
+             s += [c.pc, c.x, c.y, c.isr, c.osr, c.crc & 0xFFFFFFFF, c.isr_cnt, c.osr_cnt, c.dly,
+-                  c.tx.cnt, c.rx.cnt, c.exec_pend, 0 if c.rx.empty else c.rx.head, self.dout[i]]
++                  c.tx.cnt, c.rx.cnt, c.exec_pend, 0 if c.rx.empty else c.rx.head, self.dout[i],
++                  c.lc_run << 3 | c.lc_err << 2 | c.lc_half << 1 | c.lc_prev]
+         return s
+diff --git a/tools/prove/chip_aig.sh b/tools/prove/chip_aig.sh
+index 309d12992f67d813225a2784d8284c2a91062dc1..b2f5fd3e8533777d1576b5726905d19f952c76e3 100755
+--- a/tools/prove/chip_aig.sh
++++ b/tools/prove/chip_aig.sh
+@@ -3,6 +3,7 @@
+ #   tools/prove/chip_aig.sh OUT.aag
+ # The four SRAM banks are cut: their read data become inputs, their address,
+ # write enable and write data outputs.  Reset is released (rst_n = 1).  Needs Yosys.
++# RESETS=FILE also writes the registers with their reset values (RTLIL).
+ # SPDX-License-Identifier: Apache-2.0
+ set -e
+ here=$(cd "$(dirname "$0")" && pwd)
+@@ -28,6 +29,7 @@ read_verilog -sv -lib $tmp/bank.v
+ hierarchy -check -top top
+ proc
+ flatten
++${RESETS:+dump -o $RESETS t:*dff*}
+ opt -full
+ async2sync
+ expose -evert
