@@ -64,19 +64,16 @@ It is not claimed for `wait ... pin/flag/match` or for fractional dividers.
 
 ## Contracts in the program library
 
-**All 100 programs in `programs/` carry contracts: 225 in all, every one
-PASS.** Each states the protocol's own timing at 60 MHz (a UART bit of 520
-clocks, a 1.5-bit start-to-sample delay, a CAN FD data bit of 30 clocks, the
+**All 126 programs carry contracts, 432 in all, every one PASS and every one proved on the RTL in all four cores.** Each states
+the protocol's own timing at 60 MHz (a UART bit of 520 clocks, a 1.5-bit start-to-sample delay, a CAN FD data bit of 30 clocks, the
 1 us E pulse of an HD44780, a 40-tick USB low-speed bit and the 80-tick bit
-after a stuffed one...) as ticks x `.clkdiv`, with the reason in a comment.
-CI (`verify.yaml`, job `asm`) runs every program (and the held-out ones in
-`heldout/`) through
+after a stuffed one...) as ticks x `.clkdiv`, with the reason in a comment. CI runs every program through
 
 ```
 pgasm prog.pga --check-timing --require-pass --require-contract
 ```
 
-which fails on FAIL, on **UNKNOWN**, and on a program with no contract.
+which fails on FAIL, on UNKNOWN, and on a program with no contract.
 
 Loops through blocking instructions are split at the blocking point instead of
 being left unmeasured: a bit loop whose `out` autopulls is stated as two
@@ -86,33 +83,20 @@ loop exit that is not a pass round the loop is excluded with `!label`
 (`.timing period pre 4 !hdr`); every exclusion names the instruction where the
 loop is left.
 
-Writing the remaining contracts found three comment errors (no program bug):
+Writing them found three comments that were wrong (and no program):
 `am2302_rx`'s start pulse is 32 x 32 us = 1.02 ms, not 1.06 ms; the HD44780
-long wait is 256 x 32 ticks = 4.1 ms (plus the 40 us that follows, so the
-4.1 ms minimum still holds), not 33 ticks; `apa102` holds CLK low for 4 ticks
-at an LED boundary instead of 2 (harmless for APA102, now stated in the
-contract).
+long wait is 4.1 ms, not 33 ticks; `apa102` holds CLK low for 4 ticks at an LED boundary instead of 2.
 
-### Cross-check against the model, for the whole library
+### The analysis against the model
 
-`PG_TIMING_XCHECK=1 python3 test/sigrok/runner.py` records every core of every
-bench while the 100 protocol cases run (`tools/polyglot/timing_xcheck.py`,
-`Recorder`), counting time in the core's own ticks, so it is exact under
-fractional dividers and the edge-sync DPLL. Every interval the model produces
-between a contract's end points (on stall-free stretches, outside excluded
-exits) must be one the static analysis allows. Result: **204 of the 205**
-contracts of the 94 programs run on the shared bench are observed (646,796
-intervals), **0 disagree**. The one not observed is the `hl1` CAN header entry
-of `can_rx`; the 6 programs run by their own suites (`swd`, `dshot600`,
-`edge_capture`, `eth_10baset_tx`, `usb_fs_rx`, `usb_ls_rx`) have their contracts
-proven statically and their behaviour checked by their own device-model suites.
-Negative control: adding one tick to every static result makes every observed
-contract disagree.
+`PG_TIMING_XCHECK=1 python3 test/sigrok/runner.py` records every core while the 100 library tests run
+(`tools/polyglot/timing_xcheck.py`), in the core's own ticks, so it is exact under
+fractional dividers and the edge-locked divider. Every interval that occurs between a contract's end points, on stall-free stretches and
+outside excluded exits, must be one that the static analysis allows. **239 of the 240** contracts of these programs occur
+(664,756 intervals) and **none disagrees**. As a control, one tick added to every static result makes every contract disagree.
 
 ## What this does not prove
 
-Real-time behaviour of the outside world, stall durations, the contents of X/Y
-(a `jmp x--` loop is UNKNOWN between its end points), or that a branch is
-actually taken. The tick counts are about the program; the model cross-check ties
-them to the RTL-equivalent model, and the RTL is proven against the model elsewhere
-(`verification.md`).
+Real-time behaviour of the outside world, stall durations, the contents of X and Y, or that a branch is
+actually taken. A contract says when an instruction runs; whether it puts the right level on the wire is for the tests
+to say, and for the few programs whose whole waveform is proved ([`wave.py`](../tools/prove/wave.py)).

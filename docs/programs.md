@@ -1,22 +1,15 @@
-# The 100 programs
+# The 126 programs
 
-Every program in [`programs/`](../programs) is run on the cycle-accurate
-model by [`test/sigrok/runner.py`](../test/sigrok/runner.py) and checked
-by something that does not share code with it: an external **sigrok-cli**
-protocol decoder, an **independent Python decoder** written from the
-protocol specification, or a **reactive device model** (an EEPROM, a PHY,
-an SD card, a JTAG TAP...) that answers the program on its pins and
-checks its timing.  CI runs all of them on every change
-([`protocols.yaml`](../.github/workflows/protocols.yaml)).
+Every program here is run on the chip's RTL, and on its tapeout netlist, through the 24 pins ([`test/rtl`](../test/rtl)), and read by something that does not
+share code with it: a **sigrok** decoder, a decoder written from the protocol's specification, or a **device model** (an EEPROM, a PHY,
+an SD card, a JTAG TAP...) that answers on the pins and checks the timing.
 
 ```sh
-sudo apt install sigrok-cli
-python3 test/sigrok/runner.py            # all 100, ~2 minutes
-python3 test/sigrok/runner.py dali cec   # a subset
-python3 test/sigrok/xcheck_fast.py       # the bench's idle fast-forward is bit-exact
+./pg test                      # all of them, about five minutes
+./pg test dali cec             # some
 ```
 
-"words" is the size of the assembled program (each core has 256).
+or open one in the [playground](https://as5161.github.io/tt-polyglot/#bench). "words" is the size of the program; a core holds 256, a program at most 128.
 
 ## Serial / UART family (20)
 
@@ -35,7 +28,7 @@ python3 test/sigrok/xcheck_fast.py       # the bench's idle fast-forward is bit-
 | [`modbus_rx`](../programs/modbus_rx.pga) | 10 | Modbus RTU receive, hardware CRC-16 | sigrok:uart,modbus + CRC |
 | [`midi_rx`](../programs/midi_rx.pga) | 9 | MIDI IN 31250 baud | sigrok:midi + FIFO |
 | [`sbus_tx`](../programs/sbus_tx.pga) | 7 | Futaba S.BUS 100 kbit/s inverted 8E2 | sigrok:uart (8E2 inverted) |
-| [`sbus_rx`](../programs/sbus_rx.pga) | 21 | S.BUS receiver, inverted line, parity in the CRC unit | sbus_tx loopback + independent 8E2 stimulus |
+| [`sbus_rx`](../programs/sbus_rx.pga) | 22 | S.BUS receiver, inverted line, parity in the CRC unit | sbus_tx loopback + independent 8E2 stimulus |
 | [`dmx512_tx`](../programs/dmx512_tx.pga) | 11 | DMX512-A 250 kbit/s, BREAK + MAB | sigrok:dmx512 |
 | [`dmx512_rx`](../programs/dmx512_rx.pga) | 16 | DMX512-A receive: BREAK/MAB detection, start code | sigrok:dmx512 + FIFO |
 | [`lin_tx`](../programs/lin_tx.pga) | 13 | LIN 2.x 19.2 kbit/s frame | sigrok:uart,lin |
@@ -157,3 +150,37 @@ python3 test/sigrok/xcheck_fast.py       # the bench's idle fast-forward is bit-
 | [`quadrature_tx`](../programs/quadrature_tx.pga) | 40 | Quadrature encoder emulator | sigrok:graycode + quadrature_rx loopback |
 | [`quadrature_rx`](../programs/quadrature_rx.pga) | 29 | 4x quadrature decoder (jump table) | model (independent quadrature stimulus) |
 | [`edge_capture`](../programs/edge_capture.pga) | 10 | logic analyser: (state, timestamp) per edge | model (random edges) |
+
+## Drawn at random, written blind (26)
+
+None of these was planned for. A public random beacon drew them from published pools: rounds [1 and 2](../heldout/RESULTS.md), four each,
+and [round 3](../heldout/round3/README.md), eighteen, whose authors saw the documentation and nothing else. They are shown as they were scored.
+
+| program | words | what | checked by |
+|---|---|---|---|
+| [`sent_tx`](../heldout/sent_tx.pga) | 6 | SAE J2716 SENT, fast channel | model (J2716 decoder, CRC-4) |
+| [`pdi_master`](../heldout/pdi_master.pga) | 38 | Atmel PDI, break, key, status read | sigrok:avr_pdi + target model |
+| [`maple_tx`](../heldout/maple_tx.pga) | 77 | Sega Maple Bus | sigrok:maple_bus |
+| [`iec_ctrl`](../heldout/iec_ctrl.pga) | 27 | Commodore IEC bus, ATN commands and EOI | sigrok:iec + listener model |
+| [`swim_host`](../heldout/swim_host.pga) | 62 | STM8 SWIM | sigrok:swim + target model |
+| [`dsi_tx`](../heldout/dsi_tx.pga) | 10 | Tridonic DSI ballast control | sigrok:dsi |
+| [`gpib_talker`](../heldout/gpib_talker.pga) | 9 | IEEE-488 GPIB talker and controller | sigrok:ieee488 + listener model |
+| [`sdi12_tx`](../heldout/sdi12_tx.pga) | 14 | SDI-12 data recorder | model (SDI-12 decoder) |
+| [`ssi_master`](../heldout/round3/ssi_master.pga) | 11 | SSI absolute encoder | encoder model: latches on the first falling edge, 300 ns data delay; every clock half timed |
+| [`iso7816_reader`](../heldout/round3/iso7816_reader.pga) | 55 | ISO 7816-3 smart card | card model: refuses a character twice, answers with good and bad parity; every edge within 0.2 etu |
+| [`centronics_host`](../heldout/round3/centronics_host.pga) | 15 | IEEE 1284 Centronics | printer model with Busy and nAck; setup, strobe and hold times |
+| [`hdq_host`](../heldout/round3/hdq_host.pga) | 56 | TI HDQ battery gauge | gauge model that answers from its registers; break, slot and sampling times |
+| [`psi5_sensor`](../heldout/round3/psi5_sensor.pga) | 14 | PSI5 sensor | Manchester decoder with parity, bit grid and gap |
+| [`oregon_v21`](../heldout/round3/oregon_v21.pga) | 36 | Oregon Scientific v2.1 | sigrok `ook_oregon` (sensor, temperature, checksum); edge grid |
+| [`mcs48_bus`](../heldout/round3/mcs48_bus.pga) | 15 | Intel MCS-48 bus | ROM model with float times, bus contention check; sigrok `mcs48` |
+| [`st7735_host`](../heldout/round3/st7735_host.pga) | 17 | Sitronix ST7735 | sigrok `st7735`; setup and hold of data, D/C and CS |
+| [`ltc_generator`](../heldout/round3/ltc_generator.pga) | 20 | SMPTE 12M time code | biphase-mark decoder, three frames without a seam |
+| [`em4305_writer`](../heldout/round3/em4305_writer.pga) | 15 | EM4305 RFID | sigrok `em4305`; field gaps and bit times |
+| [`biss_master`](../heldout/round3/biss_master.pga) | 49 | BiSS-C encoder | encoder model with acknowledge delay, CRC-6 and an error frame |
+| [`j1850_pwm_tx`](../heldout/round3/j1850_pwm_tx.pga) | 23 | SAE J1850 PWM | decoder on both bus wires, CRC-8, symbol limits |
+| [`adns5020_host`](../heldout/round3/adns5020_host.pga) | 22 | Avago ADNS-5020 | sensor model that drives SDIO, contention check; sigrok `adns5020` |
+| [`dcc_station`](../heldout/round3/dcc_station.pga) | 27 | NMRA DCC | half-bit decoder with the limits of S-9.1, preamble, XOR byte, complement |
+| [`adb_host`](../heldout/round3/adb_host.pga) | 34 | Apple Desktop Bus | device model: answers, stays silent, asks for service; cell times |
+| [`flexray_tx`](../heldout/round3/flexray_tx.pga) | 31 | FlexRay static frame | sigrok `flexray` (header CRC-11 and frame CRC-24); TxEN# framing, bit grid |
+| [`bidir_dshot`](../heldout/round3/bidir_dshot.pga) | 52 | Bidirectional DShot600 | ESC model: decodes the frame, replies in GCR at 5/4 of the rate, slow, fast and not at all |
+| [`x2444_master`](../heldout/round3/x2444_master.pga) | 28 | Xicor X2444 NOVRAM | memory model with write enable; sigrok `x2444m` |

@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 430" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>The four cores of Polyglot between the host port and the pins</title>
+<style>.m{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace}</style>
+<rect width="1180" height="430" fill="#fff"/>
+<rect x="20" y="20" width="1140" height="390" fill="#eef3f1" stroke="#0f262d" stroke-width="2" rx="4"/>
+<rect x="40" y="40" width="1100" height="46" fill="#fff" stroke="#0f262d" stroke-width="1.4" rx="3"/>
+<text x="590" y="60" font-size="14.5" fill="#0f262d" text-anchor="middle" font-weight="700">Host port: SPI on ui[7:5] and uo[7]</text>
+<text x="590" y="77" font-size="12" fill="#4a626a" text-anchor="middle">load, start and swap one core while the others run; FIFOs; stop, step, inject an instruction, read registers</text>
+<path d="M173 86V104" fill="none" stroke="#0f262d" stroke-width="1.6"/>
+<rect x="40" y="104" width="266" height="210" fill="#fff" stroke="#0f262d" stroke-width="1.4" rx="3"/>
+<text x="54" y="127" font-size="15.5" fill="#20282b" text-anchor="start" font-weight="750">Core 0</text>
+<text x="292" y="127" font-size="12" fill="#4a626a" text-anchor="end">256-word SRAM</text>
+<text x="54" y="154" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">X, Y, ISR, OSR</text>
+<text x="54" y="168" font-size="11.5" fill="#4a626a" text-anchor="start">16 bits each, 1 + delay ticks a step</text>
+<text x="54" y="185" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">Line coding</text>
+<text x="54" y="199" font-size="11.5" fill="#4a626a" text-anchor="start">NRZI, Manchester, BMC, bit stuffing</text>
+<text x="54" y="216" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">CRC</text>
+<text x="54" y="230" font-size="11.5" fill="#4a626a" text-anchor="start">16 or 32 bits, any polynomial</text>
+<text x="54" y="247" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">Divider</text>
+<text x="54" y="261" font-size="11.5" fill="#4a626a" text-anchor="start">16.8 bits, locks to edges</text>
+<text x="54" y="278" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">FIFOs</text>
+<text x="54" y="292" font-size="11.5" fill="#4a626a" text-anchor="start">4 + 4 words, or 8 one way</text>
+<path d="M173 314V336" fill="none" stroke="#0f262d" stroke-width="1.6"/>
+<path d="M451 86V104" fill="none" stroke="#0f262d" stroke-width="1.6"/>
+<rect x="318" y="104" width="266" height="210" fill="#fff" stroke="#0f262d" stroke-width="1.4" rx="3"/>
+<text x="332" y="127" font-size="15.5" fill="#c32b1f" text-anchor="start" font-weight="750">Core 1</text>
+<text x="570" y="127" font-size="12" fill="#4a626a" text-anchor="end">256-word SRAM</text>
+<text x="332" y="154" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">X, Y, ISR, OSR</text>
+<text x="332" y="168" font-size="11.5" fill="#4a626a" text-anchor="start">16 bits each, 1 + delay ticks a step</text>
+<text x="332" y="185" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">Line coding</text>
+<text x="332" y="199" font-size="11.5" fill="#4a626a" text-anchor="start">NRZI, Manchester, BMC, bit stuffing</text>
+<text x="332" y="216" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">CRC</text>
+<text x="332" y="230" font-size="11.5" fill="#4a626a" text-anchor="start">16 or 32 bits, any polynomial</text>
+<text x="332" y="247" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">Divider</text>
+<text x="332" y="261" font-size="11.5" fill="#4a626a" text-anchor="start">16.8 bits, locks to edges</text>
+<text x="332" y="278" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">FIFOs</text>
+<text x="332" y="292" font-size="11.5" fill="#4a626a" text-anchor="start">4 + 4 words, or 8 one way</text>
+<path d="M451 314V336" fill="none" stroke="#0f262d" stroke-width="1.6"/>
+<path d="M729 86V104" fill="none" stroke="#0f262d" stroke-width="1.6"/>
+<rect x="596" y="104" width="266" height="210" fill="#fff" stroke="#0f262d" stroke-width="1.4" rx="3"/>
+<text x="610" y="127" font-size="15.5" fill="#1e8040" text-anchor="start" font-weight="750">Core 2</text>
+<text x="848" y="127" font-size="12" fill="#4a626a" text-anchor="end">256-word SRAM</text>
+<text x="610" y="154" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">X, Y, ISR, OSR</text>
+<text x="610" y="168" font-size="11.5" fill="#4a626a" text-anchor="start">16 bits each, 1 + delay ticks a step</text>
+<text x="610" y="185" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">Line coding</text>
+<text x="610" y="199" font-size="11.5" fill="#4a626a" text-anchor="start">NRZI, Manchester, BMC, bit stuffing</text>
+<text x="610" y="216" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">CRC</text>
+<text x="610" y="230" font-size="11.5" fill="#4a626a" text-anchor="start">16 or 32 bits, any polynomial</text>
+<text x="610" y="247" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">Divider</text>
+<text x="610" y="261" font-size="11.5" fill="#4a626a" text-anchor="start">16.8 bits, locks to edges</text>
+<text x="610" y="278" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">FIFOs</text>
+<text x="610" y="292" font-size="11.5" fill="#4a626a" text-anchor="start">4 + 4 words, or 8 one way</text>
+<path d="M729 314V336" fill="none" stroke="#0f262d" stroke-width="1.6"/>
+<path d="M1007 86V104" fill="none" stroke="#0f262d" stroke-width="1.6"/>
+<rect x="874" y="104" width="266" height="210" fill="#fff" stroke="#0f262d" stroke-width="1.4" rx="3"/>
+<text x="888" y="127" font-size="15.5" fill="#1c5fb8" text-anchor="start" font-weight="750">Core 3</text>
+<text x="1126" y="127" font-size="12" fill="#4a626a" text-anchor="end">256-word SRAM</text>
+<text x="888" y="154" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">X, Y, ISR, OSR</text>
+<text x="888" y="168" font-size="11.5" fill="#4a626a" text-anchor="start">16 bits each, 1 + delay ticks a step</text>
+<text x="888" y="185" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">Line coding</text>
+<text x="888" y="199" font-size="11.5" fill="#4a626a" text-anchor="start">NRZI, Manchester, BMC, bit stuffing</text>
+<text x="888" y="216" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">CRC</text>
+<text x="888" y="230" font-size="11.5" fill="#4a626a" text-anchor="start">16 or 32 bits, any polynomial</text>
+<text x="888" y="247" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">Divider</text>
+<text x="888" y="261" font-size="11.5" fill="#4a626a" text-anchor="start">16.8 bits, locks to edges</text>
+<text x="888" y="278" font-size="12.5" fill="#0f262d" text-anchor="start" font-weight="620">FIFOs</text>
+<text x="888" y="292" font-size="11.5" fill="#4a626a" text-anchor="start">4 + 4 words, or 8 one way</text>
+<path d="M1007 314V336" fill="none" stroke="#0f262d" stroke-width="1.6"/>
+<rect x="40" y="336" width="1100" height="54" fill="#fff" stroke="#0f262d" stroke-width="1.4" rx="3"/>
+<text x="590" y="358" font-size="14.5" fill="#0f262d" text-anchor="middle" font-weight="700">Pins: 8 two-way (uio), 7 out (uo), 5 in (ui)</text>
+<text x="590" y="376" font-size="12" fill="#4a626a" text-anchor="middle">any core can use any pin; open drain; wait for a pattern on 16 pins; 8 flags and a clock counter shared by the cores</text>
+</svg>

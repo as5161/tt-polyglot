@@ -25,7 +25,54 @@ struct Frame {
   uint64_t start = 0;
 };
 
+// Everything that goes into the chip, in the form the FPGA plays back
+// (fpga/replay), and a digest of everything that comes out.
+struct Tap {
+  bool on = false;
+  std::vector<uint32_t> a, b;          // SPI frames; levels of ui[4:0] and uio[7:0]
+  uint64_t n = 0;                      // clocks
+  uint32_t digest = 0xFFFFFFFF;
+  uint32_t level = 0, held = 0;
+  uint64_t idle_from = 12;             // where the last frame ended
+  std::vector<uint8_t> last;
+  uint32_t count = 0;
+
+  static uint32_t mix(uint32_t d, uint32_t out) {
+    return ((d << 1) | ((d >> 31 ^ d >> 21 ^ d >> 1 ^ d) & 1)) ^ out;
+  }
+  void levels(uint32_t v) {            // {run - 1 [18:0], level [12:0]}
+    if (held && (v != level || held == 1u << 19)) { b.push_back((held - 1) << 13 | level); held = 0; }
+    level = v; held++;
+  }
+  void flush() {                       // {1, count, bytes} and the bytes, four to a word
+    if (!count) return;
+    a.push_back(0x80000000u | count << 12 | uint32_t(last.size()));
+    for (size_t i = 0; i < last.size(); i += 4) {
+      uint32_t w = 0;
+      for (size_t k = 0; k < 4; k++) w = w << 8 | (i + k < last.size() ? last[i + k] : 0);
+      a.push_back(w);
+    }
+    count = 0;
+  }
+  void frame(uint64_t start, const std::vector<uint8_t> &tx) {
+    if (count && start == idle_from && tx == last && tx.size() <= 8 && count < 0x3FFFF) count++;
+    else {
+      flush();
+      if (start > idle_from) a.push_back(uint32_t(start - idle_from));          // idle clocks
+      last = tx; count = 1;
+    }
+    idle_from = start + 64 * tx.size() + 9;
+  }
+  void finish() {
+    flush();
+    if (held) b.push_back((held - 1) << 13 | level);
+    held = 0;
+  }
+};
+
 struct Chip {
+  static bool tapped;
+  Tap tap;
   VerilatedContext ctx;
   std::unique_ptr<Vrtl> rtl;
 #ifdef WITH_GATE
@@ -73,17 +120,19 @@ struct Chip {
 #ifdef WITH_GATE
     if (with_gate) gate.reset(new Vgate(&ctx));
 #endif
-    for (int i = 0; i < 12; i++) clock(0xE0, 0xFF, i >= 6);
+    tap.on = tapped;
+    for (int i = 0; i < 12; i++) { if (tap.on) tap.levels(0xFF); clock(0xE0, 0xFF, i >= 6); }
     gate_bad = gate_cycles = 0;
   }
 
-  template <class M> static void edge(M &m, uint8_t ui, uint8_t uio, bool rst_n) {
+  template <class M> static void edge(M &m, uint8_t ui, uint8_t uio, bool rst_n, Tap *tap = nullptr) {
     m.clk = 0; m.ena = 1; m.rst_n = rst_n; m.ui_in = ui; m.uio_in = uio; m.eval();
+    if (tap && tap->n++ >= 16) tap->digest = Tap::mix(tap->digest, uint32_t(m.uo_out) << 16 | uint32_t(m.uio_out) << 8 | m.uio_oe);
     m.clk = 1; m.eval();
   }
 
   void clock(uint8_t ui, uint8_t uio, bool rst_n = true) {
-    edge(*rtl, ui, uio, rst_n);
+    edge(*rtl, ui, uio, rst_n, tap.on ? &tap : nullptr);
     pout = uint32_t(rtl->uo_out) << 8 | rtl->uio_out;
     poe = rtl->uio_oe;
 #ifdef WITH_GATE
@@ -124,6 +173,7 @@ struct Chip {
   }
 
   void finished() {
+    if (tap.on) tap.frame(f.start, f.tx);
     switch (f.kind) {
       case Frame::MANUAL: response = f.rx; manual_done = true; break;
       case Frame::POLL:
@@ -227,6 +277,7 @@ struct Chip {
       while (int(line.size()) > lag + 1) line.pop_front();
       in = line.front();
     }
+    if (tap.on) tap.levels((in >> 16 & 31) << 8 | (in & 0xFF));
     clock(uint8_t(cs << 7 | sck << 6 | mosi << 5 | (in >> 16 & 31)), uint8_t(in));
   }
 
@@ -245,6 +296,43 @@ struct Chip {
 
   bool busy() const { return st != IDLE || !todo.empty(); }
 };
+
+bool Chip::tapped = false;
+
+// Play a tap back into a chip, as the FPGA does, and return the digest.
+uint32_t play(Vrtl &m, const uint32_t *a, size_t na, const uint32_t *b, size_t nb) {
+  Tap t;
+  size_t i = 0;
+  std::vector<uint8_t> tx;
+  uint32_t reps = 0;
+  uint64_t wait = 0, at = 0;                                          // clocks of idling left; clock within the frame
+  bool cs = true, sck = true, mosi = true, busy = false;
+  for (size_t j = 0; j < nb; j++)
+    for (uint32_t run = (b[j] >> 13) + 1; run; run--) {
+      if (t.n >= 12) {
+        if (t.n == 12) sck = mosi = false;
+        if (!busy && wait) wait--;
+        while (!busy && !wait && i < na) {
+          uint32_t w = a[i++];
+          if (w >> 31) {
+            reps = w >> 12 & 0x3FFFF; tx.resize(w & 0xFFF);
+            for (size_t k = 0; k < tx.size(); k++) { tx[k] = uint8_t(a[i] >> (24 - 8 * (k & 3))); if ((k & 3) == 3 || k + 1 == tx.size()) i++; }
+            busy = true; at = 0;
+          } else { wait = w; break; }
+        }
+        if (busy) {
+          uint64_t bits = 8 * tx.size(), bit = at / 8 < bits ? at / 8 : bits - 1;
+          if (at == 0) cs = false;
+          sck = at >= 4 && at - 4 < 8 * bits && ((at - 4) & 7) < 4;
+          if (at < 8 * bits) mosi = tx[bit / 8] >> (7 - bit % 8) & 1;
+          if (at == 8 * bits + 4) cs = true;
+          if (++at == 8 * bits + 9) { at = 0; if (!--reps) busy = false; }
+        }
+      }
+      Chip::edge(m, uint8_t(cs << 7 | sck << 6 | mosi << 5 | (b[j] >> 8 & 31)), uint8_t(b[j]), t.n >= 6, &t);
+    }
+  return t.digest;
+}
 
 double sc_time_stamp() { return 0; }
 
@@ -299,6 +387,19 @@ uint64_t chip_clean(Chip *c) { return c->clean; }
 uint64_t chip_fed(Chip *c) { return c->fed; }
 uint64_t chip_trace_n(Chip *c) { return c->trace.size(); }
 void chip_trace(Chip *c, char *b, uint64_t off, uint64_t n) { memcpy(b, c->trace.data() + off, n); }
+void chip_tap(int on) { Chip::tapped = on != 0; }
+int chip_tap_end(Chip *c) { c->tap.finish(); return int(c->tap.a.size()); }
+int chip_tap_n(Chip *c, int which) { return int((which ? c->tap.b : c->tap.a).size()); }
+void chip_tap_words(Chip *c, int which, char *b) {
+  auto &v = which ? c->tap.b : c->tap.a;
+  memcpy(b, v.data(), 4 * v.size());
+}
+uint32_t chip_tap_digest(Chip *c) { return c->tap.digest; }
+uint64_t chip_tap_clocks(Chip *c) { return c->tap.n; }
+Vrtl *play_new() { static VerilatedContext ctx; return new Vrtl(&ctx); }
+uint32_t play_run(Vrtl *m, const char *a, int na, const char *b, int nb) {
+  return play(*m, reinterpret_cast<const uint32_t *>(a), na, reinterpret_cast<const uint32_t *>(b), nb);
+}
 uint64_t chip_gate_bad(Chip *c) { return c->gate_bad; }
 uint64_t chip_gate_first(Chip *c) { return c->gate_first; }
 uint64_t chip_gate_cycles(Chip *c) { return c->gate_cycles; }
