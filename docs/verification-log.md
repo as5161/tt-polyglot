@@ -476,6 +476,63 @@ model and an IEEE 488.1 listener model, each with a negative control.
   7/7, with raw logs, `.sr` captures and the bitstream SHA-256 in
   `fpga/basys3/` ([details](../fpga/basys3/README.md)).
 
+## 10. Version 3.5 (24 December 2026)
+
+The RTL and the tapeout netlist are those of v3.4. What is new is what looks at them.
+
+**Changes to the RTL by machine** (`test/cosim/campaign.py`, workflow `mutation`). First complete run (run 51510162609): 1,276 changes, 19 do not
+elaborate, 98 proved to be the same circuit, 1,012 noticed by the co-simulation, 72 by programs on the chip, 75 by nobody. Then:
+
+* a second kind of proof, "unseen": from the reset on, no input can make a pin of the two designs differ. Registers may differ while nothing reads them (the
+  instruction to inject when none is pending, the shift register of the SPI port behind its bit counter, the word that the SRAM of a stopped core shows while
+  the host sends an address); the solver shows that they are not read then. The words in the SRAM are taken to be written through the chip, and CS to be high for the
+  first three clocks after a reset;
+* `test/rtl/host.py`: random SPI frames at the pins against the register map, with resets, cut frames, FIFO bursts, and every index of the pin space;
+* MISO must be low on every clock in which no word is read, in every bench of `test/rtl`;
+* the co-simulation starts a clock divider from the value that the reset left in it, and from a time without division.
+
+Last run (run 51573389240): 1,270 changes, 19 do not elaborate, 158 make no difference at a pin (97 the same circuit, 61 unseen), 1,010 noticed by the co-simulation, 83 at the pins of
+the chip, 0 by nobody. The proof was tested the other way round as well: of 127 changes that a test had noticed, it called none harmless.
+
+**Changes to the programs** (`test/rtl/mutants.py`): 5,220 one-instruction changes of 118 programs, 941 noticed by the contracts, 2,323 by the test on the chip.
+Without those that only add a tick: 1,969 of 2,523. Reading the rest found that `i2c_master` held SCL low for 2.9 us around START, STOP and the
+acknowledge, and that `i2c_target` put data on SDA 17 ns before it released SCL. Both now keep the standard-mode minimum times.
+
+**Remote controls** (`test/learn/remotes.py`, workflow `remotes`, run 51573325547): Flipper-IRDB at commit 677dcea, without its converted files.
+
+```
+8106 recordings of 739 remotes; 8034 learned, proved and sent by the chip (99.1 %), 212.8 billion clocks
+  not:   46  no frame
+  not:   17  no coding fits these frames
+  not:    5  longer than 8 s
+  not:    1  the chip sent something else
+  not:    1  a rest of 11333 us for 11772
+  not:    1  a rest of 12727 us for 13290
+  not:    1  a rest of 18719 us for 18302
+codings: pairs 4104, symbols 2109, nrz 841, biphase 562, steps 343, runs 75; at most 94 words; 33117 contracts
+frames: 24865 heard, 24330 sent
+times: 1040102 compared with the recording; 88.34 % within 5 %, 97.30 % within 10 %, 99.60 % within 20 %
+  all of them within 25 % or 100 us in 7808 recordings; 1169 are not, in the other 226
+IRremoteESP8266 finds one of its protocols in 5027 of the recordings and reads the same from the chip in 4958, the same and the frame after it in 54
+  only from the chip, not from the recording: 134
+  only from the recording: 23
+  72 protocols: NEC 1230, SYMPHONY 387, SAMSUNG36 305, PANASONIC 228, JVC 220 ...
+taught 1 button of a remote: says 6827 of the 7307 others; 549 of 649 remotes complete; the judge reads 4037 of 4069
+taught 2 buttons of a remote: says 7018 of the 7207 others; 601 of 649 remotes complete; the judge reads 4061 of 4088
+taught 3 buttons of a remote: says 7033 of the 7159 others; 616 of 649 remotes complete; the judge reads 4068 of 4095
+```
+
+**Benches with real parts** (`fpga/parts`, workflow `parts`), in simulation: the ESP32's own sketch, compiled for the PC, wired to the RTL, with models of its UART, I2C
+and CAN controllers and JTAG ports; and the parts on the Basys 3 (two makes of SPI flash, keyboard, serial port, digits, monitor). All pass; without any one of the ten wires the test
+that needs it fails. Not run on the board yet.
+
+What the recordings changed in `learn.py`: the first version tried its codings in a fixed order with fixed tolerances and fitted 6,851 of the 8,106 signals (on paper; not all of these
+fits were good ones). Now the description that takes the fewest bits wins, there are two more codings (pulses of up to eight kinds, and a space that grows with a
+number), a frame may come without its header or with another one, and programs for such protocols take the number of the header in the first host word.
+The new learner was checked against 3,000 invented protocols on paper and 200 on the RTL.
+
+**The bench for a real remote** (`fpga/basys3/remote.py`): runs in CI with the RTL for a board and 17 recordings for a hand; the chip hears its own LED.
+
 ## Open items
 
 - Nothing has been fabricated: every result is simulation, proof, analysis or

@@ -13,6 +13,7 @@ Three rules shaped this, each learned the hard way:
 | The contracts of these 126 programs hold on the chip | path check, then SAT on the RTL of the whole chip | `./pg prove` | `proofs` |
 | The programs speak their protocols | 126 programs through the 24 pins, read from outside | `./pg test` | `chip_bench` |
 | The chip learns what it has never heard | protocols drawn at random | `./pg invent 100` | `proofs` |
+| ... and real signals, not only clean ones | 8,106 recordings of remote controls | [below](#remote-controls) | `remotes` |
 | The RTL does what the manual says | clock by clock against the golden model | `python3 test/cosim/run_cosim.py --seeds 200` | `test` |
 | The tapeout netlist is that RTL | equivalence proof, and both run side by side | `tools/gl/lec/run.sh NETLIST LIBERTY` | `netlist_lec`, `chip_bench`, `gl_lockstep` |
 | All this would notice a bug | changes made by machine to programs, RTL and netlist | [below](#would-anybody-notice) | `mutation`, `protocols` |
@@ -61,8 +62,31 @@ Moving from the golden model to the pins is what found most of the late bugs: [t
 
 [`invent.py`](../test/learn/invent.py) draws a line code, sends four frames of it to the chip from outside, and lets the chip learn, prove and speak it
 while the other three cores work. The inventor's own receiver reads the answer, every time within 10 %, and the other cores' pins are compared with a run in
-which core 3 sleeps. Seeds 201 to 400: 200 of 200, no difference on 132,206,207 clocks. CI draws 300 new ones on each run, and 24 on the
+which core 3 sleeps. Seeds 201 to 400: 200 of 200, no difference on 51,568,980 clocks. CI draws 300 new ones on each run, and 24 on the
 netlist. [`run.py`](../test/learn/run.py) does the same with eleven protocols that do exist, judged by sigrok.
+
+## Remote controls
+
+[`remotes.py`](../test/learn/remotes.py) takes every raw signal of the [Flipper-IRDB](https://github.com/Lucaslhm/Flipper-IRDB) (CC0): 8,106 different ones,
+from 739 remotes. Each is played to pin `ui3` of the RTL as a receiver module would show it. Core 3 records it, the host learns, the program's contracts are
+proved on the RTL, the program goes into core 3 and says the whole message on `uo2`, repeat codes and pauses included. Every time on that pin is compared with
+the recording. Then an infrared library written by others, IRremoteESP8266, reads the recording and the pin.
+
+| | |
+|---|---|
+| learned, proved and said by the chip | **8,034 of 8,106** (99.1 %) |
+| the program that does it | 94 words at most; 33,117 contracts proved |
+| times on the pin, against the recording | 1,040,102: 88.3 % within 5 %, 97.3 % within 10 %, 99.6 % within 20 % |
+| IRremoteESP8266 knows the message | 5,027 recordings, 72 protocols |
+| and reads the same from the chip | 4,958; in 54 more the same and the next frame; in 15 something else |
+| and reads something only from the chip | 134 recordings; only from the recording 8 |
+| other buttons of the same remote | after one press 6,827 of 7,307 (93.4 %), after two 7,018 of 7,207 (97.4 %) |
+
+What it does not do: 46 recordings have no frame (one pulse or none), 17 fit none of the six codings, five last longer than eight seconds. In three a rest between frames came out 2 to 4 %
+off, and in one the chip sent something else than was heard.
+
+The collection was also the learner's school, so these numbers do not show how it does on remotes that nobody has recorded; the invented protocols are the
+blind test. `./pg hear FILE.ir` does the same with a file of your own.
 
 ## The netlist is the RTL
 
@@ -76,9 +100,31 @@ The golden model ([`sim.py`](../tools/polyglot/sim.py)) was written from the ins
 traffic and pins run on both, with a reset in the middle, and 65 fields are compared on every clock: 3.2 million clocks, no difference.
 A second implementation of the core in Hardcaml is proved equivalent to the Verilog.
 
+The host port has a test of its own, at the pins ([`host.py`](../test/rtl/host.py)): random SPI frames that start anywhere in the register map, frames cut short, bursts
+through a FIFO, resets at any clock of a frame, and a program that reads every index of the pin space. What has to come back is written down from
+[registers.md](registers.md) and [isa.md](isa.md).
+
 ## Would anybody notice?
 
-EVIDENCE_MUTATION
+A machine changes every operator, constant, condition, choice and assignment of the RTL, one at a time
+([`campaign.py`](../test/cosim/campaign.py)): 1,270 changes.
+
+| | |
+|---|---|
+| do not even elaborate | 19 |
+| make no difference at any pin, ever; this is proved, not assumed | 158 |
+| noticed by the co-simulation with the golden model | 1,010 |
+| noticed only at the pins of the chip | 83 |
+| noticed by nobody | **0** |
+
+The second row is a SAT proof: both designs start in the same state after a reset and no input can ever make a pin differ, though a
+register may, while nobody reads it. The first run left 75 changes that no test had noticed. 63 of them cannot be noticed, which is now proved. The other 12 were
+gaps: the registers that shift a word out to the host, the fraction of a clock divider after a reset, and an index behind the last pin. `host.py` exists because of
+them, the co-simulation starts dividers from their reset value and from no division, and every bench complains if MISO is not low while nobody reads.
+
+The programs are changed as well: every instruction of every program, 5,220 changes. 941 break a contract before the program has run, 2,323
+are noticed by its test on the chip. The others were read by hand; most add a tick where no contract asks for the exact time, and the list is how the I²C fault below was
+found. Planted by hand: 42 of 42 bugs in the RTL noticed, 15 of 15 by the prover, 13 of 13 in the netlist.
 
 ## What the checks found
 

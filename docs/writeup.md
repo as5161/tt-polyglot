@@ -67,22 +67,46 @@ If a program can be trusted without a test bench, a computer may write it. So we
 
 ![An invented protocol, learned](figures/learned.svg)
 
-Core 3 records an unknown line: one word for every edge, half a microsecond fine. From four frames the host works out
-how bits are coded ([`learn.py`](../tools/polyglot/learn.py)): a pulse and a space, an edge in the middle of each bit, one run for each
-bit, or plain levels. It writes a program with its contracts, has them proved, and loads it into core 3, which
-takes a tenth of a millisecond through the SPI port. Then core 3 sends data that was in none of the frames.
+Core 3 records an unknown line: one word for every edge, half a microsecond fine. From a few frames the host works out
+how bits are coded ([`learn.py`](../tools/polyglot/learn.py)). It has six ways to describe a signal: a pulse and a space for each bit, pulses
+of up to eight kinds, a space that grows with a number, an edge in the middle of each bit, one run for each bit, plain levels;
+each with and without a header. It counts how many bits every description takes, for the times, for the data, and for how far the measured
+times scatter around the ideal ones, and **the shortest description wins**. Then it writes a program with its contracts,
+has them proved, and loads it into core 3, which takes a tenth of a millisecond through the SPI port.
 
-To see whether this is luck, the protocols are **invented**: a random line code, random times, header, length and idle level,
-with a transmitter and a receiver of their own. 200 of 200 draws were learned, proved and spoken, and read back by the inventor's
-receiver, while cores 0 to 2 went on with I²C and a UART. Those three cores' pins were compared, clock for clock, with
-a run in which core 3 did nothing: no difference in 132 million clocks. The tapeout netlist does the same. CI draws new ones
-every time.
+Is this luck? We asked twice.
 
-It did not start that way. The first 260 draws turned up three real mistakes: the learner took the busier level for
+**Protocols that do not exist.** A random line code, random times, header, length and idle level,
+with a transmitter and a receiver of their own. 200 of 200 draws were learned, proved and spoken with data that was in none of the
+frames, and read back by the inventor's receiver, while cores 0 to 2 went on with I²C and a UART. Those three cores' pins were
+compared, clock for clock, with a run in which core 3 did nothing: no difference in 52 million clocks. The tapeout netlist does the same. CI
+draws new ones every time.
+
+**Remote controls that do.** People with a Flipper Zero have recorded what an infrared receiver shows when they press the buttons of their
+remotes: televisions, air conditioners, a Furby, the tower of a LEGO robot. The public collection has 8,106 raw signals from 739
+remotes, with all that comes through the air: times that wobble by a tenth, glitches, repeat codes, pauses inside a message. We played every one
+to a pin of the RTL, once.
+
+![Twelve remote controls: what the receiver showed, and what the chip says](figures/remotes.svg)
+
+| | |
+|---|---|
+| learned, proved on the RTL and said back by the chip | **8,034 of 8,106** (99.1 %) |
+| times on the pin, compared with the recording | 1.04 million, 97.3 % of them within 10 % |
+| messages that IRremoteESP8266 knows by name | 5,027, in 72 protocols, from NEC to the 35 bytes of a Daikin air conditioner |
+| read by it from the chip as from the recording | **4,958**, and 54 more where it gets further with the chip's cleaner copy |
+| other buttons that the program for one button can say | 93 % after one press, 97 % after two |
+
+The last row is the difference between a protocol and a recording. What the learner cannot do is mostly not a message:
+46 recordings are a single pulse or none.
+
+It did not start that way. The first 260 invented protocols turned up three real mistakes: the learner took the busier level for
 the idle one; the program it wrote raised the line before the first data word had come from the host, so the first pulse
-was stretched; and some of its contracts could not see through a counted loop.
+was stretched; and some of its contracts could not see through a counted loop. The remotes turned up more. The first version
+read 85 % of them; from the rest it learned pauses inside a message, frames without their header, repeat codes, and to measure its descriptions
+instead of trying them in a fixed order. So this collection taught the learner; the invented protocols, and the next section, did not.
 
-Limits: these four codings and nothing else. It learns how to say something, not what it means. A protocol with
+Limits: it learns how to say something, not what it means. A protocol with
 an answer, an address or bit stuffing still needs a person.
 
 ## 3. Somebody else teaches it
@@ -154,7 +178,7 @@ Each layer is there because the one before it cannot see something. The bugs are
 | contracts, on paths and then on the RTL | every path, every state | S.BUS running off its end |
 | programs at the pins, read by sigrok and device models | the world outside | the ten above |
 | the netlist against the RTL, proved and run | what the tools did to the design | nothing |
-| every operator and constant of the RTL changed in turn | whether all this would notice | see [verification](verification.md) |
+| every operator, constant and assignment of the RTL changed in turn | whether all this would notice | 12 gaps, most of them in the test of the host port |
 | a Basys 3 at 60 MHz with a logic analyser | real wires | a UART receiver that took the line, low at power-up, for a start bit |
 
 `./pg check` runs a good part of it in under two minutes. Everything runs in CI.
@@ -162,5 +186,5 @@ Each layer is there because the one before it cannot see something. The bugs are
 ## 7. What we do not claim
 
 Nothing has been fabricated, so nothing here was measured on silicon. The device models are ours or sigrok's; of the 126
-programs, 42 have been on a board and its wires. The learner knows four codings. The authors of round 3 were language models that have read
+programs, 42 have been on a board and its wires. The learner knows six codings. The authors of round 3 were language models that have read
 about most protocols, as an engineer with a datasheet would have. [How AI was used](ai.md) is a page of its own.

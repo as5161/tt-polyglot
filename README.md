@@ -12,7 +12,7 @@ dozen instructions.
 ### [Run the chip in your browser](https://as5161.github.io/tt-polyglot/)
 
 The page holds the chip's Verilog, compiled to WebAssembly, with its assembler, its timing prover and all 126 tests.
-Or watch the [two-minute film](https://as5161.github.io/tt-polyglot/polyglot.mp4); everything in it is a recording ([how it is made](video)).
+Let it learn a protocol that you invent there, or your own remote control. Or watch the [two-minute film](https://as5161.github.io/tt-polyglot/polyglot.mp4); everything in it is a recording ([how it is made](video)).
 
 ![An invented protocol, learned by one core while three others work](docs/figures/learned.svg)
 
@@ -31,9 +31,15 @@ covers the layout. All **436 contracts of 126 programs** go through this in abou
 
 ![From a line in a program to the layout](docs/figures/chain.svg)
 
-**2. It learns protocols that do not exist.** The figure above is one of **200 of 200** line codes drawn at random:
+**2. It learns a protocol by listening.** The figure above is one of **200 of 200** line codes drawn at random:
 heard, learned, proved, spoken and read back by their inventor's receiver, with the other three cores undisturbed on all
-132 million clocks. Eleven protocols that do exist go the same way, among them a NEC remote, DALI, HDMI-CEC and LIN.
+52 million clocks. Then we gave it the real world. A public collection holds **8,106 recordings of 739 remote controls**, with
+rough times, glitches and repeat codes. The chip's RTL heard each of them once, and said **8,034 (99.1 %)** back with a program
+that had been written and proved a moment before. An infrared library that knows 72 of these protocols by name reads the same
+message from the chip in **4,958 of 5,027**. After one button of a remote, the program can say 93 % of its other buttons; after two,
+97 % ([how](docs/verification.md#remote-controls)).
+
+![Twelve remote controls: what the receiver showed, and what the chip says](docs/figures/remotes.svg)
 
 **3. Somebody else can teach it.** A public random beacon drew **18 protocols** from a published pool of 36. Six authors, AI
 agents that had the documentation but not the RTL, the tests or the judges, wrote the programs. **All 18 passed on their first
@@ -60,11 +66,12 @@ run on the RTL** ([round 3](heldout/round3/README.md)). With the two earlier rou
 | 436 timing contracts hold on the RTL in all four cores; a core cannot disturb another one | SAT on the whole chip, 15 of 15 planted bugs caught ([`tools/prove`](tools/prove)) |
 | The tapeout netlist is that RTL | 7,627 of 7,627 points proved equal ([`tools/gl/lec`](tools/gl/lec)) |
 | 126 programs talk to sigrok's decoders and to device models | on the RTL and on the tapeout netlist, through the chip's 24 pins ([`test/rtl`](test/rtl)) |
-| The tests would notice a bug | every operator, constant and assignment of the RTL changed in turn ([`test/cosim`](test/cosim/campaign.py)) |
+| The tests would notice a bug | every operator, constant and assignment of the RTL changed in turn: 1,093 of 1,093 bugs noticed ([`test/cosim`](test/cosim/campaign.py)) |
 | It runs on hardware | Basys 3 at 60 MHz: 20 of 20 jobs (14 Dec 2026), logic analyser 20 of 20 captures (16 and 17 Dec 2026) ([`fpga/basys3`](fpga/basys3)) |
 | It can be made | DRC, LVS and antenna clean; 76.6 MHz at the slow corner, 60 MHz needed; 34,418 cells and 4 SRAMs; 19.7 mW |
 
-Nothing has been fabricated yet, so nothing here is a silicon measurement. [How each of these was done, and what it
+Nothing has been fabricated yet, so nothing here is a silicon measurement. Benches where the chip talks to real parts (flash, keyboard, monitor, CAN, I²C, JTAG)
+are ready in [`fpga/parts`](fpga/parts); so far they have run in simulation. [How each of these was done, and what it
 found](docs/verification.md).
 
 ## The chip
@@ -88,6 +95,7 @@ sudo apt install verilator yosys sigrok-cli && pip install python-sat
 ./pg asm programs/ws2812.pga        # listing and contracts of one program
 ./pg prove programs/ws2812.pga      # the same contracts on the chip's RTL
 ./pg invent 20                      # twenty protocols that did not exist a second ago
+./pg hear remote.ir                 # your own remote control, recorded by a Flipper Zero
 ```
 
 Then [teach it one](docs/programming.md).
