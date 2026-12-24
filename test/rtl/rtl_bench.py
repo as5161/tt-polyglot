@@ -40,7 +40,7 @@ def open_lib(path, gate=False):
             ("chip_queue", None, [p, i, u32]), ("chip_depth", None, [p, i, i]), ("chip_queued", i, [p]),
             ("chip_busy", i, [p]), ("chip_rx_n", i, [p, i]), ("chip_rx", u32, [p, i, i]), ("chip_stat", u32, [p]),
             ("chip_pins", u32, [p]), ("chip_pout", u32, [p]), ("chip_poe", u32, [p]), ("chip_trace_n", u64, [p]),
-            ("chip_trace", None, [p, C.c_char_p, u64, u64]), ("chip_gate_bad", u64, [p]), ("chip_miso_bad", u64, [p]),
+            ("chip_trace", None, [p, C.c_char_p, u64, u64]), ("chip_gate_bad", u64, [p]), ("chip_miso_bad", u64, [p]), ("chip_reset", i, [p, i]),
             ("chip_gate_first", u64, [p]), ("chip_gate_cycles", u64, [p]), ("chip_lag", None, [p, i]),
             ("chip_stream", None, [p, i]), ("chip_noise", None, [p, u32]), ("chip_time", u64, [p]), ("chip_clean", u64, [p]), ("chip_fed", u64, [p])]:
         f = getattr(LIB, name)

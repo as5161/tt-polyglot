@@ -285,7 +285,7 @@ struct Chip {
     }
     if (tap.on) tap.levels((in >> 16 & 31) << 8 | (in & 0xFF));
     clock(uint8_t(cs << 7 | sck << 6 | mosi << 5 | (in >> 16 & 31)), uint8_t(in));
-    quiet = cs ? quiet + 1 : bitn < 16 ? quiet : 0;                  // high, or still in the 16 bits of address
+    quiet = cs ? quiet + 1 : bitn < 16 || f.tx[0] & 0x80 ? quiet : 0;  // CS high, or an address, or a write
     if (quiet > 4 && rtl->uo_out >> 7) miso_bad++;
   }
 
@@ -303,6 +303,16 @@ struct Chip {
   }
 
   bool busy() const { return st != IDLE || !todo.empty(); }
+
+  // rst_n low for n clocks, whatever is going on, then high for six.  Returns the clocks of the reset
+  // on which an output was not 0 or a uio pin not an input.
+  int reset(int n) {
+    int bad = 0;
+    st = IDLE; cs = true; sck = mosi = false; wait = 0; quiet = 0; todo.clear(); manual_done = true;
+    for (int i = 0; i < n; i++) { clock(0x9F, 0xFF, false); bad += pout != 0 || poe != 0; }
+    for (int i = 0; i < 6; i++) clock(0x9F, 0xFF);
+    return bad;
+  }
 };
 
 bool Chip::tapped = false;
@@ -411,6 +421,7 @@ uint64_t play_run(Vrtl *m, const char *a, int na, const char *b, int nb, uint64_
 }
 uint64_t chip_gate_bad(Chip *c) { return c->gate_bad; }
 uint64_t chip_miso_bad(Chip *c) { return c->miso_bad; }
+int chip_reset(Chip *c, int n) { return c->reset(n); }
 uint64_t chip_gate_first(Chip *c) { return c->gate_first; }
 uint64_t chip_gate_cycles(Chip *c) { return c->gate_cycles; }
 }

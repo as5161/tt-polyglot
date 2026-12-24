@@ -1,1 +1,0 @@
-test/rtl/host.py: resets at any clock of a frame; MISO is low during writes too

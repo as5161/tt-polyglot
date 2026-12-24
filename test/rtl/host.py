@@ -4,9 +4,9 @@
     python3 test/rtl/host.py build/rtl [--gate] [--n 1500]
 
 Random frames at clk/8: bursts of writes and reads that start anywhere in the map, on running and
-stopped cores, addresses that do not exist, frames cut short after any byte, and FIFO bursts
-through a core that echoes.  What must come back is kept here in a dictionary, written from the
-documentation; the golden model takes no part.
+stopped cores, addresses that do not exist, frames cut short after any byte, FIFO bursts
+through a core that echoes, and resets at any clock of a frame.  What must come back is kept here
+in a dictionary, written from the documentation; the golden model takes no part.
 
 SPDX-License-Identifier: Apache-2.0
 """
@@ -44,6 +44,13 @@ class Map:
             self.w[0xA8 + c] = self.w[0xB8 + c] = 0xFFFF
         self.mem = [[None] * 256 for _ in range(4)]
         self.on = 0
+
+    def after_reset(self):
+        """The SRAMs keep their words; every register is 0, but for the end of the program's loop."""
+        self.on = 0
+        for a in self.r:
+            if a != 0xA5:
+                self.r[a] = 0x7F << 7 if 0x80 <= a < 0xA0 and a & 7 == 1 else 0
 
     def bank(self, a):
         return (a >> 8 & 3, a & 0xFF) if a >> 10 == 1 else None
@@ -146,6 +153,16 @@ def main(argv):
             frames += 1
             for i, g in enumerate(got):
                 check(f"FIFO word {i} of {whole}", g, 0x800000 | held.pop(0) if held else 0)
+        if r.random() < 0.02:                                    # a reset in the middle of a read
+            f = read_frame(r.choice([0xA5, 0x9D, 0x80 + 8 * r.randrange(4), imem(r.randrange(3)), 0xA3]), 3)
+            rb.LIB.chip_frame(b.c, f, len(f))
+            b.clocks += rb.LIB.chip_run(b.c, r.randrange(1, 700), 0, 0, 0, 0)
+            check("outputs in the reset", rb.LIB.chip_reset(b.c, r.randrange(1, 5)), 0)
+            m.after_reset()
+            held = []
+            send(0x80 + 8 * 3, [b.prog.regs(0)[k] for k in range(5)])
+            send(0xA0, [0xF008])
+            m.r[0x9E] = None
         if len(wrong) > 10:
             break
     b.close()

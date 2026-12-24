@@ -111,7 +111,7 @@ def candidates(name, text):
 def gates(out, src=None):
     """A design as Gates, or None if it does not elaborate."""
     env = dict(os.environ, RESETS=out + ".il", **({"SRC": src} if src else {}))
-    return None if run([os.path.join(ROOT, "tools", "prove", "chip_aig.sh"), out], env=env) else Gates(out)
+    return None if run([os.path.join(ROOT, "tools", "prove", "chip_aig.sh"), out], 240, env=env) else Gates(out)
 
 
 class Gates:
