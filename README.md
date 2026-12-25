@@ -34,9 +34,10 @@ covers the layout. All **436 contracts of 126 programs** go through this in abou
 **2. It learns a protocol by listening.** The figure above is one of **200 of 200** line codes drawn at random:
 heard, learned, proved, spoken and read back by their inventor's receiver, with the other three cores undisturbed on all
 52 million clocks. Then we gave it the real world. A public collection holds **8,106 recordings of 739 remote controls**, with
-rough times, glitches and repeat codes. The chip's RTL heard each of them once, and said **8,034 (99.1 %)** back with a program
-that had been written and proved a moment before. An infrared library that knows 72 of these protocols by name reads the same
-message from the chip in **4,958 of 5,027**. After one button of a remote, the program can say 93 % of its other buttons; after two,
+rough times, glitches and repeat codes. The chip's RTL heard each of them once and said **all 8,106** back:
+**8,052 (99.3 %)** with a program for the protocol, written and proved a moment before, and the 54 that have no code in them, such as three single
+pulses, time by time as it heard them. An infrared library that knows 72 of these protocols by name reads the same
+message from the chip in **4,959 of 5,033**. After one button of a remote, the program can say 93 % of its other buttons; after two,
 97 % ([how](docs/verification.md#remote-controls)).
 
 ![Twelve remote controls: what the receiver showed, and what the chip says](docs/figures/remotes.svg)

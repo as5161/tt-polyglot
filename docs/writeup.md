@@ -91,14 +91,18 @@ to a pin of the RTL, once.
 
 | | |
 |---|---|
-| learned, proved on the RTL and said back by the chip | **8,034 of 8,106** (99.1 %) |
+| said back by the chip | **8,106 of 8,106** |
+| with a program for the protocol, learned and proved on the RTL | **8,052** (99.3 %) |
+| repeated time by time, because there is no code to find | 54, no time more than 5 us off |
 | times on the pin, compared with the recording | 1.04 million, 97.3 % of them within 10 % |
-| messages that IRremoteESP8266 knows by name | 5,027, in 72 protocols, from NEC to the 35 bytes of a Daikin air conditioner |
-| read by it from the chip as from the recording | **4,958**, and 54 more where it gets further with the chip's cleaner copy |
+| messages that IRremoteESP8266 knows by name | 5,033, in 72 protocols, from NEC to the 35 bytes of a Daikin air conditioner |
+| read by it from the chip as from the recording | **4,959**, and 53 more where it gets further with the chip's cleaner copy |
 | other buttons that the program for one button can say | 93 % after one press, 97 % after two |
 
-The last row is the difference between a protocol and a recording. What the learner cannot do is mostly not a message:
-46 recordings are a single pulse or none.
+The last row is the difference between a protocol and a recording. Of the 54 without one, 46 are
+a few single pulses with long rests between them, and eight are too damaged. For those the learner writes another program, one that sends whatever
+times the host gives it, with contracts of its own. In 261 of the learned ones a frame was damaged as well; the chip says the others, and then
+the whole recording as it was heard.
 
 It did not start that way. The first 260 invented protocols turned up three real mistakes: the learner took the busier level for
 the idle one; the program it wrote raised the line before the first data word had come from the host, so the first pulse
