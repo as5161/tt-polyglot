@@ -498,28 +498,24 @@ the chip, 0 by nobody. The proof was tested the other way round as well: of 127 
 Without those that only add a tick: 1,969 of 2,523. Reading the rest found that `i2c_master` held SCL low for 2.9 us around START, STOP and the
 acknowledge, and that `i2c_target` put data on SDA 17 ns before it released SCL. Both now keep the standard-mode minimum times.
 
-**Remote controls** (`test/learn/remotes.py`, workflow `remotes`, run 51573325547): Flipper-IRDB at commit 677dcea, without its converted files.
+**Remote controls** (`test/learn/remotes.py`, workflow `remotes`, run 51735089205): Flipper-IRDB at commit 677dcea, without its converted files.
 
 ```
-8106 recordings of 739 remotes; 8034 learned, proved and sent by the chip (99.1 %), 212.8 billion clocks
-  not:   46  no frame
-  not:   17  no coding fits these frames
-  not:    5  longer than 8 s
-  not:    1  the chip sent something else
-  not:    1  a rest of 11333 us for 11772
-  not:    1  a rest of 12727 us for 13290
-  not:    1  a rest of 18719 us for 18302
-codings: pairs 4104, symbols 2109, nrz 841, biphase 562, steps 343, runs 75; at most 94 words; 33117 contracts
-frames: 24865 heard, 24330 sent
-times: 1040102 compared with the recording; 88.34 % within 5 %, 97.30 % within 10 %, 99.60 % within 20 %
-  all of them within 25 % or 100 us in 7808 recordings; 1169 are not, in the other 226
-IRremoteESP8266 finds one of its protocols in 5027 of the recordings and reads the same from the chip in 4958, the same and the frame after it in 54
-  only from the chip, not from the recording: 134
-  only from the recording: 23
-  72 protocols: NEC 1230, SYMPHONY 387, SAMSUNG36 305, PANASONIC 228, JVC 220 ...
-taught 1 button of a remote: says 6827 of the 7307 others; 549 of 649 remotes complete; the judge reads 4037 of 4069
-taught 2 buttons of a remote: says 7018 of the 7207 others; 601 of 649 remotes complete; the judge reads 4061 of 4088
-taught 3 buttons of a remote: says 7033 of the 7159 others; 616 of 649 remotes complete; the judge reads 4068 of 4095
+8106 recordings of 739 remotes; 8106 sent back by the chip (100.00 %), 216.2 billion clocks
+  8052 by a program for the protocol that was learned (99.33 %); in 261 of them a frame was damaged, and the recording was repeated as heard as well
+  54 have no coding and were repeated as heard: 46 no frame, 8 no coding fits these frames
+  as heard, the farthest time is 5 us off
+codings: pairs 4114, symbols 2112, nrz 843, biphase 562, steps 346, runs 75; at most 94 words; 33179 contracts
+frames: 24963 heard, 24408 sent
+times: 1043912 compared with the recording; 88.30 % within 5 %, 97.27 % within 10 %, 99.60 % within 20 %
+  all of them within 25 % or 100 us in 7824 recordings; 1222 are not, in the other 228
+IRremoteESP8266 finds one of its protocols in 5033 of the recordings and reads the same from the chip in 4959, the same and the frame after it in 53
+  only from the chip, not from the recording: 140
+  only from the recording: 29
+  72 protocols: NEC 1230, SYMPHONY 387, SAMSUNG36 305, PANASONIC 229, JVC 221 ...
+taught 1 button of a remote: says 6831 of the 7321 others; 547 of 650 remotes complete; the judge reads 4042 of 4074
+taught 2 buttons of a remote: says 7032 of the 7218 others; 602 of 650 remotes complete; the judge reads 4064 of 4091
+taught 3 buttons of a remote: says 7044 of the 7170 others; 617 of 650 remotes complete; the judge reads 4071 of 4098
 ```
 
 **Benches with real parts** (`fpga/parts`, workflow `parts`), in simulation: the ESP32's own sketch, compiled for the PC, wired to the RTL, with models of its UART, I2C
@@ -530,6 +526,9 @@ What the recordings changed in `learn.py`: the first version tried its codings i
 fits were good ones). Now the description that takes the fewest bits wins, there are two more codings (pulses of up to eight kinds, and a space that grows with a
 number), a frame may come without its header or with another one, and programs for such protocols take the number of the header in the first host word.
 The new learner was checked against 3,000 invented protocols on paper and 200 on the RTL.
+Run 51573325547 (24 Dec 2026) said 8,034 back. Of the other 72, four were the test's own mistakes (it counted the rests from the planned end of a frame, not
+the real one, and stopped before a slow frame was out), four had a first mark that is a counter overflow, one was longer than the limit of 8 s, 17 were too noisy and 46 have no frame.
+Since then a receiver that ends its marks at the wrong time is recognised by the time from mark to mark, and what has no coding is repeated as heard.
 
 **The bench for a real remote** (`fpga/basys3/remote.py`): runs in CI with the RTL for a board and 17 recordings for a hand; the chip hears its own LED.
 

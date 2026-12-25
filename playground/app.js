@@ -323,9 +323,9 @@ function showRemote(r, name) {
   new Wave($("#remote-wave"), r.rec, lanes, { caption: name });
   const said = r.frames.filter((f) => f), near = Object.entries(r.dev).filter(([k]) => +k <= 10).reduce((n, [, v]) => n + v, 0);
   $("#remote-result").replaceChildren(
-    el("div", {}, el("h3", {}, "What the host worked out"), facts(readLearned(r.learned))),
+    el("div", {}, el("h3", {}, "What the host worked out"), r.learned.startsWith("none") ? el("p", {}, "No coding fits this signal, so the program sends the times that core 3 measured, one after the other.") : facts(readLearned(r.learned))),
     el("div", {}, el("h3", {}, r.ok ? "The chip repeats it" : "Not this time"),
-      r.ok ? facts([["Message", said.map((f) => el("div", {}, hex(f.bits))).reduce((a, x) => (a.append(x), a), el("div"))],
+      r.ok ? facts([["Message", !said.length ? null : said.map((f) => el("div", {}, hex(f.bits))).reduce((a, x) => (a.append(x), a), el("div"))],
         ["Left out", said.length < r.frames.length ? `${r.frames.length - said.length} of ${r.frames.length} frames that follow no rule` : null],
         ["Times", el("span", { className: r.far ? "no" : "yes" }, `${near} of ${r.runs} within 10 % of the recording, the farthest ${Math.round(r.worst)} µs off`)],
         ["Contracts", el("span", { className: "yes" }, `${r.contracts.length} proved on the chip's logic`)],

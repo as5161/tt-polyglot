@@ -564,8 +564,12 @@ def _(patch):
     for f in (f1, f2):
         b2.push(0, (len(f) - 1) << 1)
         for x in f:
+            bits = 0
             while len(b2.q[0]) >= 4:
                 b2.run(50000, record=["uo0"])
+                bits += 1
+                if bits > 100:
+                    return False, "takes no more bytes"
             b2.push(0, x)
     nbits = 3 * 8 + sum(8 * (len(f) + 6) for f in (f1, f2)) + 40
     b2.run(nbits * 50000, record=["uo0"])

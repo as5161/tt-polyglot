@@ -74,16 +74,19 @@ the recording. Then an infrared library written by others, IRremoteESP8266, read
 
 | | |
 |---|---|
-| learned, proved and said by the chip | **8,034 of 8,106** (99.1 %) |
-| the program that does it | 94 words at most; 33,117 contracts proved |
-| times on the pin, against the recording | 1,040,102: 88.3 % within 5 %, 97.3 % within 10 %, 99.6 % within 20 % |
-| IRremoteESP8266 knows the message | 5,027 recordings, 72 protocols |
-| and reads the same from the chip | 4,958; in 54 more the same and the next frame; in 15 something else |
-| and reads something only from the chip | 134 recordings; only from the recording 8 |
-| other buttons of the same remote | after one press 6,827 of 7,307 (93.4 %), after two 7,018 of 7,207 (97.4 %) |
+| said back by the chip | **8,106 of 8,106** |
+| with a program for the protocol that it learned | **8,052** (99.3 %); 94 words at most; 33,179 contracts proved |
+| repeated as heard | 54 that have no coding, and 261 of the learned ones once more, whole, because a frame in them was damaged; no time more than 5 us off |
+| times of the learned programs, against the recording | 1,043,912: 88.3 % within 5 %, 97.3 % within 10 %, 99.6 % within 20 % |
+| IRremoteESP8266 knows the message | 5,033 recordings, 72 protocols |
+| and reads the same from the chip | 4,959; in 53 more the same and the next frame; in 21 something else |
+| and reads something only from the chip | 140 recordings; only from the recording 8 |
+| other buttons of the same remote | after one press 6,831 of 7,321 (93.3 %), after two 7,032 of 7,218 (97.4 %) |
 
-What it does not do: 46 recordings have no frame (one pulse or none), 17 fit none of the six codings, five last longer than eight seconds. In three a rest between frames came out 2 to 4 %
-off, and in one the chip sent something else than was heard.
+Repeating is not learning, so the two are counted apart. A signal is repeated when no coding fits: 46 recordings are single pulses with rests of 5 ms or
+more between them, and eight are too damaged. The program for it ([`as_heard`](../tools/polyglot/learn.py)) takes the times from the host; its contracts say that
+every mark and every space lasts as many ticks as its word says. Rests are cut to 70 ms and marks to 60 ms. Four recordings begin with a
+mark of 18 minutes, where the recorder's counter ran over; it is left out.
 
 The collection was also the learner's school, so these numbers do not show how it does on remotes that nobody has recorded; the invented protocols are the
 blind test. `./pg hear FILE.ir` does the same with a file of your own.

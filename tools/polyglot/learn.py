@@ -219,7 +219,7 @@ class Learned:
         self.kind, self.idle, self.header, self.skip, self.cut = kind, idle, list(header), skip, None
         self.heads, self.select = [self.header], False       # `select`: every frame says which header it has
         self.zero, self.one, self.trailer, self.gap = list(zero), list(one), list(trailer), gap
-        self.sym, self.stretch = sym, stretch
+        self.sym, self.stretch, self.even = sym, stretch, None
         if kind == "pairs":
             self.sym = {"0": (zero[0][1], zero[1][1]), "1": (one[0][1], one[1][1])}
 
@@ -285,6 +285,8 @@ class Learned:
     def _pulses(self, f):
         if len(f) % 2 == 0 or self.trailer and _far(f[-1][1], self.trailer[0][1]):
             return None
+        if self.even and (f := _evened(f, self.even)) is None:
+            return None
         f = [d for _, d in f] + [None]                       # the last space runs into the gap
         out = ""
         gap = lambda x, y: abs(math.log(x[0] / y[0])) + (abs(math.log(x[1] / y[1])) if x[1] else 0)  # noqa: E731
@@ -316,6 +318,13 @@ class Learned:
         out += [self.idle] * (len(out) & 1)
         half = list(zip(out[::2], out[1::2]))
         return None if any(a == b for a, b in half) else [int(a == self.one[0][0]) for a, _ in half]
+
+
+def _evened(f, mark):
+    """Pulses as a weak receiver should have shown them.  It ends a mark too early or too late, but the time from
+    the start of a mark to the start of the next one stays: every mark gets the usual length, the space the rest."""
+    out = [(lv, mark if i % 2 == 0 else f[i - 1][1] + d - mark) for i, (lv, d) in enumerate(f)]
+    return None if any(d < mark / 3 for _, d in out) else out
 
 
 def _pulse_codings(idle, frames, header, grain):
@@ -450,7 +459,8 @@ def hear(runs, before=()):
             p = _shortest(idle, [*before, *same[:4]], gap, AIR)
         except ValueError as e:
             why = str(e)
-            continue
+            if not (p := _weak(idle, [*before, *same[:4]], gap)):
+                continue
         p.frames = [*before, same[0]]
         unread = lambda p: [f for f in frames if 2 * len(f) > n and p.bits(f) is None]  # noqa: E731
         for f in unread(p):
@@ -468,6 +478,24 @@ def hear(runs, before=()):
         p.cut = gap                                          # `idle`: half a bit or a space that nobody sees is a part of the rest
         return p, out
     raise ValueError(why)
+
+
+def _weak(idle, frames, gap):
+    """_shortest() for a recording of a weak receiver: pulses of one length, whose ends are wrong."""
+    for h in (2, 0):
+        body = sorted(d for f in frames for _, d in f[h::2])
+        if not body or 5 * sum(_far(d, body[len(body) // 2]) for d in body) > len(body):
+            continue                                         # these are pulses of different lengths
+        even = [f[:h] + e for f in frames if len(f) > h + 8 and (e := _evened(f[h:], body[len(body) // 2]))]
+        try:
+            p = _shortest(idle, even, gap, AIR) if len(even) == len(frames) else None
+        except ValueError:
+            continue
+        if p and p.kind == "pairs" and len(p.header) == h and p.trailer:
+            p.even = body[len(body) // 2]
+            if all(p.bits(f) is not None for f in frames):
+                return p
+    return None
 
 
 def _with_head(p, frame):
@@ -675,3 +703,39 @@ def host_words(p, bits, head=0):
     n = len(p.codes(bits)) if p.sym else len(bits) * (2 if p.kind == "biphase" else 1)
     return [head << 14 | n if p.select else n - 1] + [
         sum(b << (15 - i) for i, b in enumerate(bits[k:k + _per_word(p)])) for k in range(0, max(1, len(bits)), _per_word(p))]
+
+
+# --- and what has no code in it -------------------------------------------------
+def as_heard(runs, out="uo2", name="as_heard"):
+    """For a signal without a coding, one pulse or a strange one: a program that sends the measured times, whatever they
+    are, and the words for this signal.  `runs` from the first edge to the last, [(level, clocks)].  Returns
+    (source, words, the clocks that each run will take)."""
+    div = max(60, math.ceil(max(d for _, d in runs) / 65_000 / 60) * 60)
+    act, idle = runs[0][0], 1 - runs[0][0]
+    n = [max(0, min(0xFFFF, round(d / div) - 3)) for _, d in runs]
+    src = f"""; Written by polyglot.learn: no coding found, so this repeats what was heard.
+; Host: a mark and a space in turn, each a word: its length in ticks - 3.
+.program {name}
+.clkdiv {div}
+.side {out} 1
+.fifo_join tx
+.timing exact mark mark 1 !load
+.timing exact space space 1 !next
+.timing after load space 2 2
+.timing after next mark 2 2
+.timing exact mark load 1 !mark
+.timing exact space next 1 !space
+.wrap_target
+next:
+    pull side {idle}
+    mov x, osr side {idle}
+mark:
+    jmp x-- mark side {act}
+load:
+    pull side {act}
+    mov x, osr side {act}
+space:
+    jmp x-- space side {idle}
+.wrap
+"""
+    return src, n + [0] * (len(n) & 1), [(x + 3) * div for x in n]

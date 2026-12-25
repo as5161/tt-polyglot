@@ -311,13 +311,13 @@ def remote(text, log=lambda s: None):
     t0, k0 = time.time(), rb.STATS["cycles"]
     raw = re.findall(r"^data:(.*)$", text, re.M)
     d = [abs(int(x)) for x in re.findall(r"-?\d+", raw[0] if raw else text)]
-    if len(d) < 6 or sum(d) > 4_000_000:
-        return json.dumps(dict(ok=False, why="That is not a recording: it takes at least six numbers, the microseconds of mark, space, mark ... and four seconds at most."))
+    if len(d) < 3 or sum(d) > 4_000_000:
+        return json.dumps(dict(ok=False, why="That is not a recording: it takes at least three numbers, the microseconds of mark, space, mark ... and four seconds at most."))
     if _chip is None:
         log("reading the chip")
         _chip = Chip(os.path.join(ROOT, "chip.aag"))
     rb.LIVE.clear()
-    rm.DIV, rm.REST = 30, 35_000                                 # half as much to simulate after the last edge
+    rm.DIV, rm.REST, rm.MARK = 30, 35_000, 30_000                                 # half as much to simulate after the last edge
     r, p, said = rm.learn_one(d, lambda prog: pv.refine(_chip, 3, prog)[0], log)
     for x in rb.LIVE:
         x.close()
