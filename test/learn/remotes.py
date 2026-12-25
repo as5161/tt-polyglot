@@ -17,6 +17,9 @@ chip's RTL and loads it into core 3, which sends the message on uo2.  Then
   - IRremoteESP8266, the infrared library of the Arduino world, reads both.  It
     knows more than 120 protocols by name; the learner knows none.
 
+Where no coding fits, or a frame was damaged on its way, the chip repeats the
+recording as it heard it, every time within 8 us; the table counts these apart.
+
 Of every remote the program learned from the first button is also asked to say
 the others, and once more after it has heard the first one that it cannot say.
 
@@ -41,7 +44,7 @@ from polyglot.asm import assemble  # noqa: E402
 
 US = 60                                           # clocks in a microsecond
 DIV = 60                                          # the recorder's tick: 1 us, so that runs up to 65 ms have a length
-REST = 70_000                                     # microseconds: longer rests of a recording are cut to this
+REST, MARK = 70_000, 60_000                       # microseconds: longer rests and marks of a recording are cut to this
 CAPTURE = "tools/polyglot/run_capture.pga"
 
 
@@ -76,6 +79,8 @@ def recordings(root):
 def clean(d):
     """[(1 for a mark or 0, microseconds)]: runs of no length and the rests at both ends left out."""
     out = []
+    if d and d[0] >= 1 << 29:                        # not a time: the Flipper's counter ran over before the first edge
+        d = [0, 0, *d[2:]]
     for i, x in enumerate(d):
         if x > 0:
             if out and out[-1][0] != i & 1:
@@ -86,7 +91,7 @@ def clean(d):
         out.pop(0)
     while out and not out[-1][0]:
         out.pop()
-    return [(lv, min(x, REST) if not lv else x) for lv, x in out]
+    return [(lv, min(x, MARK if lv else REST)) for lv, x in out]
 
 
 def runs_of(trace):
@@ -105,8 +110,8 @@ def learn_one(d, prover, log=lambda s: None):
     if not sig:
         return dict(why="nothing in it"), None, None
     total = sum(x for _, x in sig)
-    if total > 8_000_000 or len(sig) < 3:
-        return dict(why="a single pulse" if len(sig) < 3 else "longer than 8 s"), None, None
+    if total > 15_000_000 or len(sig) < 3:
+        return dict(why="a single pulse" if len(sig) < 3 else "longer than 15 s"), None, None
     ev, t = [], 1000 * US
     for lv, x in sig:
         ev.append((t, {19: 1 - lv}))
@@ -116,12 +121,13 @@ def learn_one(d, prover, log=lambda s: None):
     log("listening")
     try:
         b.load(3, CAPTURE, patch=lambda s: s.replace(".clkdiv  15", f".clkdiv  {DIV}"))
+        b.load(2, CAPTURE, patch=lambda s: s.replace(".clkdiv  15", f".clkdiv  {2 * DIV}"))    # counts up to 131 ms
         b.run(t + REST * US)
         log("learning")
         try:
             p, said = learn.hear(learn.capture_runs([w & 0xFFFF for w in b.rx[3]], DIV))
         except ValueError as e:
-            return dict(why=str(e)), None, None
+            return repeat(b, sig, prover, str(e), log), None, None
         try:
             src = learn.write_program(p)
             prog = assemble(src, "learned")
@@ -147,18 +153,18 @@ def learn_one(d, prover, log=lambda s: None):
                 want.append([[(1 - lv, x / US) for lv, x in frame], rest and rest / US])
             elif want:
                 want[-1][1] = None                   # something is missing here: no matter for how long
-        still = lambda parts: next(i for i, (lv, _) in enumerate(parts) if lv != p.idle)  # noqa: E731
         b.run(200 * US, record=["uo2"], every=US, drain=False)
-        for i, ((words, parts), (_, rest)) in enumerate(zip(say, want)):
+        lead = seen = 0                              # from a word of the host to the first edge; the last edge of a frame
+        for i, ((words, parts), (frame, _)) in enumerate(zip(say, want)):
+            if i:                                    # the rest counts from the edge that was really there
+                rest = want[i - 1][1]
+                wait = seen + (min(rest, REST) if rest else max(REST, p.gap // US + 1000)) - lead - len(b.trace)
+                b.run(max(0, round(wait)) * US, record=["uo2"], every=US, drain=False)
+            at = len(b.trace)
             b.push(3, *words)
-            wait = min(rest, REST) * US if rest else max(REST * US, p.gap + 1000 * US)        # not before the program is ready
-            wait -= sum(x for _, x in parts[::-1][:still(parts[::-1])])
-            if i + 1 < len(say):
-                wait -= sum(x for _, x in say[i + 1][1][:still(say[i + 1][1])])
-            else:
-                wait = 2000 * US
-            b.run(round(sum(x for _, x in parts) + wait), record=["uo2"], every=US, drain=False)
-        b.run(1000 * US, record=["uo2"], every=US, drain=False)
+            first, seen = say_all(b, at, len(frame), sum(x for _, x in parts) // US)
+            lead = lead or first - at
+        b.run(3000 * US, record=["uo2"], every=US, drain=False)
         out = runs_of(b.trace)[1:-1]
         r.update(sent=len(want), clocks=b.t)
         k, worst, far = 0, 0, 0
@@ -184,9 +190,72 @@ def learn_one(d, prover, log=lambda s: None):
         r.update(worst=round(worst, 1), far=far, dev=dict(dev))
         # The same frames as numbers, for the judge: from the recording and from the pin.
         r["lines"], r["out"] = messages(want, out), out
+        # A frame that was damaged on the way is not said by the program.  Then the chip repeats the recording as well.
+        if not r["why"] and len(want) < len(said):
+            q = repeat(b, sig, prover, "frames left out", log)
+            r["whole"] = q["worst"] if not q["why"] else None
+            r["why"] = q["why"]
         return r, p, said
     finally:
         b.close()
+
+
+def say_all(b, at, n, usual):
+    """Let the chip send a frame of n runs.  Returns when its first and its last edge were, in microseconds."""
+    limit = at + 2 * usual + 100_000
+    while True:
+        b.run(250 * US, record=["uo2"], every=US, drain=False)
+        t = b.trace
+        if t.count(b"\0\1", at - 1) + t.count(b"\1\0", at - 1) > n or len(t) > limit:
+            break
+    edges = lambda a, z: max(t.rfind(b"\0\1", a, z), t.rfind(b"\1\0", a, z)) + 1        # noqa: E731
+    first = min((x for x in (t.find(b"\0\1", at - 1), t.find(b"\1\0", at - 1)) if x >= 0), default=at) + 1
+    return first, edges(at - 1, len(t))
+
+
+def repeat(b, sig, prover, why, log):
+    """No coding: the chip sends what it heard, mark by mark."""
+    runs, at = learn.capture_runs([w & 0xFFFF for w in b.rx[3]], DIV), len(b.trace)
+    while runs and runs[-1][0]:                      # the line idles high
+        runs.pop()
+    while runs and runs[0][0]:
+        runs.pop(0)
+    if len(runs) != len(sig):
+        return dict(why=f"{why}; heard {len(runs)} runs of {len(sig)}")
+    # The rests that core 3 could not count are, in the same order, the long ones of core 2.
+    long = [d for lv, d in learn.capture_runs([w & 0xFFFF for w in b.rx[2]], 2 * DIV) if lv and d and d > 0xFFFE * DIV]
+    if len(long) != sum(d is None for _, d in runs):
+        return dict(why=f"{why}; {len(long)} long rests")
+    long = iter(long)
+    src, words, _ = learn.as_heard([(lv, d or next(long)) for lv, d in runs])
+    prog = assemble(src, "as_heard")
+    con = timing.check_directives(prog)
+    r = dict(kind="as heard", protocol=f"none ({why})", words=len(prog.words), contracts=len(con), heard=1, sent=1, runs=len(sig), why="",
+             src=src, checks=[dict(spec=c["spec"], status=c["status"], detail=c["detail"]) for c in con], dev={}, far=0)
+    if any(c["status"] != "PASS" for c in con):
+        r["why"] = f"a contract does not hold: {[c['spec'] for c in con if c['status'] != 'PASS']}"
+        return r
+    log("proving")
+    if prover and (bad := prover(prog)):
+        r["why"] = f"not proved: {bad[:2]}"
+        return r
+    log("speaking")
+    b.swap(3, src)
+    b.run(200 * US, record=["uo2"], every=US, drain=False)
+    b.push(3, *words)
+    say_all(b, len(b.trace), len(sig), sum(x for _, x in sig))
+    b.run(5000 * US, record=["uo2"], every=US, drain=False)
+    out = runs_of(b.trace[at:])[1:-1]
+    r.update(out=out, clocks=b.t, lines=messages([(sig, None)], out))
+    if [lv for lv, _ in out] != [lv for lv, _ in sig]:
+        r["why"] = "the chip sent something else"
+        return r
+    q = [(abs(x - y), y) for (_, x), (_, y) in zip(out, sig)]
+    r["worst"] = max(a for a, _ in q)
+    r["dev"] = dict(collections.Counter(min(30, math.ceil(100 * a / y)) for a, y in q))
+    if any(a > 8 for a, _ in q):                     # this one has to be exact: 2 us to hear, 2 to say, 1 to look
+        r["why"] = f"{r['worst']} us off"
+    return r
 
 
 def messages(want, out):
@@ -286,9 +355,15 @@ def setup(lib, aig, reader):
 
 def table(data):
     res = [r for d in data for _, rs, _ in d for r in rs]
-    good = [r for r in res if not r["why"]]
-    print(f"{len(res)} recordings of {sum(len(d) for d in data)} remotes; {len(good)} learned, proved and sent by the chip "
-          f"({100 * len(good) / len(res):.1f} %), {sum(r['clocks'] for r in good) / 1e9:.1f} billion clocks")
+    sent = [r for r in res if not r["why"]]
+    good, raw = [r for r in sent if r["kind"] != "as heard"], [r for r in sent if r["kind"] == "as heard"]
+    part = [r for r in good if "whole" in r]
+    print(f"{len(res)} recordings of {sum(len(d) for d in data)} remotes; {len(sent)} sent back by the chip ({100 * len(sent) / len(res):.2f} %), "
+          f"{sum(r['clocks'] for r in sent) / 1e9:.1f} billion clocks")
+    print(f"  {len(good)} by a program for the protocol that was learned ({100 * len(good) / len(res):.2f} %); in {len(part)} of them a frame "
+          f"was damaged, and the recording was repeated as heard as well")
+    print(f"  {len(raw)} have no coding and were repeated as heard: " + ", ".join(f"{n} {k[6:-1]}" for k, n in collections.Counter(r["protocol"] for r in raw).most_common()))
+    print(f"  as heard, the farthest time is {max([r['worst'] for r in raw] + [r['whole'] for r in part], default=0)} us off")
     for why, n in collections.Counter(r["why"] for r in res if r["why"]).most_common():
         print(f"  not: {n:4d}  {why}")
     print("codings: " + ", ".join(f"{k} {n}" for k, n in collections.Counter(r["kind"] for r in good).most_common())
